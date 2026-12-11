@@ -22,10 +22,17 @@ object CoreEvents : EventChannel.StreamHandler {
 
     fun status(value: String) {
         lastStatus = value
+        android.util.Log.i("Yotavpn", "status: $value")
         main.post { sink?.success(mapOf("type" to "status", "value" to value)) }
     }
 
     fun log(level: String, message: String) {
+        // Mirror to logcat (`adb logcat -s Yotavpn`) for debugging without the UI.
+        when (level) {
+            "error", "fatal", "panic" -> android.util.Log.e("Yotavpn", message)
+            "warn" -> android.util.Log.w("Yotavpn", message)
+            else -> android.util.Log.i("Yotavpn", message)
+        }
         main.post { sink?.success(mapOf("type" to "log", "level" to level, "message" to message)) }
     }
 }

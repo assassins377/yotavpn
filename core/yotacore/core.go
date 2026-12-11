@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	box "github.com/sagernet/sing-box"
+	"github.com/sagernet/sing-box/dns"
 	"github.com/sagernet/sing-box/include"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
@@ -63,12 +64,28 @@ func (platformWriter) WriteMessage(level log.Level, message string) {
 	emit(log.FormatLevel(level), message)
 }
 
+// StartOptions customises how the box is created (used by the Android binding).
+type StartOptions struct {
+	// RegisterDNS may override DNS transports, e.g. replace "local" with a
+	// platform resolver on Android where /etc/resolv.conf does not exist.
+	RegisterDNS func(registry *dns.TransportRegistry)
+}
+
 // BaseContext returns a context with all sing-box registries attached.
 func BaseContext(parent context.Context) context.Context {
+	return baseContext(parent, StartOptions{})
+}
+
+func baseContext(parent context.Context, opts StartOptions) context.Context {
 	if parent == nil {
 		parent = context.Background()
 	}
-	return include.Context(parent)
+	dnsRegistry := include.DNSTransportRegistry()
+	if opts.RegisterDNS != nil {
+		opts.RegisterDNS(dnsRegistry)
+	}
+	return box.Context(parent, include.InboundRegistry(), include.OutboundRegistry(), include.EndpointRegistry(),
+		dnsRegistry, include.ServiceRegistry(), include.CertificateProviderRegistry())
 }
 
 // ParseConfig decodes a sing-box JSON config using the registries of the
@@ -85,6 +102,11 @@ func Start(configJSON string) error {
 // StartWithContext is Start with a caller-provided parent context. The
 // Android binding uses it to register an adapter.PlatformInterface.
 func StartWithContext(parent context.Context, configJSON string) error {
+	return StartWith(parent, configJSON, StartOptions{})
+}
+
+// StartWith is StartWithContext with extra StartOptions.
+func StartWith(parent context.Context, configJSON string, opts StartOptions) error {
 	mu.Lock()
 	defer mu.Unlock()
 	if instance != nil {
@@ -92,7 +114,7 @@ func StartWithContext(parent context.Context, configJSON string) error {
 	}
 	status = StatusStarting
 	lastErr = ""
-	ctx := BaseContext(parent)
+	ctx := baseContext(parent, opts)
 	options, err := json.UnmarshalExtendedContext[option.Options](ctx, []byte(configJSON))
 	if err != nil {
 		return fail(err)

@@ -1,5 +1,6 @@
 package io.yotavpn.yotavpn
 
+import io.yotavpn.core.mobile.InterfaceListener
 import io.yotavpn.core.mobile.Mobile
 import io.yotavpn.core.mobile.Platform
 
@@ -10,6 +11,17 @@ object GoCoreBridge : CoreBridge {
             override fun openTun(configJSON: String): Int = platform.openTun(configJSON)
             override fun protect(fd: Int) = platform.protectFd(fd)
             override fun writeLog(level: String, message: String) = platform.log(level, message)
+            override fun startDefaultInterfaceMonitor(listener: InterfaceListener) =
+                platform.startDefaultInterfaceMonitor { name, index, expensive, constrained ->
+                    listener.updateDefaultInterface(name, index, expensive, constrained)
+                }
+            override fun closeDefaultInterfaceMonitor() = platform.closeDefaultInterfaceMonitor()
+            override fun getInterfaces(): String = platform.getInterfaces()
+            override fun lookupHost(network: String, domain: String): String = platform.lookupHost(network, domain)
+            override fun findConnectionOwnerUid(
+                ipProtocol: Int, sourceAddress: String, sourcePort: Int, destinationAddress: String, destinationPort: Int,
+            ): Int = platform.findConnectionOwnerUid(ipProtocol, sourceAddress, sourcePort, destinationAddress, destinationPort)
+            override fun packageNameByUid(uid: Int): String = platform.packageNameByUid(uid)
         })
     }
 

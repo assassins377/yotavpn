@@ -33,6 +33,12 @@ class YotaVpnService : VpnService(), CorePlatform {
 
     private val core: CoreBridge = GoCoreBridge
     private var tun: ParcelFileDescriptor? = null
+    private val monitor by lazy {
+        NetworkMonitor(this) { network ->
+            // Keep Android's view of the VPN (metered state, etc.) in sync on Wi-Fi <-> mobile switches.
+            runCatching { setUnderlyingNetworks(network?.let { arrayOf(it) }) }
+        }
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -61,6 +67,7 @@ class YotaVpnService : VpnService(), CorePlatform {
     override fun onDestroy() {
         runCatching { core.stop() }
         closeTun()
+        monitor.shutdown()
         super.onDestroy()
     }
 
@@ -95,6 +102,15 @@ class YotaVpnService : VpnService(), CorePlatform {
                 b.addRoute(ip, prefix.toInt())
             }
         }
+        if (Build.VERSION.SDK_INT >= 33) {
+            cfg.optJSONArray("exclude_routes")?.let { a ->
+                for (i in 0 until a.length()) {
+                    val (ip, prefix) = a.getString(i).split("/")
+                    runCatching { b.excludeRoute(android.net.IpPrefix(java.net.InetAddress.getByName(ip), prefix.toInt())) }
+                }
+            }
+        }
+        monitor.defaultNetwork?.let { b.setUnderlyingNetworks(arrayOf(it)) }
         cfg.optJSONArray("dns_servers")?.let { a -> for (i in 0 until a.length()) b.addDnsServer(a.getString(i)) }
         // Never route our own traffic into the tunnel (avoids loops).
         b.addDisallowedApplication(packageName)
@@ -111,6 +127,20 @@ class YotaVpnService : VpnService(), CorePlatform {
     }
 
     override fun log(level: String, message: String) = CoreEvents.log(level, message)
+
+    override fun startDefaultInterfaceMonitor(listener: DefaultInterfaceListener) = monitor.start(listener)
+
+    override fun closeDefaultInterfaceMonitor() = monitor.close()
+
+    override fun getInterfaces(): String = monitor.interfacesJson()
+
+    override fun lookupHost(network: String, domain: String): String = monitor.lookupHost(network, domain)
+
+    override fun findConnectionOwnerUid(protocol: Int, srcAddr: String, srcPort: Int, dstAddr: String, dstPort: Int): Int =
+        monitor.connectionOwnerUid(protocol, srcAddr, srcPort, dstAddr, dstPort)
+
+    override fun packageNameByUid(uid: Int): String =
+        packageManager.getPackagesForUid(uid)?.joinToString("\n") ?: ""
 
     private fun startForegroundCompat() {
         val nm = getSystemService(NotificationManager::class.java)

@@ -38,3 +38,4 @@ app/android/key.properties
 # Never commit real server configs
 *.secret.json
 configs/private/
+cache.db
