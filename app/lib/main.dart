@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'core/core_factory.dart';
 import 'core/core_service.dart';
 import 'ui/app_state.dart';
+import 'ui/app_theme.dart';
 import 'ui/home_screen.dart';
 import 'ui/logs_screen.dart';
 import 'ui/profiles_screen.dart';
@@ -21,13 +22,17 @@ class YotaApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Yotavpn',
-      debugShowCheckedModeBanner: false,
-      themeMode: ThemeMode.dark,
-      theme: ThemeData(colorSchemeSeed: Colors.teal, useMaterial3: true),
-      darkTheme: ThemeData(colorSchemeSeed: Colors.teal, brightness: Brightness.dark, useMaterial3: true),
-      home: RootScreen(state: state),
+    return ListenableBuilder(
+      listenable: state,
+      // Theme changes apply immediately, without restarting the app.
+      builder: (context, _) => MaterialApp(
+        title: 'Yotavpn',
+        debugShowCheckedModeBanner: false,
+        themeMode: themeModeOf(state.settings.theme),
+        theme: buildTheme(Brightness.light),
+        darkTheme: buildTheme(Brightness.dark),
+        home: RootScreen(state: state),
+      ),
     );
   }
 }
@@ -60,9 +65,9 @@ class _RootScreenState extends State<RootScreen> {
             title: Text(_titles[_tab]),
             actions: [
               if (s.status == CoreStatus.running)
-                const Padding(
-                  padding: EdgeInsets.only(right: 16),
-                  child: Icon(Icons.shield, color: Colors.tealAccent),
+                Padding(
+                  padding: const EdgeInsets.only(right: 16),
+                  child: Icon(Icons.shield, color: StatusColors.of(context).connected, semanticLabel: 'Подключено'),
                 ),
             ],
           ),

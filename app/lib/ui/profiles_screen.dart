@@ -57,7 +57,9 @@ class ProfilesScreen extends StatelessWidget {
         content: TextField(
           controller: ctrl,
           maxLines: 6,
-          decoration: const InputDecoration(hintText: 'vless:// hy2:// tuic:// ss:// trojan:// vmess:// — по одной на строку, или base64-подписка'),
+          decoration: const InputDecoration(
+            hintText: 'vless:// hy2:// tuic:// ss:// trojan:// vmess:// — по одной на строку, или base64-подписка',
+          ),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c), child: const Text('Отмена')),

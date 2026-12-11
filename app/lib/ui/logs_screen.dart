@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'app_state.dart';
+import 'app_theme.dart';
 
 class LogsScreen extends StatelessWidget {
   const LogsScreen({super.key, required this.state});
@@ -8,9 +9,10 @@ class LogsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final st = StatusColors.of(context);
     final logs = state.logs.reversed.toList();
     return Scaffold(
+      backgroundColor: st.logBackground,
       body: logs.isEmpty
           ? const Center(child: Text('Логов пока нет'))
           : ListView.builder(
@@ -18,6 +20,7 @@ class LogsScreen extends StatelessWidget {
               itemBuilder: (_, i) {
                 final l = logs[i];
                 final isErr = l.level == 'error' || l.level == 'fatal' || l.level == 'panic';
+                final isWarn = l.level == 'warn' || l.level == 'warning';
                 final t = l.time;
                 final ts =
                     '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}:${t.second.toString().padLeft(2, '0')}';
@@ -25,7 +28,15 @@ class LogsScreen extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
                   child: Text(
                     '$ts ${l.level.toUpperCase()} ${l.message}',
-                    style: TextStyle(fontFamily: 'monospace', fontSize: 12, color: isErr ? scheme.error : null),
+                    style: TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 12,
+                      color: isErr
+                          ? st.logError
+                          : isWarn
+                          ? st.logWarn
+                          : st.logText,
+                    ),
                   ),
                 );
               },

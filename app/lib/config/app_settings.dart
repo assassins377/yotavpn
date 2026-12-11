@@ -1,3 +1,15 @@
+enum ThemePreference {
+  system,
+  light,
+  dark;
+
+  String get label => switch (this) {
+    ThemePreference.system => 'Системная',
+    ThemePreference.light => 'Светлая',
+    ThemePreference.dark => 'Тёмная',
+  };
+}
+
 enum ConnectionMode { tun, systemProxy }
 
 class AppSettings {
@@ -7,7 +19,11 @@ class AppSettings {
     this.dohServer = '1.1.1.1',
     this.logLevel = 'info',
     this.proxyPort = 2080,
+    this.theme = ThemePreference.system,
   });
+
+  /// Light / dark / follow the OS. Default follows the system.
+  final ThemePreference theme;
 
   /// TUN (Android, Windows/Linux with admin rights) or local mixed proxy
   /// on 127.0.0.1:[proxyPort] plus OS system proxy settings.
@@ -21,7 +37,14 @@ class AppSettings {
   final String logLevel;
   final int proxyPort;
 
-  AppSettings copyWith({ConnectionMode? mode, bool? ruDirect, String? dohServer, String? logLevel}) => AppSettings(
+  AppSettings copyWith({
+    ConnectionMode? mode,
+    bool? ruDirect,
+    String? dohServer,
+    String? logLevel,
+    ThemePreference? theme,
+  }) => AppSettings(
+    theme: theme ?? this.theme,
     mode: mode ?? this.mode,
     ruDirect: ruDirect ?? this.ruDirect,
     dohServer: dohServer ?? this.dohServer,
@@ -35,6 +58,7 @@ class AppSettings {
     'dohServer': dohServer,
     'logLevel': logLevel,
     'proxyPort': proxyPort,
+    'theme': theme.name,
   };
 
   factory AppSettings.fromJson(Map<String, dynamic> j) => AppSettings(
@@ -43,5 +67,6 @@ class AppSettings {
     dohServer: j['dohServer'] as String? ?? '1.1.1.1',
     logLevel: j['logLevel'] as String? ?? 'info',
     proxyPort: j['proxyPort'] as int? ?? 2080,
+    theme: ThemePreference.values.asNameMap()[j['theme']] ?? ThemePreference.system,
   );
 }

@@ -41,6 +41,22 @@ class SettingsScreen extends StatelessWidget {
         ),
         ListTile(title: const Text('DNS через прокси (DoH)'), subtitle: Text(s.dohServer)),
         const Divider(),
+        const ListTile(title: Text('Тема оформления')),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          child: SegmentedButton<ThemePreference>(
+            key: const Key('theme-selector'),
+            segments: const [
+              ButtonSegment(value: ThemePreference.system, label: Text('Системная'), icon: Icon(Icons.brightness_auto)),
+              ButtonSegment(value: ThemePreference.light, label: Text('Светлая'), icon: Icon(Icons.light_mode)),
+              ButtonSegment(value: ThemePreference.dark, label: Text('Тёмная'), icon: Icon(Icons.dark_mode)),
+            ],
+            selected: {s.theme},
+            showSelectedIcon: false,
+            onSelectionChanged: (v) => state.updateSettings(s.copyWith(theme: v.first)),
+          ),
+        ),
+        const Divider(),
         const ListTile(title: Text('Ядро'), subtitle: Text('sing-box $singBoxVersion')),
         if (state.isActive)
           const Padding(padding: EdgeInsets.all(16), child: Text('Изменения применятся после переподключения.')),

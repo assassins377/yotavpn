@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/core_service.dart';
 import 'app_state.dart';
+import 'app_theme.dart';
 
 String statusLabel(CoreStatus s) => switch (s) {
   CoreStatus.stopped => 'Отключено',
@@ -22,9 +23,14 @@ class HomeScreen extends StatelessWidget {
     final p = state.selected;
     final running = state.status == CoreStatus.running;
     final busy = state.status == CoreStatus.starting || state.status == CoreStatus.stopping;
-    final color = running
-        ? scheme.primary
-        : (state.status == CoreStatus.error ? scheme.error : scheme.surfaceContainerHighest);
+    final st = StatusColors.of(context);
+    final (color, onColor) = running
+        ? (st.connected, st.onConnected)
+        : state.status == CoreStatus.error
+        ? (st.error, st.onError)
+        : busy
+        ? (st.connecting, st.onConnecting)
+        : (st.idle, st.onIdle);
     return Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
@@ -36,15 +42,34 @@ class HomeScreen extends StatelessWidget {
               height: 180,
               child: FilledButton(
                 key: const Key('connect-button'),
-                style: FilledButton.styleFrom(shape: const CircleBorder(), backgroundColor: color),
+                style: FilledButton.styleFrom(
+                  shape: const CircleBorder(),
+                  backgroundColor: color,
+                  foregroundColor: onColor,
+                  disabledBackgroundColor: color,
+                  disabledForegroundColor: onColor,
+                  elevation: 2,
+                ),
                 onPressed: busy ? null : state.toggle,
                 child: busy
                     ? const CircularProgressIndicator()
-                    : Icon(Icons.power_settings_new, size: 72, color: running ? scheme.onPrimary : scheme.onSurface),
+                    : Icon(Icons.power_settings_new, size: 72, color: onColor),
               ),
             ),
             const SizedBox(height: 24),
-            Text(statusLabel(state.status), style: Theme.of(context).textTheme.headlineSmall),
+            Text(
+              statusLabel(state.status),
+              style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                color: running
+                    ? st.connected
+                    : state.status == CoreStatus.error
+                    ? scheme.error
+                    : busy
+                    ? st.connecting
+                    : scheme.onSurface,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
             if (state.lastError != null) ...[
               const SizedBox(height: 8),
               Text(

@@ -1,0 +1,135 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:yotavpn/config/app_settings.dart';
+import 'package:yotavpn/core/fake_core_service.dart';
+import 'package:yotavpn/main.dart';
+import 'package:yotavpn/platform/system_proxy.dart';
+import 'package:yotavpn/profiles/profile_store.dart';
+import 'package:yotavpn/ui/app_state.dart';
+import 'package:yotavpn/ui/app_theme.dart';
+
+AppState _state() => AppState(
+  core: FakeCoreService(delay: Duration.zero),
+  systemProxy: NoopSystemProxy(),
+);
+
+Brightness _appBrightness(WidgetTester tester) => Theme.of(tester.element(find.byType(Scaffold).first)).brightness;
+
+void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test('default theme preference is system', () {
+    expect(const AppSettings().theme, ThemePreference.system);
+    expect(themeModeOf(ThemePreference.system), ThemeMode.system);
+    expect(themeModeOf(ThemePreference.light), ThemeMode.light);
+    expect(themeModeOf(ThemePreference.dark), ThemeMode.dark);
+  });
+
+  test('theme preference is persisted and restored', () async {
+    final store = ProfileStore();
+    for (final t in ThemePreference.values) {
+      await store.saveSettings(const AppSettings().copyWith(theme: t));
+      expect((await store.loadSettings()).theme, t);
+    }
+  });
+
+  test('other settings survive a theme change and old settings without theme load as system', () async {
+    const s = AppSettings(mode: ConnectionMode.systemProxy, ruDirect: true);
+    final b = AppSettings.fromJson(s.copyWith(theme: ThemePreference.dark).toJson());
+    expect(b.theme, ThemePreference.dark);
+    expect(b.mode, ConnectionMode.systemProxy);
+    expect(b.ruDirect, isTrue);
+    final old = AppSettings.fromJson({'mode': 'tun', 'ruDirect': false});
+    expect(old.theme, ThemePreference.system);
+    final broken = AppSettings.fromJson({'theme': 'neon'});
+    expect(broken.theme, ThemePreference.system);
+  });
+
+  test('light and dark themes share the teal seed and carry status colours', () {
+    final light = buildTheme(Brightness.light);
+    final dark = buildTheme(Brightness.dark);
+    expect(light.colorScheme.brightness, Brightness.light);
+    expect(dark.colorScheme.brightness, Brightness.dark);
+    expect(light.extension<StatusColors>(), isNotNull);
+    expect(dark.extension<StatusColors>(), isNotNull);
+    final seeded = ColorScheme.fromSeed(seedColor: themeSeed, brightness: Brightness.light);
+    expect(light.colorScheme.primary, seeded.primary);
+  });
+
+  double contrast(Color a, Color b) {
+    final la = a.computeLuminance(), lb = b.computeLuminance();
+    final hi = la > lb ? la : lb, lo = la > lb ? lb : la;
+    return (hi + 0.05) / (lo + 0.05);
+  }
+
+  test('status colours have sufficient contrast', () {
+    for (final s in [StatusColors.light, StatusColors.dark]) {
+      expect(contrast(s.connected, s.onConnected), greaterThanOrEqualTo(3.0));
+      expect(contrast(s.connecting, s.onConnecting), greaterThanOrEqualTo(3.0));
+      expect(contrast(s.error, s.onError), greaterThanOrEqualTo(3.0));
+      expect(contrast(s.idle, s.onIdle), greaterThanOrEqualTo(3.0));
+      expect(contrast(s.logText, s.logBackground), greaterThanOrEqualTo(4.5));
+      expect(contrast(s.logWarn, s.logBackground), greaterThanOrEqualTo(4.5));
+      expect(contrast(s.logError, s.logBackground), greaterThanOrEqualTo(4.5));
+    }
+    final light = buildTheme(Brightness.light).colorScheme;
+    expect(contrast(StatusColors.light.connected, light.surface), greaterThanOrEqualTo(4.5));
+    expect(contrast(StatusColors.light.connecting, light.surface), greaterThanOrEqualTo(4.5));
+  });
+
+  for (final (pref, expected) in [(ThemePreference.light, Brightness.light), (ThemePreference.dark, Brightness.dark)]) {
+    testWidgets('app builds in ${pref.name} theme and shows all tabs', (tester) async {
+      final state = _state();
+      await state.load();
+      await state.updateSettings(state.settings.copyWith(theme: pref));
+      await tester.pumpWidget(YotaApp(state: state));
+      expect(_appBrightness(tester), expected);
+      expect(find.text('Отключено'), findsOneWidget);
+      await tester.tap(find.text('Профили'));
+      await tester.pumpAndSettle();
+      expect(find.text('Вставить'), findsOneWidget);
+      await tester.tap(find.text('Логи'));
+      await tester.pumpAndSettle();
+      expect(find.text('Логов пока нет'), findsOneWidget);
+      await tester.tap(find.text('Настройки'));
+      await tester.pumpAndSettle();
+      expect(find.text('Тема оформления'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('system preference follows the platform brightness', (tester) async {
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
+    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+    final state = _state();
+    await state.load();
+    await tester.pumpWidget(YotaApp(state: state));
+    expect(_appBrightness(tester), Brightness.light);
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+    await tester.pumpAndSettle();
+    expect(_appBrightness(tester), Brightness.dark);
+  });
+
+  testWidgets('switching theme in settings applies instantly and is saved', (tester) async {
+    final state = _state();
+    await state.load();
+    await state.updateSettings(state.settings.copyWith(theme: ThemePreference.light));
+    await tester.pumpWidget(YotaApp(state: state));
+    await tester.tap(find.text('Настройки'));
+    await tester.pumpAndSettle();
+    expect(_appBrightness(tester), Brightness.light);
+    await tester.ensureVisible(find.text('Тёмная'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Тёмная'));
+    await tester.pumpAndSettle();
+    expect(state.settings.theme, ThemePreference.dark);
+    expect(_appBrightness(tester), Brightness.dark);
+    await tester.ensureVisible(find.text('Светлая'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Светлая'));
+    await tester.pumpAndSettle();
+    expect(_appBrightness(tester), Brightness.light);
+    expect((await ProfileStore().loadSettings()).theme, ThemePreference.light);
+  });
+}
