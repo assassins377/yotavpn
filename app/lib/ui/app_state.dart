@@ -102,18 +102,55 @@ class AppState extends ChangeNotifier {
   bool get _usesSystemProxy =>
       settings.mode == ConnectionMode.systemProxy && !kIsWeb && (Platform.isWindows || Platform.isLinux);
 
+  /// True when the system proxy was switched on by us and not yet restored.
+  bool _systemProxyApplied = false;
+
   Future<void> toggle() async {
     lastError = null;
     try {
       if (isActive) {
-        await core.stop();
-        if (_usesSystemProxy) await systemProxy.disable();
+        Object? stopError;
+        try {
+          await core.stop();
+        } catch (e) {
+          stopError = e;
+        }
+        // Always try to restore the previous system proxy, even if stop failed.
+        if (_systemProxyApplied || _usesSystemProxy) {
+          try {
+            await systemProxy.disable();
+            _systemProxyApplied = false;
+          } catch (e) {
+            stopError ??= e;
+            logs.add(CoreLogLine('error', 'Не удалось восстановить системный прокси: $e'));
+          }
+        }
+        if (stopError != null) throw stopError;
       } else {
         final p = selected;
         if (p == null) throw StateError('Сначала добавьте профиль');
         final json = ConfigGenerator(android: Platform.isAndroid).generateJson(p, settings, all: profiles);
         await core.start(json);
-        if (_usesSystemProxy) await systemProxy.enable('127.0.0.1', settings.proxyPort);
+        if (_usesSystemProxy) {
+          try {
+            await systemProxy.enable('127.0.0.1', settings.proxyPort);
+            _systemProxyApplied = true;
+          } catch (e) {
+            // The core is running but the proxy could not be applied: roll back.
+            try {
+              await systemProxy.disable();
+            } catch (rollbackError) {
+              logs.add(CoreLogLine('error', 'Откат системного прокси не удался: $rollbackError'));
+            }
+            _systemProxyApplied = false;
+            try {
+              await core.stop();
+            } catch (stopError) {
+              logs.add(CoreLogLine('error', 'Остановка ядра после ошибки прокси не удалась: $stopError'));
+            }
+            throw StateError('Не удалось включить системный прокси: $e');
+          }
+        }
       }
     } catch (e) {
       lastError = '$e';
@@ -128,6 +165,12 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    // Best effort: if the window is closed while system-proxy mode is on,
+    // put the previous proxy settings back.
+    if (_systemProxyApplied) {
+      _systemProxyApplied = false;
+      systemProxy.disable().catchError((Object _) {});
+    }
     _statusSub.cancel();
     _logSub.cancel();
     super.dispose();
