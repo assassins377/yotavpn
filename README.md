@@ -1,7 +1,7 @@
 # Yotavpn
 
 Собственный кроссплатформенный VPN-клиент: **Flutter UI + ядро sing-box**, встроенное как библиотека.
-Протоколы первой версии: **VLESS** (TCP / gRPC / WebSocket, TLS и Reality) и **Hysteria2** (с obfs salamander).
+Протоколы: **VLESS** (TCP / gRPC / WebSocket / HTTPUpgrade / H2, TLS и Reality), **Hysteria2** (salamander, port hopping), **TUIC v5**, **Shadowsocks** (в т.ч. 2022, плагины v2ray-plugin / obfs), **Trojan**, **VMess**.
 
 > Статус: каркас (scaffold). Парсер ссылок, генератор конфига, UI и ядро для десктопа работают;
 > Android-сервис собран, но ещё не проверен на устройстве. См. «Что готово» ниже.
@@ -17,7 +17,7 @@ yotavpn/
     cmd/yotacheck/          CLI: запуск/проверка конфига тем же ядром
     Makefile
   app/                      Flutter (android, windows, linux)
-    lib/profiles/           модель Profile, парсер vless:// и hy2:// / hysteria2://, подписки base64, хранение
+    lib/profiles/           модель Profile, парсеры vless:// hy2:// tuic:// ss:// trojan:// vmess://, подписки base64, хранение
     lib/config/             генератор Profile → JSON-конфиг sing-box 1.14
     lib/core/               CoreService: Android (MethodChannel), Desktop (dart:ffi), Fake (тесты/UI)
     lib/platform/           системный прокси: Windows (реестр + InternetSetOptionW), GNOME (gsettings)
@@ -82,7 +82,7 @@ flutter build windows     # yotacore.dll кладётся рядом с exe
 
 | Часть | Статус |
 |---|---|
-| Парсер `vless://`, `hy2://`, `hysteria2://`, многострочная вставка, base64-подписка | ✅ с тестами |
+| Парсеры `vless://`, `hy2://`/`hysteria2://`, `tuic://`, `ss://` (SIP002, 2022, legacy), `trojan://`, `vmess://` (base64 JSON и URI), многострочная вставка, base64-подписка, понятная ошибка по каждой ссылке | ✅ с тестами |
 | Генератор конфига sing-box 1.14 (TUN, прокси, каскад, РФ напрямую) | ✅ с тестами, проверен реальным ядром (`yotacheck -check`) |
 | Go-ядро: yotacore, c-shared ABI, yotacheck | ✅ собирается, конфиги стартуют |
 | Desktop: dart:ffi к libyotacore.so / yotacore.dll, режим системного прокси | ✅ код есть, на живом Windows не проверено |
@@ -100,8 +100,11 @@ flutter build windows     # yotacore.dll кладётся рядом с exe
 5. Правила маршрутизации, раздельное туннелирование по приложениям на Android.
 6. iOS/macOS: Network Extension, нужен платный аккаунт Apple Developer.
 7. Публикация в F-Droid.
+8. Второе ядро Xray-core для XHTTP (`type=xhttp`): sing-box его не поддерживает.
 
-**XHTTP** sing-box не поддерживает: такие ссылки парсер отклоняет с понятной ошибкой. Для XHTTP понадобится второе ядро (Xray-core).
+**XHTTP** (`type=xhttp` / `splithttp`): такие ссылки сейчас отклоняются с понятной ошибкой на русском, где указано, какая именно ссылка не подошла.
+
+Известные ограничения парсеров: `pinSHA256` у Hysteria2 игнорируется (в sing-box нет прикрепления по хэшу сертификата), VLESS `encryption` кроме `none`, mKCP/QUIC-транспорты и TCP с HTTP-обфускацией не поддерживаются; подписки по URL (`https://…`) пока нужно открыть в браузере и вставить содержимое.
 
 ## Безопасность
 

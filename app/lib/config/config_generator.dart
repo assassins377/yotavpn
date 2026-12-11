@@ -132,59 +132,144 @@ class ConfigGenerator {
         return _vless(p, tag);
       case ProfileType.hysteria2:
         return _hysteria2(p, tag);
+      case ProfileType.tuic:
+        return _tuic(p, tag);
+      case ProfileType.shadowsocks:
+        return _shadowsocks(p, tag);
+      case ProfileType.trojan:
+        return _trojan(p, tag);
+      case ProfileType.vmess:
+        return _vmess(p, tag);
     }
   }
 
-  Map<String, dynamic> _vless(Profile p, String tag) {
-    final ob = <String, dynamic>{
-      'type': 'vless',
-      'tag': tag,
-      'server': p.server,
-      'server_port': p.port,
-      'uuid': p.uuid,
-      if (p.flow.isNotEmpty) 'flow': p.flow,
-      'packet_encoding': 'xudp',
-    };
-    if (p.security == 'tls' || p.security == 'reality') {
-      final tls = <String, dynamic>{
-        'enabled': true,
-        'server_name': p.sni.isNotEmpty ? p.sni : (p.hostHeader.isNotEmpty ? p.hostHeader : p.server),
-      };
-      if (p.alpn.isNotEmpty) tls['alpn'] = p.alpn;
-      final fp = p.fingerprint.isNotEmpty ? p.fingerprint : (p.security == 'reality' ? 'chrome' : '');
-      if (fp.isNotEmpty) tls['utls'] = {'enabled': true, 'fingerprint': fp};
-      if (p.security == 'reality') {
-        tls['reality'] = {'enabled': true, 'public_key': p.publicKey, if (p.shortId.isNotEmpty) 'short_id': p.shortId};
-      }
-      ob['tls'] = tls;
-    }
-    switch (p.transport) {
-      case 'grpc':
-        ob['transport'] = {'type': 'grpc', 'service_name': p.serviceName};
-        break;
-      case 'ws':
-        ob['transport'] = {
-          'type': 'ws',
-          'path': p.path.isEmpty ? '/' : p.path,
-          if (p.hostHeader.isNotEmpty) 'headers': {'Host': p.hostHeader},
-        };
-        break;
-    }
-    return ob;
-  }
-
-  Map<String, dynamic> _hysteria2(Profile p, String tag) => {
-    'type': 'hysteria2',
+  Map<String, dynamic> _base(Profile p, String type, String tag) => {
+    'type': type,
     'tag': tag,
     'server': p.server,
     'server_port': p.port,
-    'password': p.password,
-    if (p.obfs == 'salamander') 'obfs': {'type': 'salamander', 'password': p.obfsPassword},
-    'tls': {
-      'enabled': true,
-      'server_name': p.sni.isNotEmpty ? p.sni : p.server,
-      if (p.insecure) 'insecure': true,
-      'alpn': p.alpn.isNotEmpty ? p.alpn : ['h3'],
-    },
   };
+
+  /// TLS block for TCP-based protocols (VLESS / Trojan / VMess). null when security is none.
+  Map<String, dynamic>? _tcpTls(Profile p) {
+    if (p.security != 'tls' && p.security != 'reality') return null;
+    final tls = <String, dynamic>{
+      'enabled': true,
+      'server_name': p.sni.isNotEmpty ? p.sni : (p.hostHeader.isNotEmpty ? p.hostHeader : p.server),
+    };
+    if (p.alpn.isNotEmpty && p.security != 'reality') tls['alpn'] = p.alpn;
+    if (p.insecure) tls['insecure'] = true;
+    final fp = p.fingerprint.isNotEmpty ? p.fingerprint : (p.security == 'reality' ? 'chrome' : '');
+    if (fp.isNotEmpty) tls['utls'] = {'enabled': true, 'fingerprint': fp};
+    if (p.security == 'reality') {
+      tls['reality'] = {'enabled': true, 'public_key': p.publicKey, if (p.shortId.isNotEmpty) 'short_id': p.shortId};
+    }
+    return tls;
+  }
+
+  Map<String, dynamic>? _transport(Profile p) {
+    switch (p.transport) {
+      case 'grpc':
+        return {'type': 'grpc', 'service_name': p.serviceName};
+      case 'ws':
+        var path = p.path.isEmpty ? '/' : p.path;
+        final t = <String, dynamic>{'type': 'ws'};
+        // Xray style early data: /path?ed=2048
+        final ed = RegExp(r'[?&]ed=(\d+)').firstMatch(path);
+        if (ed != null) {
+          t['max_early_data'] = int.parse(ed[1]!);
+          t['early_data_header_name'] = 'Sec-WebSocket-Protocol';
+          path = path.replaceFirst(RegExp(r'[?&]ed=\d+'), '');
+          if (path.isEmpty) path = '/';
+        }
+        t['path'] = path;
+        if (p.hostHeader.isNotEmpty) t['headers'] = {'Host': p.hostHeader};
+        return t;
+      case 'httpupgrade':
+        return {
+          'type': 'httpupgrade',
+          'path': p.path.isEmpty ? '/' : p.path,
+          if (p.hostHeader.isNotEmpty) 'host': p.hostHeader,
+        };
+      case 'http':
+        return {
+          'type': 'http',
+          'path': p.path.isEmpty ? '/' : p.path,
+          if (p.hostHeader.isNotEmpty) 'host': p.hostHeader.split(',').map((e) => e.trim()).toList(),
+        };
+    }
+    return null;
+  }
+
+  Map<String, dynamic> _vless(Profile p, String tag) {
+    final ob = _base(p, 'vless', tag)
+      ..['uuid'] = p.uuid
+      ..['packet_encoding'] = 'xudp';
+    if (p.flow.isNotEmpty) ob['flow'] = p.flow;
+    final tls = _tcpTls(p);
+    if (tls != null) ob['tls'] = tls;
+    final tr = _transport(p);
+    if (tr != null) ob['transport'] = tr;
+    return ob;
+  }
+
+  Map<String, dynamic> _trojan(Profile p, String tag) {
+    final ob = _base(p, 'trojan', tag)..['password'] = p.password;
+    final tls = _tcpTls(p);
+    if (tls != null) ob['tls'] = tls;
+    final tr = _transport(p);
+    if (tr != null) ob['transport'] = tr;
+    return ob;
+  }
+
+  Map<String, dynamic> _vmess(Profile p, String tag) {
+    final ob = _base(p, 'vmess', tag)
+      ..['uuid'] = p.uuid
+      ..['security'] = p.cipher.isEmpty ? 'auto' : p.cipher
+      ..['alter_id'] = p.alterId
+      ..['packet_encoding'] = 'xudp';
+    final tls = _tcpTls(p);
+    if (tls != null) ob['tls'] = tls;
+    final tr = _transport(p);
+    if (tr != null) ob['transport'] = tr;
+    return ob;
+  }
+
+  Map<String, dynamic> _shadowsocks(Profile p, String tag) => _base(p, 'shadowsocks', tag)
+    ..['method'] = p.method
+    ..['password'] = p.password
+    ..addAll({
+      if (p.plugin.isNotEmpty) 'plugin': p.plugin,
+      if (p.plugin.isNotEmpty && p.pluginOpts.isNotEmpty) 'plugin_opts': p.pluginOpts,
+    });
+
+  Map<String, dynamic> _quicTls(Profile p) => {
+    'enabled': true,
+    'server_name': p.sni.isNotEmpty ? p.sni : p.server,
+    if (p.insecure) 'insecure': true,
+    'alpn': p.alpn.isNotEmpty ? p.alpn : ['h3'],
+  };
+
+  Map<String, dynamic> _tuic(Profile p, String tag) => _base(p, 'tuic', tag)
+    ..['uuid'] = p.uuid
+    ..['password'] = p.password
+    ..addAll({
+      if (p.congestion.isNotEmpty) 'congestion_control': p.congestion,
+      if (p.udpRelayMode.isNotEmpty) 'udp_relay_mode': p.udpRelayMode,
+      'tls': _quicTls(p),
+    });
+
+  Map<String, dynamic> _hysteria2(Profile p, String tag) {
+    final ob = _base(p, 'hysteria2', tag);
+    if (p.serverPorts.isNotEmpty) {
+      // server_ports conflicts with server_port in sing-box.
+      ob.remove('server_port');
+      ob['server_ports'] = p.serverPorts;
+      if (p.hopInterval.isNotEmpty) ob['hop_interval'] = p.hopInterval;
+    }
+    ob['password'] = p.password;
+    if (p.obfs == 'salamander') ob['obfs'] = {'type': 'salamander', 'password': p.obfsPassword};
+    ob['tls'] = _quicTls(p);
+    return ob;
+  }
 }

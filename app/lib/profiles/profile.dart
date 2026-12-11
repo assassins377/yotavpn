@@ -1,8 +1,8 @@
 import 'dart:math';
 
-enum ProfileType { vless, hysteria2 }
+enum ProfileType { vless, hysteria2, tuic, shadowsocks, trojan, vmess }
 
-/// A single server profile. Only fields relevant to [type] are used.
+/// A single server profile. Only the fields relevant to [type] are used.
 class Profile {
   Profile({
     String? id,
@@ -26,6 +26,15 @@ class Profile {
     this.obfs = '',
     this.obfsPassword = '',
     this.insecure = false,
+    this.serverPorts = const [],
+    this.hopInterval = '',
+    this.method = '',
+    this.plugin = '',
+    this.pluginOpts = '',
+    this.congestion = '',
+    this.udpRelayMode = '',
+    this.alterId = 0,
+    this.cipher = '',
     this.detourId,
   }) : id = id ?? newId();
 
@@ -35,7 +44,7 @@ class Profile {
   final String server;
   final int port;
 
-  // VLESS
+  // VLESS / VMess / TUIC
   final String uuid;
   final String flow;
 
@@ -47,17 +56,34 @@ class Profile {
   final String shortId;
   final List<String> alpn;
 
-  /// tcp | grpc | ws
+  /// tcp | grpc | ws | httpupgrade | http
   final String transport;
   final String serviceName;
   final String path;
   final String hostHeader;
 
-  // Hysteria2
+  // Hysteria2 / Trojan / TUIC / Shadowsocks secret
   final String password;
   final String obfs;
   final String obfsPassword;
   final bool insecure;
+
+  /// Hysteria2 port hopping, sing-box format ("20000:30000").
+  final List<String> serverPorts;
+  final String hopInterval;
+
+  // Shadowsocks
+  final String method;
+  final String plugin;
+  final String pluginOpts;
+
+  // TUIC
+  final String congestion;
+  final String udpRelayMode;
+
+  // VMess
+  final int alterId;
+  final String cipher;
 
   /// Optional id of another profile this one is chained through
   /// (sing-box `detour`): traffic goes app -> detour profile -> this profile.
@@ -77,33 +103,27 @@ class Profile {
         return 'VLESS$sec/${transport.toUpperCase()}';
       case ProfileType.hysteria2:
         return 'Hysteria2';
+      case ProfileType.tuic:
+        return 'TUIC';
+      case ProfileType.shadowsocks:
+        return method.startsWith('2022-') ? 'Shadowsocks-2022' : 'Shadowsocks';
+      case ProfileType.trojan:
+        return 'Trojan/${transport.toUpperCase()}';
+      case ProfileType.vmess:
+        return 'VMess/${transport.toUpperCase()}';
     }
   }
 
-  Profile copyWith({String? name, String? detourId, bool clearDetour = false}) => Profile(
-    id: id,
-    name: name ?? this.name,
-    type: type,
-    server: server,
-    port: port,
-    uuid: uuid,
-    flow: flow,
-    security: security,
-    sni: sni,
-    fingerprint: fingerprint,
-    publicKey: publicKey,
-    shortId: shortId,
-    alpn: alpn,
-    transport: transport,
-    serviceName: serviceName,
-    path: path,
-    hostHeader: hostHeader,
-    password: password,
-    obfs: obfs,
-    obfsPassword: obfsPassword,
-    insecure: insecure,
-    detourId: clearDetour ? null : (detourId ?? this.detourId),
-  );
+  Profile copyWith({String? name, String? detourId, bool clearDetour = false}) {
+    final j = toJson();
+    if (name != null) j['name'] = name;
+    if (clearDetour) {
+      j.remove('detourId');
+    } else if (detourId != null) {
+      j['detourId'] = detourId;
+    }
+    return Profile.fromJson(j);
+  }
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -127,6 +147,15 @@ class Profile {
     'obfs': obfs,
     'obfsPassword': obfsPassword,
     'insecure': insecure,
+    'serverPorts': serverPorts,
+    'hopInterval': hopInterval,
+    'method': method,
+    'plugin': plugin,
+    'pluginOpts': pluginOpts,
+    'congestion': congestion,
+    'udpRelayMode': udpRelayMode,
+    'alterId': alterId,
+    'cipher': cipher,
     if (detourId != null) 'detourId': detourId,
   };
 
@@ -152,6 +181,15 @@ class Profile {
     obfs: j['obfs'] as String? ?? '',
     obfsPassword: j['obfsPassword'] as String? ?? '',
     insecure: j['insecure'] as bool? ?? false,
+    serverPorts: (j['serverPorts'] as List?)?.cast<String>() ?? const [],
+    hopInterval: j['hopInterval'] as String? ?? '',
+    method: j['method'] as String? ?? '',
+    plugin: j['plugin'] as String? ?? '',
+    pluginOpts: j['pluginOpts'] as String? ?? '',
+    congestion: j['congestion'] as String? ?? '',
+    udpRelayMode: j['udpRelayMode'] as String? ?? '',
+    alterId: j['alterId'] as int? ?? 0,
+    cipher: j['cipher'] as String? ?? '',
     detourId: j['detourId'] as String?,
   );
 }

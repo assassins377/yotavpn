@@ -18,6 +18,7 @@ Map<String, dynamic> ob(Map<String, dynamic> c, String tag) =>
     (c['outbounds'] as List).cast<Map<String, dynamic>>().firstWhere((o) => o['tag'] == tag);
 
 void main() {
+  extraProtocolTests();
   test('TUN mode: inbound, route actions, DNS (sing-box 1.12+ format)', () {
     final c = gen.generate(reality, const AppSettings());
     final tun = (c['inbounds'] as List).single as Map;
@@ -198,6 +199,129 @@ void main() {
     final b = AppSettings.fromJson(s.toJson());
     expect(b.mode, ConnectionMode.systemProxy);
     expect(b.ruDirect, isTrue);
-    expect(ProfileType.values, hasLength(2));
+    expect(ProfileType.values, hasLength(6));
+  });
+}
+
+// ---- extra protocols -------------------------------------------------------
+void extraProtocolTests() {
+  Map<String, dynamic> proxyOf(String link) => ob(gen.generate(parseLink(link), const AppSettings()), 'proxy');
+
+  test('TUIC outbound', () {
+    final o = proxyOf(
+      'tuic://$uuid:pw@t.example.com:443?congestion_control=bbr&udp_relay_mode=native&sni=s.example.org&allow_insecure=1',
+    );
+    expect(o, {
+      'type': 'tuic',
+      'tag': 'proxy',
+      'server': 't.example.com',
+      'server_port': 443,
+      'uuid': uuid,
+      'password': 'pw',
+      'congestion_control': 'bbr',
+      'udp_relay_mode': 'native',
+      'tls': {
+        'enabled': true,
+        'server_name': 's.example.org',
+        'insecure': true,
+        'alpn': ['h3'],
+      },
+    });
+  });
+
+  test('Shadowsocks 2022 and plugin outbound', () {
+    final o = proxyOf('ss://2022-blake3-aes-128-gcm:AAECAwQFBgcICQoLDA0ODw%3D%3D@s.example.com:8388#x');
+    expect(o['type'], 'shadowsocks');
+    expect(o['method'], '2022-blake3-aes-128-gcm');
+    expect(o['password'], 'AAECAwQFBgcICQoLDA0ODw==');
+    expect(o.containsKey('plugin'), isFalse);
+    expect(o.containsKey('tls'), isFalse);
+    final p = proxyOf('ss://YWVzLTEyOC1nY206cHc@s.example.com:8388/?plugin=v2ray-plugin%3Bmode%3Dwebsocket');
+    expect(p['plugin'], 'v2ray-plugin');
+    expect(p['plugin_opts'], 'mode=websocket');
+  });
+
+  test('Trojan outbound with ws transport', () {
+    final o = proxyOf('trojan://pw@t.example.com:443?type=ws&path=%2Ft&host=cdn.example.com&sni=cdn.example.com');
+    expect(o['type'], 'trojan');
+    expect(o['password'], 'pw');
+    expect((o['tls'] as Map)['server_name'], 'cdn.example.com');
+    expect(o['transport'], {
+      'type': 'ws',
+      'path': '/t',
+      'headers': {'Host': 'cdn.example.com'},
+    });
+  });
+
+  test('VMess outbound', () {
+    final j = base64.encode(
+      utf8.encode(
+        jsonEncode({
+          'v': '2',
+          'ps': 'v',
+          'add': 'v.example.com',
+          'port': '443',
+          'id': uuid,
+          'aid': '0',
+          'net': 'ws',
+          'path': '/w',
+          'host': 'h.example.com',
+          'tls': 'tls',
+        }),
+      ),
+    );
+    final o = proxyOf('vmess://$j');
+    expect(o['type'], 'vmess');
+    expect(o['uuid'], uuid);
+    expect(o['security'], 'auto');
+    expect(o['alter_id'], 0);
+    expect((o['transport'] as Map)['type'], 'ws');
+    expect((o['tls'] as Map)['enabled'], isTrue);
+  });
+
+  test('Hysteria2 port hopping uses server_ports instead of server_port', () {
+    final o = proxyOf('hy2://pw@h.example.com:443?mport=20000-30000&hop-interval=20');
+    expect(o.containsKey('server_port'), isFalse);
+    expect(o['server_ports'], ['443:443', '20000:30000']);
+    expect(o['hop_interval'], '20s');
+  });
+
+  test('WebSocket early data in path becomes max_early_data', () {
+    final o = proxyOf('vless://$uuid@w.example.com:443?type=ws&security=tls&path=%2Fws%3Fed%3D2048');
+    expect(o['transport'], {
+      'type': 'ws',
+      'path': '/ws',
+      'max_early_data': 2048,
+      'early_data_header_name': 'Sec-WebSocket-Protocol',
+    });
+  });
+
+  test('httpupgrade / h2 transports and tls insecure', () {
+    final h = proxyOf(
+      'vless://$uuid@w.example.com:443?type=httpupgrade&security=tls&path=%2Fu&host=h.example.com&allowInsecure=1',
+    );
+    expect(h['transport'], {'type': 'httpupgrade', 'path': '/u', 'host': 'h.example.com'});
+    expect((h['tls'] as Map)['insecure'], isTrue);
+    final h2 = proxyOf(
+      'vless://$uuid@w.example.com:443?type=h2&security=tls&path=%2Fh&host=a.example.com,b.example.com',
+    );
+    expect(h2['transport'], {
+      'type': 'http',
+      'path': '/h',
+      'host': ['a.example.com', 'b.example.com'],
+    });
+  });
+
+  test('Reality never gets alpn', () {
+    final o = proxyOf('vless://$uuid@r.example.com:443?security=reality&pbk=$pbk&alpn=h2%2Chttp%2F1.1');
+    expect((o['tls'] as Map).containsKey('alpn'), isFalse);
+  });
+
+  test('every protocol can be a detour hop', () {
+    final entry = parseLink('tuic://$uuid:pw@t.example.com:443');
+    final exit = parseLink('trojan://pw@x.example.com:443').copyWith(detourId: entry.id);
+    final c = gen.generate(exit, const AppSettings(), all: [entry, exit]);
+    expect(ob(c, 'proxy')['detour'], 'hop-1');
+    expect(ob(c, 'hop-1')['type'], 'tuic');
   });
 }

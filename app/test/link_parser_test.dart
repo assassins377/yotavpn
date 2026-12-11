@@ -125,8 +125,9 @@ void main() {
       expect(p.name, '2001:db8::2');
     });
 
-    test('rejects missing password', () {
-      expect(() => parseLink('hy2://hy.example.com:443'), throwsFormatException);
+    test('no password is accepted (empty), auth= is an alias', () {
+      expect(parseLink('hy2://hy.example.com:443').password, '');
+      expect(parseLink('hy2://hy.example.com:443?auth=tok').password, 'tok');
     });
 
     test('rejects salamander without password and unknown obfs', () {

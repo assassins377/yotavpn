@@ -21,9 +21,31 @@ class ProfilesScreen extends StatelessWidget {
       return;
     }
     final r = await state.importText(text);
-    final msg = StringBuffer('Добавлено профилей: ${r.profiles.length}');
-    if (r.errors.isNotEmpty) msg.write('\nОшибки: ${r.errors.join('; ')}');
-    messenger.showSnackBar(SnackBar(content: Text(msg.toString())));
+    if (!context.mounted) return;
+    if (r.errors.isEmpty) {
+      messenger.showSnackBar(SnackBar(content: Text('Добавлено профилей: ${r.profiles.length}')));
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('Добавлено: ${r.profiles.length}, не принято: ${r.errors.length}'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              for (final e in r.errors)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: SelectableText('№${e.index}  ${e.preview}\n${e.reason}'),
+                ),
+            ],
+          ),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
+      ),
+    );
   }
 
   Future<void> _manual(BuildContext context) async {
@@ -35,7 +57,7 @@ class ProfilesScreen extends StatelessWidget {
         content: TextField(
           controller: ctrl,
           maxLines: 6,
-          decoration: const InputDecoration(hintText: 'vless://… или hy2://…, по одной на строку, или base64-подписка'),
+          decoration: const InputDecoration(hintText: 'vless:// hy2:// tuic:// ss:// trojan:// vmess:// — по одной на строку, или base64-подписка'),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c), child: const Text('Отмена')),

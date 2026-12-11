@@ -1,6 +1,7 @@
 // Writes sample sing-box configs (placeholder servers) for validation:
 //   dart run tool/gen_samples.dart /tmp/yota-samples
 //   ../core/bin/yotacheck -check -c /tmp/yota-samples/tun.json
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:yotavpn/config/app_settings.dart';
@@ -22,6 +23,18 @@ void main(List<String> args) {
   final ws = parseLink(
     'vless://11111111-2222-3333-4444-555555555555@w.example.com:443?type=ws&security=tls&path=/ws&host=cdn.example.com',
   );
+  const u = '11111111-2222-3333-4444-555555555555';
+  final extra = {
+    'tuic': 'tuic://$u:pw@t.example.com:443?congestion_control=bbr&udp_relay_mode=native&sni=t.example.com',
+    'ss2022': 'ss://2022-blake3-aes-128-gcm:AAECAwQFBgcICQoLDA0ODw%3D%3D@s.example.com:8388#ss',
+    'ss-plugin': 'ss://YWVzLTEyOC1nY206cHc@s.example.com:8388/?plugin=v2ray-plugin%3Bmode%3Dwebsocket',
+    'trojan-ws': 'trojan://pw@tr.example.com:443?type=ws&path=%2Ft&host=cdn.example.com&sni=cdn.example.com',
+    'vmess':
+        'vmess://${base64.encode(utf8.encode(jsonEncode({'v': '2', 'ps': 'v', 'add': 'v.example.com', 'port': '443', 'id': u, 'aid': '0', 'net': 'ws', 'path': '/w', 'host': 'h.example.com', 'tls': 'tls'})))}',
+    'hy2-hop': 'hy2://pw@h.example.com:443?mport=20000-30000&obfs=salamander&obfs-password=op',
+    'vless-httpupgrade': 'vless://$u@h.example.com:443?type=httpupgrade&security=tls&path=%2Fu&host=h.example.com',
+    'vless-ws-ed': 'vless://$u@h.example.com:443?type=ws&security=tls&path=%2Fws%3Fed%3D2048',
+  };
   const g = ConfigGenerator();
   final all = [entry, exit];
   final samples = {
@@ -31,6 +44,9 @@ void main(List<String> args) {
     'proxy-grpc': g.generateJson(grpc, const AppSettings(mode: ConnectionMode.systemProxy, ruDirect: true)),
     'proxy-ws': g.generateJson(ws, const AppSettings(mode: ConnectionMode.systemProxy)),
   };
+  extra.forEach((name, link) {
+    samples[name] = g.generateJson(parseLink(link), const AppSettings(mode: ConnectionMode.systemProxy));
+  });
   samples.forEach((name, json) => File('${dir.path}/$name.json').writeAsStringSync(json));
   stdout.writeln('wrote ${samples.length} configs to ${dir.path}');
 }
