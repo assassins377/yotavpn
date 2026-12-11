@@ -2,13 +2,26 @@ import 'dart:async';
 
 enum CoreStatus { stopped, starting, running, stopping, error }
 
+final _ansiEscape = RegExp(r'\x1B\[[0-9;]*[A-Za-z]');
+
+/// Removes terminal colour codes such as `\x1B[37mTRACE\x1B[0m`.
+String stripAnsi(String s) => s.contains('\x1B') ? s.replaceAll(_ansiEscape, '') : s;
+
 class CoreLogLine {
-  CoreLogLine(this.level, this.message, [DateTime? time]) : time = time ?? DateTime.now();
+  CoreLogLine(this.level, String message, [DateTime? time])
+    : message = stripAnsi(message),
+      time = time ?? DateTime.now();
   final String level;
   final String message;
   final DateTime time;
   @override
   String toString() => '[$level] $message';
+
+  /// One line for "Copy logs": `HH:MM:SS LEVEL message`.
+  String format() {
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(time.hour)}:${two(time.minute)}:${two(time.second)} ${level.toUpperCase()} $message';
+  }
 }
 
 /// Platform-independent interface to the sing-box core.

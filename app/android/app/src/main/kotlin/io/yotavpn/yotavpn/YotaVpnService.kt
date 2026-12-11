@@ -114,8 +114,9 @@ class YotaVpnService : VpnService(), CorePlatform {
         }
         monitor.defaultNetwork?.let { b.setUnderlyingNetworks(arrayOf(it)) }
         cfg.optJSONArray("dns_servers")?.let { a -> for (i in 0 until a.length()) b.addDnsServer(a.getString(i)) }
-        // Never route our own traffic into the tunnel (avoids loops).
-        b.addDisallowedApplication(packageName)
+        // Our own app is deliberately NOT excluded (same as sing-box-for-android):
+        // core sockets bypass the tunnel via protect(), and excluding the app
+        // would route replies of the TUN stack's own sockets past the VPN.
         cfg.optJSONArray("exclude_package")?.let { a ->
             for (i in 0 until a.length()) runCatching { b.addDisallowedApplication(a.getString(i)) }
         }

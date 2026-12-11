@@ -111,7 +111,7 @@ class AppState extends ChangeNotifier {
       } else {
         final p = selected;
         if (p == null) throw StateError('Сначала добавьте профиль');
-        final json = const ConfigGenerator().generateJson(p, settings, all: profiles);
+        final json = ConfigGenerator(android: Platform.isAndroid).generateJson(p, settings, all: profiles);
         await core.start(json);
         if (_usesSystemProxy) await systemProxy.enable('127.0.0.1', settings.proxyPort);
       }

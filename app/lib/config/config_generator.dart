@@ -19,7 +19,13 @@ const geoipRuUrl = 'https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-s
 const geositeRuUrl = 'https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ru.srs';
 
 class ConfigGenerator {
-  const ConfigGenerator();
+  const ConfigGenerator({this.android = false});
+
+  /// Android (VpnService) target: the TUN uses the gVisor userspace stack.
+  /// The `system`/`mixed` stacks terminate TCP in a kernel socket of our own
+  /// process, which depends on Android's per-UID VPN routing; gVisor writes
+  /// every packet straight to the TUN fd, so it works regardless.
+  final bool android;
 
   /// [all] is used to resolve [Profile.detourId] chains.
   Map<String, dynamic> generate(Profile selected, AppSettings settings, {List<Profile> all = const []}) {
@@ -50,6 +56,7 @@ class ConfigGenerator {
     final routeRules = <Map<String, dynamic>>[
       {'action': 'sniff'},
       {'protocol': 'dns', 'action': 'hijack-dns'},
+      {'port': 53, 'action': 'hijack-dns'},
       {'ip_is_private': true, 'outbound': 'direct'},
     ];
     final dnsRules = <Map<String, dynamic>>[];
@@ -119,7 +126,7 @@ class ConfigGenerator {
           'mtu': 9000,
           'auto_route': true,
           'strict_route': true,
-          'stack': 'mixed',
+          'stack': android ? 'gvisor' : 'mixed',
         };
       case ConnectionMode.systemProxy:
         return {'type': 'mixed', 'tag': 'mixed-in', 'listen': '127.0.0.1', 'listen_port': s.proxyPort};

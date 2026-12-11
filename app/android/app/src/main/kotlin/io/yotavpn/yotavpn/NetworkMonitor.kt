@@ -79,10 +79,14 @@ class NetworkMonitor(private val context: Context, private val onUnderlyingChang
             return active
         }
         @Suppress("DEPRECATION")
-        return cm.allNetworks.firstOrNull { n ->
-            val c = cm.getNetworkCapabilities(n) ?: return@firstOrNull false
+        val candidates = cm.allNetworks.filter { n ->
+            val c = cm.getNetworkCapabilities(n) ?: return@filter false
             !c.hasTransport(NetworkCapabilities.TRANSPORT_VPN) && c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
         }
+        // Prefer a validated network (e.g. mobile data over Wi-Fi without internet).
+        return candidates.firstOrNull {
+            cm.getNetworkCapabilities(it)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        } ?: candidates.firstOrNull()
     }
 
     fun start(l: DefaultInterfaceListener) {
@@ -91,8 +95,10 @@ class NetworkMonitor(private val context: Context, private val onUnderlyingChang
         bestNetwork()?.let { select(it, force = true) }
         when {
             Build.VERSION.SDK_INT >= 31 -> cm.registerBestMatchingNetworkCallback(request, callback, handler)
-            Build.VERSION.SDK_INT >= 28 -> cm.requestNetwork(request, callback, handler)
-            else -> cm.registerDefaultNetworkCallback(callback, handler)
+            // REQUEST, not LISTEN: since the app itself is inside the VPN,
+            // registerDefaultNetworkCallback would report the VPN network.
+            Build.VERSION.SDK_INT >= 26 -> cm.requestNetwork(request, callback, handler)
+            else -> cm.requestNetwork(request, callback)
         }
     }
 
@@ -144,8 +150,10 @@ class NetworkMonitor(private val context: Context, private val onUnderlyingChang
 
     /** Resolves on the underlying network (never through our own tunnel). */
     fun lookupHost(network: String, domain: String): String {
-        val n = defaultNetwork ?: bestNetwork()
-        val all: Array<InetAddress> = n?.getAllByName(domain) ?: InetAddress.getAllByName(domain)
+        // Never fall back to InetAddress.getAllByName: with the VPN up that query
+        // would enter our own TUN and be hijacked back into this resolver.
+        val n = defaultNetwork ?: bestNetwork() ?: throw IllegalStateException("no underlying network")
+        val all: Array<InetAddress> = n.getAllByName(domain)
         return all.filter { if (network == "ip6") it is Inet6Address else it is Inet4Address }
             .mapNotNull { it.hostAddress?.substringBefore('%') }
             .joinToString("\n")

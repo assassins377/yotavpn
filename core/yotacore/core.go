@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"os"
+	"regexp"
+	"strings"
 	"sync"
 
 	box "github.com/sagernet/sing-box"
@@ -60,10 +62,38 @@ func emit(level, message string) {
 	}
 }
 
-type platformWriter struct{}
+// sing-box hands every message (down to trace) to platform writers, already
+// formatted with ANSI colours and regardless of log.level. Filter and clean
+// them here so the app shows only the configured level, without escapes.
+type platformWriter struct{ level log.Level }
 
-func (platformWriter) WriteMessage(level log.Level, message string) {
-	emit(log.FormatLevel(level), message)
+var ansiEscape = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
+
+// StripANSI removes terminal colour escape sequences.
+func StripANSI(s string) string {
+	if !strings.Contains(s, "\x1b") {
+		return s
+	}
+	return ansiEscape.ReplaceAllString(s, "")
+}
+
+func (w platformWriter) WriteMessage(level log.Level, message string) {
+	if level > w.level {
+		return
+	}
+	emit(log.FormatLevel(level), StripANSI(message))
+}
+
+// logLevelOf returns the configured level (default info, like sing-box).
+func logLevelOf(options *option.LogOptions) log.Level {
+	if options == nil || options.Level == "" {
+		return log.LevelInfo
+	}
+	level, err := log.ParseLevel(options.Level)
+	if err != nil {
+		return log.LevelInfo
+	}
+	return level
 }
 
 // StartOptions customises how the box is created (used by the Android binding).
@@ -139,7 +169,7 @@ func StartWith(parent context.Context, configJSON string, opts StartOptions) err
 	b, err := box.New(box.Options{
 		Context:           ctx,
 		Options:           options,
-		PlatformLogWriter: platformWriter{},
+		PlatformLogWriter: platformWriter{level: logLevelOf(options.Log)},
 	})
 	if err != nil {
 		cancel()

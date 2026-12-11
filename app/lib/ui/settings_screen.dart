@@ -57,6 +57,12 @@ class SettingsScreen extends StatelessWidget {
           ),
         ),
         const Divider(),
+        SwitchListTile(
+          title: const Text('Подробные логи (debug)'),
+          subtitle: const Text('Для поиска проблем; применяется при следующем подключении'),
+          value: s.logLevel == 'debug' || s.logLevel == 'trace',
+          onChanged: (v) => state.updateSettings(s.copyWith(logLevel: v ? 'debug' : 'info')),
+        ),
         const ListTile(title: Text('Ядро'), subtitle: Text('sing-box $singBoxVersion')),
         if (state.isActive)
           const Padding(padding: EdgeInsets.all(16), child: Text('Изменения применятся после переподключения.')),
