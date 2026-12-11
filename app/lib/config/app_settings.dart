@@ -20,7 +20,24 @@ class AppSettings {
     this.logLevel = 'info',
     this.proxyPort = 2080,
     this.theme = ThemePreference.system,
+    this.enableIpv6 = false,
+    this.blockQuic = false,
+    this.hy2UpMbps = 0,
+    this.hy2DownMbps = 0,
   });
+
+  /// IPv6 inside the tunnel. Off by default: IPv4-only TUN and DNS (`ipv4_only`)
+  /// avoid slow IPv6 fallbacks on servers/networks without IPv6.
+  final bool enableIpv6;
+
+  /// Reject QUIC (UDP/443) so browsers and YouTube fall back to TCP, which is
+  /// often faster on top of Hysteria2 / cellular networks.
+  final bool blockQuic;
+
+  /// Default Hysteria2 bandwidth in Mbit/s (0 = auto/BBR) for profiles whose
+  /// link has no upmbps/downmbps.
+  final int hy2UpMbps;
+  final int hy2DownMbps;
 
   /// Light / dark / follow the OS. Default follows the system.
   final ThemePreference theme;
@@ -43,7 +60,15 @@ class AppSettings {
     String? dohServer,
     String? logLevel,
     ThemePreference? theme,
+    bool? enableIpv6,
+    bool? blockQuic,
+    int? hy2UpMbps,
+    int? hy2DownMbps,
   }) => AppSettings(
+    enableIpv6: enableIpv6 ?? this.enableIpv6,
+    blockQuic: blockQuic ?? this.blockQuic,
+    hy2UpMbps: hy2UpMbps ?? this.hy2UpMbps,
+    hy2DownMbps: hy2DownMbps ?? this.hy2DownMbps,
     theme: theme ?? this.theme,
     mode: mode ?? this.mode,
     ruDirect: ruDirect ?? this.ruDirect,
@@ -59,6 +84,10 @@ class AppSettings {
     'logLevel': logLevel,
     'proxyPort': proxyPort,
     'theme': theme.name,
+    'enableIpv6': enableIpv6,
+    'blockQuic': blockQuic,
+    'hy2UpMbps': hy2UpMbps,
+    'hy2DownMbps': hy2DownMbps,
   };
 
   factory AppSettings.fromJson(Map<String, dynamic> j) => AppSettings(
@@ -68,5 +97,11 @@ class AppSettings {
     logLevel: j['logLevel'] as String? ?? 'info',
     proxyPort: j['proxyPort'] as int? ?? 2080,
     theme: ThemePreference.values.asNameMap()[j['theme']] ?? ThemePreference.system,
+    enableIpv6: j['enableIpv6'] as bool? ?? false,
+    blockQuic: j['blockQuic'] as bool? ?? false,
+    hy2UpMbps: _nonNegative(j['hy2UpMbps']),
+    hy2DownMbps: _nonNegative(j['hy2DownMbps']),
   );
+
+  static int _nonNegative(Object? v) => v is num && v > 0 ? v.toInt() : 0;
 }

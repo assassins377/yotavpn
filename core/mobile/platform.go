@@ -98,8 +98,29 @@ func (w *platform) ReadWIFIState(context.Context) adapter.WIFIState {
 	return adapter.WIFIState{}
 }
 
+// ownerLookupEnabled turns on per-connection owner lookup through Android
+// (ConnectivityManager.getConnectionOwnerUid + PackageManager). It is needed
+// only for per-app routing rules, which the app does not have yet. Every
+// lookup is a Binder IPC (up to ~24 ms with many packages), done for each
+// connection and DNS packet, so it is off. The helpers stay for future split
+// tunneling.
+const ownerLookupEnabled = false
+
+// UsePlatformConnectionOwnerFinder stays true on purpose: sing-box on Android
+// (needFindProcess is always set when a platform interface exists) would
+// otherwise fall back to its own process searcher, which uses netlink
+// sock_diag - forbidden for apps. FindConnectionOwner returns immediately
+// instead of calling into the app while ownerLookupEnabled is false.
 func (w *platform) UsePlatformConnectionOwnerFinder() bool { return true }
 func (w *platform) FindConnectionOwner(r *adapter.FindConnectionOwnerRequest) (*adapter.ConnectionOwner, error) {
+	if !ownerLookupEnabled {
+		// UserId -1 = unknown: no Binder call, no "found ..." log line, no error.
+		return &adapter.ConnectionOwner{UserId: -1}, nil
+	}
+	return w.lookupConnectionOwner(r)
+}
+
+func (w *platform) lookupConnectionOwner(r *adapter.FindConnectionOwnerRequest) (*adapter.ConnectionOwner, error) {
 	uid, err := w.p.FindConnectionOwnerUid(r.IpProtocol, r.SourceAddress, r.SourcePort, r.DestinationAddress, r.DestinationPort)
 	if err != nil {
 		return nil, err

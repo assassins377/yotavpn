@@ -69,6 +69,14 @@ type platformWriter struct{ level log.Level }
 
 var ansiEscape = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
 
+// levelPrefix is sing-box's own "INFO[0000] " prefix; the app shows the level separately.
+var levelPrefix = regexp.MustCompile(`^(?:TRACE|DEBUG|INFO|WARN|ERROR|FATAL|PANIC)\[\d+\]\s*`)
+
+// CleanMessage strips ANSI colours and the redundant "LEVEL[0000] " prefix.
+func CleanMessage(s string) string {
+	return levelPrefix.ReplaceAllString(StripANSI(s), "")
+}
+
 // StripANSI removes terminal colour escape sequences.
 func StripANSI(s string) string {
 	if !strings.Contains(s, "\x1b") {
@@ -81,7 +89,7 @@ func (w platformWriter) WriteMessage(level log.Level, message string) {
 	if level > w.level {
 		return
 	}
-	emit(log.FormatLevel(level), StripANSI(message))
+	emit(log.FormatLevel(level), CleanMessage(message))
 }
 
 // logLevelOf returns the configured level (default info, like sing-box).

@@ -362,7 +362,23 @@ Profile parseHysteria2(String link) {
     alpn: _alpnOf(l.q('alpn')),
     serverPorts: ranges,
     hopInterval: hop,
+    upMbps: parseMbps(l.q('upmbps', 'up')),
+    downMbps: parseMbps(l.q('downmbps', 'down')),
   );
+}
+
+/// Parses a bandwidth value like `50`, `50mbps`, `50 Mbps`, `100m`, `1gbps`
+/// into Mbit/s. Returns null for empty, zero, negative or unparsable values.
+int? parseMbps(String raw) {
+  final m = RegExp(
+    r'^\s*(\d+(?:\.\d+)?)\s*(m|mb|mbps|mbit|mbit/s|mb/s|g|gb|gbps|gbit|gbit/s|gb/s)?\s*$',
+    caseSensitive: false,
+  ).firstMatch(raw);
+  if (m == null) return null;
+  var v = double.parse(m[1]!);
+  if ((m[2] ?? '').toLowerCase().startsWith('g')) v *= 1000;
+  final n = v.round();
+  return n > 0 ? n : null;
 }
 
 Profile parseTuic(String link) {

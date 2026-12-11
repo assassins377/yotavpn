@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../config/app_settings.dart';
@@ -40,6 +41,50 @@ class SettingsScreen extends StatelessWidget {
           onChanged: state.isActive ? null : (v) => state.updateSettings(s.copyWith(ruDirect: v)),
         ),
         ListTile(title: const Text('DNS через прокси (DoH)'), subtitle: Text(s.dohServer)),
+        SwitchListTile(
+          key: const Key('ipv6-switch'),
+          title: const Text('Поддержка IPv6'),
+          subtitle: const Text('Включайте, только если сервер поддерживает IPv6'),
+          value: s.enableIpv6,
+          onChanged: state.isActive ? null : (v) => state.updateSettings(s.copyWith(enableIpv6: v)),
+        ),
+        SwitchListTile(
+          key: const Key('block-quic-switch'),
+          title: const Text('Блокировать QUIC (UDP 443)'),
+          subtitle: const Text('Переключает YouTube и браузер на TCP — часто ускоряет работу поверх Hysteria2'),
+          value: s.blockQuic,
+          onChanged: state.isActive ? null : (v) => state.updateSettings(s.copyWith(blockQuic: v)),
+        ),
+        const ListTile(
+          title: Text('Hysteria2: скорость канала, Мбит/с'),
+          subtitle: Text('0 — авто (BBR); укажите реальную скорость канала для Brutal'),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          child: Row(
+            children: [
+              Expanded(
+                child: MbpsField(
+                  key: const Key('hy2-up'),
+                  label: 'Отдача (up_mbps)',
+                  value: s.hy2UpMbps,
+                  enabled: !state.isActive,
+                  onChanged: (v) => state.updateSettings(s.copyWith(hy2UpMbps: v)),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: MbpsField(
+                  key: const Key('hy2-down'),
+                  label: 'Загрузка (down_mbps)',
+                  value: s.hy2DownMbps,
+                  enabled: !state.isActive,
+                  onChanged: (v) => state.updateSettings(s.copyWith(hy2DownMbps: v)),
+                ),
+              ),
+            ],
+          ),
+        ),
         const Divider(),
         const ListTile(title: Text('Тема оформления')),
         Padding(
@@ -67,6 +112,45 @@ class SettingsScreen extends StatelessWidget {
         if (state.isActive)
           const Padding(padding: EdgeInsets.all(16), child: Text('Изменения применятся после переподключения.')),
       ],
+    );
+  }
+}
+
+/// Compact numeric input (Mbit/s); empty or invalid text means 0 (auto).
+class MbpsField extends StatefulWidget {
+  const MbpsField({super.key, required this.label, required this.value, required this.onChanged, this.enabled = true});
+  final String label;
+  final int value;
+  final bool enabled;
+  final ValueChanged<int> onChanged;
+
+  @override
+  State<MbpsField> createState() => _MbpsFieldState();
+}
+
+class _MbpsFieldState extends State<MbpsField> {
+  late final TextEditingController _ctrl = TextEditingController(text: widget.value > 0 ? '${widget.value}' : '');
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return TextField(
+      controller: _ctrl,
+      enabled: widget.enabled,
+      keyboardType: TextInputType.number,
+      inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(5)],
+      decoration: InputDecoration(
+        labelText: widget.label,
+        hintText: '0',
+        isDense: true,
+        border: const OutlineInputBorder(),
+      ),
+      onChanged: (t) => widget.onChanged(int.tryParse(t) ?? 0),
     );
   }
 }

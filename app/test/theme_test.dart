@@ -94,6 +94,7 @@ void main() {
       expect(find.text('Логов пока нет'), findsOneWidget);
       await tester.tap(find.text('Настройки'));
       await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(find.text('Тема оформления'), 300, scrollable: find.byType(Scrollable).last);
       expect(find.text('Тема оформления'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
@@ -119,13 +120,13 @@ void main() {
     await tester.tap(find.text('Настройки'));
     await tester.pumpAndSettle();
     expect(_appBrightness(tester), Brightness.light);
-    await tester.ensureVisible(find.text('Тёмная'));
+    await tester.scrollUntilVisible(find.text('Тёмная'), 300, scrollable: find.byType(Scrollable).last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Тёмная'));
     await tester.pumpAndSettle();
     expect(state.settings.theme, ThemePreference.dark);
     expect(_appBrightness(tester), Brightness.dark);
-    await tester.ensureVisible(find.text('Светлая'));
+    await tester.scrollUntilVisible(find.text('Светлая'), 300, scrollable: find.byType(Scrollable).last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Светлая'));
     await tester.pumpAndSettle();

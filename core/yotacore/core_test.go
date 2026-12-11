@@ -20,6 +20,21 @@ func TestStripANSI(t *testing.T) {
 	}
 }
 
+func TestCleanMessage(t *testing.T) {
+	cases := map[string]string{
+		"INFO[0000] network: updated default interface wlan0":                                               "network: updated default interface wlan0",
+		"\x1b[36mINFO\x1b[0m[0012] \x1b[38;5;222m[1234567 1ms]\x1b[0m outbound/hysteria2[proxy]: connected": "[1234567 1ms] outbound/hysteria2[proxy]: connected",
+		"ERROR[0003] dial tcp: i/o timeout":                                                                 "dial tcp: i/o timeout",
+		"no prefix here":                                                                                    "no prefix here",
+		"INFO inside text INFO[0001] keep":                                                                  "INFO inside text INFO[0001] keep",
+	}
+	for in, want := range cases {
+		if got := CleanMessage(in); got != want {
+			t.Errorf("%q: got %q want %q", in, got, want)
+		}
+	}
+}
+
 func TestLogLevelOf(t *testing.T) {
 	cases := map[string]log.Level{"": log.LevelInfo, "debug": log.LevelDebug, "warn": log.LevelWarn, "bogus": log.LevelInfo}
 	for in, want := range cases {

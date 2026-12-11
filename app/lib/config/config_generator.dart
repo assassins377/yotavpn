@@ -39,7 +39,7 @@ class ConfigGenerator {
       if (!seen.add(current.id)) {
         throw ConfigException('Цикл в цепочке профилей (detour)');
       }
-      final ob = outbound(current, tag);
+      final ob = outbound(current, tag, settings);
       Profile? next;
       if (current.detourId != null) {
         next = byId[current.detourId];
@@ -58,6 +58,7 @@ class ConfigGenerator {
       {'protocol': 'dns', 'action': 'hijack-dns'},
       {'port': 53, 'action': 'hijack-dns'},
       {'ip_is_private': true, 'outbound': 'direct'},
+      if (settings.blockQuic) {'protocol': 'quic', 'action': 'reject'},
     ];
     final dnsRules = <Map<String, dynamic>>[];
     final route = <String, dynamic>{
@@ -69,6 +70,8 @@ class ConfigGenerator {
     final config = <String, dynamic>{
       'log': {'level': settings.logLevel, 'timestamp': true},
       'dns': {
+        // IPv4-only unless IPv6 is enabled: no AAAA answers, no slow v6 fallbacks.
+        if (!settings.enableIpv6) 'strategy': 'ipv4_only',
         'servers': [
           {'type': 'https', 'tag': 'dns-remote', 'server': settings.dohServer, 'detour': 'proxy'},
           {'type': 'local', 'tag': 'dns-local'},
@@ -122,8 +125,10 @@ class ConfigGenerator {
         return {
           'type': 'tun',
           'tag': 'tun-in',
-          'address': ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'],
-          'mtu': 9000,
+          'address': ['172.19.0.1/30', if (s.enableIpv6) 'fdfe:dcba:9876::1/126'],
+          // 1500 on Android: a 9000 TUN MTU makes QUIC-based outbounds (Hysteria2)
+          // produce oversized datagrams that get fragmented on cellular links.
+          'mtu': android ? 1500 : 9000,
           'auto_route': true,
           'strict_route': true,
           'stack': android ? 'gvisor' : 'mixed',
@@ -133,12 +138,12 @@ class ConfigGenerator {
     }
   }
 
-  Map<String, dynamic> outbound(Profile p, String tag) {
+  Map<String, dynamic> outbound(Profile p, String tag, [AppSettings settings = const AppSettings()]) {
     switch (p.type) {
       case ProfileType.vless:
         return _vless(p, tag);
       case ProfileType.hysteria2:
-        return _hysteria2(p, tag);
+        return _hysteria2(p, tag, settings);
       case ProfileType.tuic:
         return _tuic(p, tag);
       case ProfileType.shadowsocks:
@@ -266,7 +271,7 @@ class ConfigGenerator {
       'tls': _quicTls(p),
     });
 
-  Map<String, dynamic> _hysteria2(Profile p, String tag) {
+  Map<String, dynamic> _hysteria2(Profile p, String tag, AppSettings settings) {
     final ob = _base(p, 'hysteria2', tag);
     if (p.serverPorts.isNotEmpty) {
       // server_ports conflicts with server_port in sing-box.
@@ -275,6 +280,10 @@ class ConfigGenerator {
       if (p.hopInterval.isNotEmpty) ob['hop_interval'] = p.hopInterval;
     }
     ob['password'] = p.password;
+    final up = p.upMbps ?? (settings.hy2UpMbps > 0 ? settings.hy2UpMbps : null);
+    final down = p.downMbps ?? (settings.hy2DownMbps > 0 ? settings.hy2DownMbps : null);
+    if (up != null && up > 0) ob['up_mbps'] = up;
+    if (down != null && down > 0) ob['down_mbps'] = down;
     if (p.obfs == 'salamander') ob['obfs'] = {'type': 'salamander', 'password': p.obfsPassword};
     ob['tls'] = _quicTls(p);
     return ob;

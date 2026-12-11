@@ -23,7 +23,11 @@ void main() {
     final c = gen.generate(reality, const AppSettings());
     final tun = (c['inbounds'] as List).single as Map;
     expect(tun['type'], 'tun');
-    expect(tun['address'], ['172.19.0.1/30', 'fdfe:dcba:9876::1/126']);
+    expect(tun['address'], ['172.19.0.1/30']); // IPv4-only by default
+    expect(
+      ((gen.generate(reality, const AppSettings(enableIpv6: true))['inbounds'] as List).single as Map)['address'],
+      ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'],
+    );
     expect(tun['auto_route'], isTrue);
     expect(tun['strict_route'], isTrue);
     expect(tun['stack'], 'mixed');

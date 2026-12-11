@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sagernet/sing-box/adapter"
 	C "github.com/sagernet/sing-box/constant"
 	tun "github.com/sagernet/sing-tun"
 )
@@ -24,6 +25,7 @@ type fakePlatform struct {
 	lookups       []string
 	listener      *InterfaceListener
 	logs          []string
+	ownerCalls    int
 }
 
 func (f *fakePlatform) OpenTun(string) (int32, error) { return -1, fmt.Errorf("no tun in tests") }
@@ -61,9 +63,17 @@ func (f *fakePlatform) LookupHost(network, domain string) (string, error) {
 	return "", nil
 }
 func (f *fakePlatform) FindConnectionOwnerUid(int32, string, int32, string, int32) (int32, error) {
+	f.mu.Lock()
+	f.ownerCalls++
+	f.mu.Unlock()
 	return 10123, nil
 }
-func (f *fakePlatform) PackageNameByUid(int32) (string, error) { return "org.example.browser", nil }
+func (f *fakePlatform) PackageNameByUid(int32) (string, error) {
+	f.mu.Lock()
+	f.ownerCalls++
+	f.mu.Unlock()
+	return "org.example.browser", nil
+}
 
 func freePort(t *testing.T) int {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -139,6 +149,9 @@ func TestStartUsesPlatform(t *testing.T) {
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.ownerCalls != 0 {
+		t.Errorf("connection owner lookup hit the app %d times, want 0 (Binder IPC overhead)", f.ownerCalls)
+	}
 	if f.monitorStarts != 1 {
 		t.Errorf("platform interface monitor not used (starts=%d)", f.monitorStarts)
 	}
@@ -229,5 +242,28 @@ func TestBuildTunConfig(t *testing.T) {
 	}
 	if len(cfg.ExcludeRoutes) != 1 {
 		t.Errorf("exclude routes %v", cfg.ExcludeRoutes)
+	}
+}
+
+// Owner lookup is disabled: no Binder IPC into the app, no error (an error or
+// the sing-box fallback searcher would use netlink / spam the log), unknown uid.
+func TestFindConnectionOwnerDisabled(t *testing.T) {
+	f := &fakePlatform{}
+	w := newPlatform(f)
+	if !w.UsePlatformConnectionOwnerFinder() {
+		t.Fatal("must stay true so sing-box does not fall back to the netlink process searcher")
+	}
+	req := &adapter.FindConnectionOwnerRequest{IpProtocol: 6, SourceAddress: "172.19.0.1", SourcePort: 40000, DestinationAddress: "93.184.216.34", DestinationPort: 443}
+	owner, err := w.FindConnectionOwner(req)
+	if err != nil || owner == nil || owner.UserId != -1 || len(owner.AndroidPackageNames) != 0 {
+		t.Fatalf("got %+v %v", owner, err)
+	}
+	if f.ownerCalls != 0 {
+		t.Fatalf("app called %d times", f.ownerCalls)
+	}
+	// The helper kept for future split tunneling still works.
+	owner, err = w.lookupConnectionOwner(req)
+	if err != nil || owner.UserId != 10123 || len(owner.AndroidPackageNames) != 1 {
+		t.Fatalf("helper: %+v %v", owner, err)
 	}
 }
