@@ -50,9 +50,15 @@ class AppState extends ChangeNotifier {
 
   Future<void> load() async {
     profiles = await store.loadProfiles();
+    _reportStoreWarning();
     selectedId = await store.loadSelectedId();
     settings = await store.loadSettings();
     notifyListeners();
+  }
+
+  void _reportStoreWarning() {
+    final w = store.warning;
+    if (w != null) logs.add(CoreLogLine('warn', w));
   }
 
   /// Imports links / subscription text. Returns the parse result for UI feedback.
@@ -62,6 +68,7 @@ class AppState extends ChangeNotifier {
       profiles = [...profiles, ...result.profiles];
       selectedId ??= result.profiles.first.id;
       await store.saveProfiles(profiles);
+      _reportStoreWarning();
       await store.saveSelectedId(selectedId);
       notifyListeners();
     }
@@ -75,6 +82,7 @@ class AppState extends ChangeNotifier {
         .toList();
     if (selectedId == id) selectedId = profiles.isEmpty ? null : profiles.first.id;
     await store.saveProfiles(profiles);
+    _reportStoreWarning();
     await store.saveSelectedId(selectedId);
     notifyListeners();
   }
@@ -84,6 +92,7 @@ class AppState extends ChangeNotifier {
         .map((p) => p.id == id ? p.copyWith(detourId: detourId, clearDetour: detourId == null) : p)
         .toList();
     await store.saveProfiles(profiles);
+    _reportStoreWarning();
     notifyListeners();
   }
 

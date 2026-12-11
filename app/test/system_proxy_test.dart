@@ -4,6 +4,8 @@ import 'package:yotavpn/config/app_settings.dart';
 import 'package:yotavpn/core/core_service.dart';
 import 'package:yotavpn/core/fake_core_service.dart';
 import 'package:yotavpn/platform/system_proxy.dart';
+import 'package:yotavpn/profiles/profile_store.dart';
+import 'package:yotavpn/profiles/secret_store.dart';
 import 'package:yotavpn/ui/app_state.dart';
 
 const _winKey = r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings';
@@ -208,7 +210,11 @@ void main() {
     test('proxy enable fails after core start: core stopped, proxy disable called, not active', () async {
       final core = FakeCoreService(delay: Duration.zero);
       final proxy = ThrowingProxy();
-      final state = AppState(core: core, systemProxy: proxy);
+      final state = AppState(
+        store: ProfileStore(secrets: MemorySecretStore()),
+        core: core,
+        systemProxy: proxy,
+      );
       await state.load();
       await state.importText('hy2://pw@hy.example.com:443#H');
       await state.updateSettings(state.settings.copyWith(mode: ConnectionMode.systemProxy));
@@ -226,6 +232,7 @@ void main() {
       final reg = FakeRegistry()..values['ProxyServer'] = const RegValue('REG_SZ', 'corp.example.com:8080');
       final before = reg.dump();
       final state = AppState(
+        store: ProfileStore(secrets: MemorySecretStore()),
         core: core,
         systemProxy: WindowsSystemProxy(run: reg.run, notify: () {}),
       );

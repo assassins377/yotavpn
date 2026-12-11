@@ -9,6 +9,8 @@ import 'package:yotavpn/core/desktop_core_service.dart';
 import 'package:yotavpn/core/fake_core_service.dart';
 import 'package:yotavpn/core/unavailable_core_service.dart';
 import 'package:yotavpn/platform/system_proxy.dart';
+import 'package:yotavpn/profiles/profile_store.dart';
+import 'package:yotavpn/profiles/secret_store.dart';
 import 'package:yotavpn/ui/app_state.dart';
 
 class RecordingSystemProxy implements SystemProxy {
@@ -63,7 +65,11 @@ void main() {
   test('unavailable core in system proxy mode: no fake connected state, system proxy not enabled', () async {
     final core = createCoreService(platform: 'linux', desktopFactory: _missingLibrary);
     final proxy = RecordingSystemProxy();
-    final state = AppState(core: core, systemProxy: proxy);
+    final state = AppState(
+      store: ProfileStore(secrets: MemorySecretStore()),
+      core: core,
+      systemProxy: proxy,
+    );
     await state.load();
     await state.importText('hy2://pw@hy.example.com:443#H');
     await state.updateSettings(state.settings.copyWith(mode: ConnectionMode.systemProxy));

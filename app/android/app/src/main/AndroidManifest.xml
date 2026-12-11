@@ -7,7 +7,10 @@
     <!-- VPN apps qualify for the systemExempted foreground service type (Android 14+). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- No cloud/device-transfer backup: Keystore keys do not survive a restore, so
+         restored encrypted credentials (flutter_secure_storage) would be unreadable. -->
     <application
+        android:allowBackup="false"
         android:label="Yotavpn"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">

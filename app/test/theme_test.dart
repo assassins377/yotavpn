@@ -6,10 +6,12 @@ import 'package:yotavpn/core/fake_core_service.dart';
 import 'package:yotavpn/main.dart';
 import 'package:yotavpn/platform/system_proxy.dart';
 import 'package:yotavpn/profiles/profile_store.dart';
+import 'package:yotavpn/profiles/secret_store.dart';
 import 'package:yotavpn/ui/app_state.dart';
 import 'package:yotavpn/ui/app_theme.dart';
 
 AppState _state() => AppState(
+  store: ProfileStore(secrets: MemorySecretStore()),
   core: FakeCoreService(delay: Duration.zero),
   systemProxy: NoopSystemProxy(),
 );

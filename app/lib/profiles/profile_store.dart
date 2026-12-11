@@ -4,25 +4,130 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config/app_settings.dart';
 import 'profile.dart';
+import 'secret_store.dart';
 
-/// Persists profiles, the selected profile and settings in shared_preferences.
+/// Persists profiles, the selected profile and settings.
+///
+/// Profile metadata lives in shared_preferences WITHOUT credentials; `uuid`,
+/// `password` and `obfsPassword` live in the [SecretStore] (platform secure
+/// storage), one JSON entry per profile under [secretKey].
 class ProfileStore {
+  ProfileStore({SecretStore? secrets}) : secrets = secrets ?? PlatformSecretStore();
+
   static const _kProfiles = 'profiles.v1';
   static const _kSelected = 'selected.v1';
   static const _kSettings = 'settings.v1';
+
+  final SecretStore secrets;
+
+  /// Set when secure storage could not be used (credentials were kept where
+  /// they were instead of being lost). Shown to the user / logged by the app.
+  String? warning;
+
+  /// Profiles whose credentials could not be read from the secret store; their
+  /// stored credentials must not be deleted just because memory has none.
+  final Set<String> _unhydrated = {};
+
+  static String secretKey(String profileId) => 'yotavpn.profile.secrets.$profileId';
 
   Future<List<Profile>> loadProfiles() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_kProfiles);
     if (raw == null) return [];
-    final list = jsonDecode(raw) as List;
-    return list.map((e) => Profile.fromJson(e as Map<String, dynamic>)).toList();
+    warning = null;
+    _unhydrated.clear();
+    final list = (jsonDecode(raw) as List).cast<Map<String, dynamic>>();
+    final profiles = <Profile>[];
+    final legacy = <Profile>[];
+    for (final json in list) {
+      var p = Profile.fromJson(json);
+      if (p.hasSecrets) {
+        legacy.add(p); // plaintext credentials from v0.1.6 or earlier
+      } else {
+        try {
+          final stored = await secrets.read(secretKey(p.id));
+          if (stored != null && stored.isNotEmpty) {
+            p = p.withSecrets(jsonDecode(stored) as Map<String, dynamic>);
+          }
+        } catch (e) {
+          _unhydrated.add(p.id);
+          warning = 'Защищённое хранилище недоступно, пароли не прочитаны: ${_brief(e)}';
+        }
+      }
+      profiles.add(p);
+    }
+    if (legacy.isNotEmpty) await _migrate(legacy, profiles);
+    return profiles;
+  }
+
+  /// Moves inline credentials into the secret store. Writes to the secret
+  /// store first and rewrites shared_preferences only after every write
+  /// succeeded, so a failing secure storage never loses credentials.
+  Future<void> _migrate(List<Profile> legacy, List<Profile> all) async {
+    try {
+      for (final p in legacy) {
+        await secrets.write(secretKey(p.id), jsonEncode(p.secretsJson()));
+      }
+    } catch (e) {
+      warning = 'Защищённое хранилище недоступно, пароли пока остаются в настройках приложения: ${_brief(e)}';
+      return;
+    }
+    await _writePublic(all);
   }
 
   Future<void> saveProfiles(List<Profile> profiles) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_kProfiles, jsonEncode(profiles.map((p) => p.toJson()).toList()));
+    final previousIds = _storedIds(prefs.getString(_kProfiles));
+    final currentIds = profiles.map((p) => p.id).toSet();
+    warning = null;
+    final inline = <String>{}; // profiles whose credentials stay in prefs (storage broken)
+
+    // 1) credentials first
+    for (final p in profiles) {
+      try {
+        if (p.hasSecrets) {
+          await secrets.write(secretKey(p.id), jsonEncode(p.secretsJson()));
+          _unhydrated.remove(p.id);
+        } else if (!_unhydrated.contains(p.id)) {
+          await secrets.delete(secretKey(p.id));
+        }
+      } catch (e) {
+        if (p.hasSecrets) inline.add(p.id);
+        warning = 'Защищённое хранилище недоступно, пароли сохранены без шифрования: ${_brief(e)}';
+      }
+    }
+    // 2) then metadata (without credentials, except the degraded case above)
+    await prefs.setString(
+      _kProfiles,
+      jsonEncode(profiles.map((p) => inline.contains(p.id) ? p.toJson() : p.toPublicJson()).toList()),
+    );
+    // 3) finally forget credentials of deleted profiles
+    for (final id in previousIds.difference(currentIds)) {
+      _unhydrated.remove(id);
+      try {
+        await secrets.delete(secretKey(id));
+      } catch (_) {
+        // The profile is gone from the list; a leftover entry is harmless and unreachable.
+      }
+    }
   }
+
+  Future<void> _writePublic(List<Profile> profiles) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kProfiles, jsonEncode(profiles.map((p) => p.toPublicJson()).toList()));
+  }
+
+  static Set<String> _storedIds(String? raw) {
+    if (raw == null) return {};
+    try {
+      return (jsonDecode(raw) as List).map((e) => (e as Map)['id'] as String).toSet();
+    } catch (_) {
+      return {};
+    }
+  }
+
+  /// Short error text without anything sensitive.
+  static String _brief(Object e) => e.runtimeType.toString();
 
   Future<String?> loadSelectedId() async => (await SharedPreferences.getInstance()).getString(_kSelected);
 

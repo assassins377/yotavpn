@@ -167,6 +167,31 @@ class Profile {
     if (downMbps != null) 'downMbps': downMbps,
   };
 
+  /// Fields that are credentials and must never be written to
+  /// SharedPreferences (kept in the [SecretStore] instead).
+  static const secretFields = ['uuid', 'password', 'obfsPassword'];
+
+  /// Everything except [secretFields]: safe for plain-text settings storage.
+  Map<String, dynamic> toPublicJson() => toJson()..removeWhere((k, _) => secretFields.contains(k));
+
+  /// Only the non-empty credentials, or an empty map.
+  Map<String, String> secretsJson() => {
+    if (uuid.isNotEmpty) 'uuid': uuid,
+    if (password.isNotEmpty) 'password': password,
+    if (obfsPassword.isNotEmpty) 'obfsPassword': obfsPassword,
+  };
+
+  bool get hasSecrets => uuid.isNotEmpty || password.isNotEmpty || obfsPassword.isNotEmpty;
+
+  /// Copy with credentials taken from [secrets] (as produced by [secretsJson]).
+  Profile withSecrets(Map<String, dynamic> secrets) {
+    final j = toJson();
+    for (final k in secretFields) {
+      j[k] = secrets[k] as String? ?? '';
+    }
+    return Profile.fromJson(j);
+  }
+
   factory Profile.fromJson(Map<String, dynamic> j) => Profile(
     id: j['id'] as String?,
     name: j['name'] as String? ?? '',

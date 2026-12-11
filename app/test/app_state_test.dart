@@ -5,6 +5,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:yotavpn/core/core_service.dart';
 import 'package:yotavpn/core/fake_core_service.dart';
 import 'package:yotavpn/platform/system_proxy.dart';
+import 'package:yotavpn/profiles/profile_store.dart';
+import 'package:yotavpn/profiles/secret_store.dart';
 import 'package:yotavpn/ui/app_state.dart';
 
 void main() {
@@ -12,7 +14,11 @@ void main() {
 
   test('import, persist, connect and disconnect with fake core', () async {
     final core = FakeCoreService(delay: Duration.zero);
-    final state = AppState(core: core, systemProxy: NoopSystemProxy());
+    final state = AppState(
+      store: ProfileStore(secrets: MemorySecretStore()),
+      core: core,
+      systemProxy: NoopSystemProxy(),
+    );
     await state.load();
     final r = await state.importText(
       'hy2://pw@hy.example.com:443#H\nvless://11111111-2222-3333-4444-555555555555@v.example.com:443#V',
@@ -28,7 +34,11 @@ void main() {
     await state.toggle();
     expect(core.currentStatus, CoreStatus.stopped);
 
-    final reloaded = AppState(core: FakeCoreService(), systemProxy: NoopSystemProxy());
+    final reloaded = AppState(
+      store: ProfileStore(secrets: MemorySecretStore()),
+      core: FakeCoreService(),
+      systemProxy: NoopSystemProxy(),
+    );
     await reloaded.load();
     expect(reloaded.profiles.map((p) => p.name), ['H', 'V']);
 
@@ -39,6 +49,7 @@ void main() {
 
   test('toggle without profiles reports an error', () async {
     final state = AppState(
+      store: ProfileStore(secrets: MemorySecretStore()),
       core: FakeCoreService(delay: Duration.zero),
       systemProxy: NoopSystemProxy(),
     );
