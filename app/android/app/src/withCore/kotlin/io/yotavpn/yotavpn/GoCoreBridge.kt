@@ -6,6 +6,9 @@ import io.yotavpn.core.mobile.Platform
 
 /** Real bridge: compiled only when app/libs/yotacore.aar exists (make -C core android). */
 object GoCoreBridge : CoreBridge {
+    override fun setup(basePath: String, workingPath: String, tempPath: String) =
+        Mobile.setup(basePath, workingPath, tempPath)
+
     override fun start(config: String, platform: CorePlatform) {
         Mobile.start(config, object : Platform {
             override fun openTun(configJSON: String): Int = platform.openTun(configJSON)

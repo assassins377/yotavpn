@@ -29,6 +29,8 @@ interface CorePlatform {
 
 /** Abstraction over the gomobile binding (see GoCoreBridge in withCore / noCore source sets). */
 interface CoreBridge {
+    /** Writable app directories (like libbox.Setup); must be called before [start]. */
+    fun setup(basePath: String, workingPath: String, tempPath: String) {}
     fun start(config: String, platform: CorePlatform)
     fun stop()
     fun status(): String

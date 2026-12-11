@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"syscall"
 
 	"github.com/assassins377/yotavpn/core/yotacore"
@@ -66,7 +68,19 @@ func Start(config string, p Platform) error {
 	yotacore.SetLogCallback(p.WriteLog)
 	pl := newPlatform(p)
 	ctx := service.ContextWith[adapter.PlatformInterface](context.Background(), pl)
+	work, tmp := setupPaths()
+	if work == "" {
+		// Defensive fallback for callers that forgot Setup: the process temp
+		// dir is writable even on Android, unlike "/" (the default cwd).
+		tmpDir := filepath.Join(os.TempDir(), "yotavpn")
+		if err := Setup(tmpDir, tmpDir, filepath.Join(tmpDir, "tmp")); err != nil {
+			return E.Cause(err, "mobile: Setup not called and temp dir fallback failed")
+		}
+		work, tmp = setupPaths()
+	}
 	err := yotacore.StartWith(ctx, config, yotacore.StartOptions{
+		WorkingDir: work,
+		TempDir:    tmp,
 		RegisterDNS: func(registry *dns.TransportRegistry) {
 			dns.RegisterTransport[option.LocalDNSServerOptions](registry, C.DNSTypeLocal,
 				func(ctx context.Context, logger log.ContextLogger, tag string, options option.LocalDNSServerOptions) (adapter.DNSTransport, error) {

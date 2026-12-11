@@ -6,6 +6,7 @@ package yotacore
 import (
 	"context"
 	"errors"
+	"os"
 	"sync"
 
 	box "github.com/sagernet/sing-box"
@@ -15,6 +16,7 @@ import (
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/common/json"
 	"github.com/sagernet/sing/service"
+	"github.com/sagernet/sing/service/filemanager"
 )
 
 // SingBoxVersion is the sing-box release this module is pinned to (see go.mod).
@@ -69,6 +71,12 @@ type StartOptions struct {
 	// RegisterDNS may override DNS transports, e.g. replace "local" with a
 	// platform resolver on Android where /etc/resolv.conf does not exist.
 	RegisterDNS func(registry *dns.TransportRegistry)
+	// WorkingDir is the base directory for relative paths in the config
+	// (cache.db, rule-sets, ...). Empty keeps the process working directory,
+	// which on Android is "/" and read-only.
+	WorkingDir string
+	// TempDir replaces os.TempDir() for sing-box temporary files when set.
+	TempDir string
 }
 
 // BaseContext returns a context with all sing-box registries attached.
@@ -83,6 +91,10 @@ func baseContext(parent context.Context, opts StartOptions) context.Context {
 	dnsRegistry := include.DNSTransportRegistry()
 	if opts.RegisterDNS != nil {
 		opts.RegisterDNS(dnsRegistry)
+	}
+	if opts.WorkingDir != "" || opts.TempDir != "" {
+		// Same as experimental/libbox baseContext.
+		parent = filemanager.WithDefault(parent, opts.WorkingDir, opts.TempDir, os.Getuid(), os.Getgid())
 	}
 	return box.Context(parent, include.InboundRegistry(), include.OutboundRegistry(), include.EndpointRegistry(),
 		dnsRegistry, include.ServiceRegistry(), include.CertificateProviderRegistry())

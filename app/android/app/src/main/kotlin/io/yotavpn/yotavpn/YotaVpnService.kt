@@ -49,6 +49,8 @@ class YotaVpnService : VpnService(), CorePlatform {
                 CoreEvents.status("starting")
                 thread(name = "yota-core-start") {
                     try {
+                        // Android's cwd is "/", which is read-only: put cache.db etc. in the app dirs.
+                        core.setup(filesDir.absolutePath, java.io.File(filesDir, "sing-box").absolutePath, cacheDir.absolutePath)
                         core.start(config, this)
                         CoreEvents.status("running")
                     } catch (e: Throwable) {
