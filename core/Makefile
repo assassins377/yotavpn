@@ -1,0 +1,44 @@
+# Yotavpn core. Pinned to sing-box v1.14.9 (see go.mod).
+TAGS    ?= with_quic,with_utls,with_gvisor,with_clash_api,badlinkname,tfogo_checklinkname0
+LDFLAGS ?= -s -w -buildid= -checklinkname=0 -X runtime.godebugDefault=multipathtcp=0,tlssha1=1
+OUT     ?= ../app/native
+GOFLAGS_COMMON = -trimpath -tags "$(TAGS)" -ldflags "$(LDFLAGS)"
+
+.PHONY: all vet test check linux windows android android-libbox clean
+
+all: vet check linux
+
+vet:
+	go vet -tags "$(TAGS)" ./...
+
+test:
+	go test -tags "$(TAGS)" ./...
+
+# CLI for testing server configs: ./bin/yotacheck -c config.json
+check:
+	go build $(GOFLAGS_COMMON) -o bin/yotacheck ./cmd/yotacheck
+
+# Desktop Linux: libyotacore.so (needs gcc)
+linux:
+	mkdir -p $(OUT)/linux
+	CGO_ENABLED=1 GOOS=linux go build $(GOFLAGS_COMMON) -buildmode=c-shared -o $(OUT)/linux/libyotacore.so ./cshared
+
+# Desktop Windows: yotacore.dll (native on Windows with MinGW, or cross with
+# CC=x86_64-w64-mingw32-gcc on Linux)
+windows:
+	mkdir -p $(OUT)/windows
+	CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=$${CC:-x86_64-w64-mingw32-gcc} go build $(GOFLAGS_COMMON) -buildmode=c-shared -o $(OUT)/windows/yotacore.dll ./cshared
+
+# Android: yotacore.aar via gomobile (needs ANDROID_HOME + NDK).
+#   go install golang.org/x/mobile/cmd/gomobile@latest && gomobile init
+# Reference for a full-featured build: sing-box's own
+#   go run ./cmd/internal/build_libbox -target android
+# in a sing-box checkout (produces libbox.aar used by SFA).
+android:
+	mkdir -p ../app/android/app/libs
+	gomobile bind -v -target=android/arm64,android/arm,android/amd64 -androidapi 21 \
+		-javapkg=io.yotavpn.core -trimpath -tags "$(TAGS)" -ldflags "$(LDFLAGS)" \
+		-o ../app/android/app/libs/yotacore.aar ./mobile
+
+clean:
+	rm -rf bin $(OUT)

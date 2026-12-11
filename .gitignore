@@ -1,0 +1,40 @@
+# Go / native core outputs
+core/bin/
+app/native/
+*.aar
+*.dll
+*.so
+*.dylib
+*.h.gch
+core/cshared/*.h
+app/android/app/libs/
+
+# Flutter / Dart
+app/.dart_tool/
+app/build/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/samples/
+**/.dart_tool/
+build/
+dist/
+out/
+
+# Android / Gradle
+app/android/.gradle/
+app/android/local.properties
+app/android/key.properties
+*.jks
+*.keystore
+*.apk
+*.aab
+
+# IDE / OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+
+# Never commit real server configs
+*.secret.json
+configs/private/

@@ -1,0 +1,68 @@
+package io.yotavpn.yotavpn
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.VpnService
+import android.os.Build
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodChannel
+
+class MainActivity : FlutterActivity() {
+    private val vpnRequestCode = 0x59
+    private var pendingPrepare: MethodChannel.Result? = null
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        EventChannel(messenger, "io.yotavpn/core/events").setStreamHandler(CoreEvents)
+        MethodChannel(messenger, "io.yotavpn/core").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "prepare" -> prepare(result)
+                "start" -> {
+                    val config = call.argument<String>("config")
+                    if (config == null) {
+                        result.error("ARG", "config is required", null)
+                    } else {
+                        YotaVpnService.start(this, config)
+                        result.success(null)
+                    }
+                }
+                "stop" -> {
+                    YotaVpnService.stop(this)
+                    result.success(null)
+                }
+                "version" -> result.success(GoCoreBridge.version())
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun prepare(result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0x5A)
+        }
+        val intent = VpnService.prepare(this)
+        if (intent == null) {
+            result.success(true)
+            return
+        }
+        pendingPrepare = result
+        @Suppress("DEPRECATION")
+        startActivityForResult(intent, vpnRequestCode)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == vpnRequestCode) {
+            pendingPrepare?.success(resultCode == RESULT_OK)
+            pendingPrepare = null
+        }
+    }
+}

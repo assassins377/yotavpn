@@ -1,0 +1,125 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  GO_TAGS: with_quic,with_utls,with_gvisor,with_clash_api,badlinkname,tfogo_checklinkname0
+
+jobs:
+  core:
+    name: Go core (build, vet)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+      - run: go build ./...
+      - run: go vet -tags "$GO_TAGS" ./...
+      - run: go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w -checklinkname=0" -o bin/yotacheck ./cmd/yotacheck
+      - run: go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w -checklinkname=0" -buildmode=c-shared -o bin/libyotacore.so ./cshared
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-linux
+          path: |
+            core/bin/yotacheck
+            core/bin/libyotacore.so
+
+  app:
+    name: Flutter (analyze, test, validate configs)
+    runs-on: ubuntu-latest
+    needs: core
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: core-linux
+          path: core/bin
+      - working-directory: app
+        env:
+          YOTACORE_LIB: ${{ github.workspace }}/core/bin/libyotacore.so
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+      - name: Validate generated configs with the real sing-box core
+        working-directory: app
+        run: |
+          chmod +x ../core/bin/yotacheck
+          dart run tool/gen_samples.dart /tmp/samples
+          for f in /tmp/samples/*.json; do echo "$f"; ../core/bin/yotacheck -check -c "$f"; done
+
+  android:
+    name: Android AAR + APK (experimental)
+    runs-on: ubuntu-latest
+    needs: app
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Build yotacore.aar with gomobile
+        working-directory: core
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile@latest golang.org/x/mobile/cmd/gobind@latest
+          gomobile init
+          mkdir -p ../app/android/app/libs
+          gomobile bind -v -target=android/arm64,android/arm,android/amd64 -androidapi 21 \
+            -javapkg=io.yotavpn.core -trimpath -tags "$GO_TAGS" -ldflags "-s -w -checklinkname=0" \
+            -o ../app/android/app/libs/yotacore.aar ./mobile
+      - name: Build APK
+        working-directory: app
+        run: flutter build apk --debug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yotavpn-debug-apk
+          path: app/build/app/outputs/flutter-apk/app-debug.apk
+
+  windows:
+    name: Windows DLL + app (experimental)
+    runs-on: windows-latest
+    needs: app
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Build yotacore.dll
+        working-directory: core
+        shell: bash
+        run: |
+          mkdir -p ../app/native/windows
+          CGO_ENABLED=1 go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w -checklinkname=0" -buildmode=c-shared -o ../app/native/windows/yotacore.dll ./cshared
+      - working-directory: app
+        run: flutter build windows --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yotavpn-windows
+          path: app/build/windows/x64/runner/Release
