@@ -76,7 +76,7 @@ flutter build apk         # если нет libs/yotacore.aar, собирает�
 flutter build windows     # yotacore.dll кладётся рядом с exe
 ```
 
-Запуск UI без ядра: `flutter run --dart-define=YOTAVPN_FAKE_CORE=true (прежнее имя YOTA_FAKE_CORE тоже работает)`.
+Запуск UI без ядра: `flutter run --dart-define=YOTAVPN_FAKE_CORE=true` (прежнее имя `YOTA_FAKE_CORE` тоже работает).
 
 ## Что готово и что нет
 
