@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Yotavpn
+GenericName=VPN Client
+Comment=Cross-platform VPN client based on sing-box
+Comment[ru]=Кроссплатформенный VPN-клиент на sing-box
+Exec=yotavpn
+Icon=io.yotavpn.yotavpn
+Terminal=false
+Categories=Network;
+Keywords=VPN;proxy;sing-box;
+StartupNotify=true
+StartupWMClass=io.yotavpn.yotavpn

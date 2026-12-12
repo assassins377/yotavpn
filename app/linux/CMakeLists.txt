@@ -130,3 +130,14 @@ endif()
 # Yotavpn core (built by `make -C core linux`), loaded via dart:ffi from bundle/lib.
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../native/linux/libyotacore.so"
   DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime OPTIONAL)
+
+# Desktop integration: application menu entry and hicolor icons.
+# Installed under <prefix>/share, next to the bundle layout used by
+# `flutter build linux` (prefix = build/linux/<mode>/bundle). For a system or
+# user install, configure with -DCMAKE_INSTALL_PREFIX=/usr/local (or ~/.local)
+# so the destinations follow the prefix; the binary itself is installed into
+# <prefix> (not <prefix>/bin), so Exec=yotavpn only resolves if <prefix> is on PATH.
+install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/icons/hicolor"
+  DESTINATION "${CMAKE_INSTALL_PREFIX}/share/icons" COMPONENT Runtime)
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/${APPLICATION_ID}.desktop"
+  DESTINATION "${CMAKE_INSTALL_PREFIX}/share/applications" COMPONENT Runtime)
