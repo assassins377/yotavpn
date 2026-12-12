@@ -41,26 +41,40 @@ class NoopSystemProxy implements SystemProxy {
   Future<bool> recoverStale() async => false;
 }
 
+/// A persisted snapshot: the original settings plus the process that owns it.
+class StoredProxySnapshot {
+  const StoredProxySnapshot(this.values, this.pid);
+  final Map<String, dynamic> values;
+
+  /// Process that applied our proxy; null for snapshots written by older versions.
+  final int? pid;
+}
+
 /// Persists the pre-enable proxy snapshot in shared_preferences as
-/// `{"kind": "windows"|"gnome", "values": {...}}` under [key].
+/// `{"kind": "windows"|"gnome", "pid": <owner>, "os": ..., "values": {...}}`
+/// under [key].
 class ProxySnapshotStorage {
   static const key = 'yotavpn.system_proxy.snapshot';
 
-  static Future<void> save(String kind, Map<String, Object?> values) async {
+  static Future<void> save(String kind, Map<String, Object?> values, {int? ownerPid}) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(key, jsonEncode({'kind': kind, 'values': values}));
+    await prefs.setString(
+      key,
+      jsonEncode({'kind': kind, 'pid': ownerPid ?? pid, 'os': Platform.operatingSystem, 'values': values}),
+    );
   }
 
-  /// The stored values for [kind]; null when absent, written by another
+  /// The stored snapshot for [kind]; null when absent, written by another
   /// implementation (left untouched) or corrupt (cleared).
-  static Future<Map<String, dynamic>?> load(String kind) async {
+  static Future<StoredProxySnapshot?> load(String kind) async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(key);
     if (raw == null) return null;
     try {
       final m = jsonDecode(raw) as Map<String, dynamic>;
       if (m['kind'] != kind) return null;
-      return (m['values'] as Map).cast<String, dynamic>();
+      final owner = m['pid'];
+      return StoredProxySnapshot((m['values'] as Map).cast<String, dynamic>(), owner is int ? owner : null);
     } catch (_) {
       await prefs.remove(key);
       return null;
@@ -68,6 +82,79 @@ class ProxySnapshotStorage {
   }
 
   static Future<void> clear() async => (await SharedPreferences.getInstance()).remove(key);
+}
+
+/// Whether process [pid] is a running yotavpn instance (used to tell a live
+/// first instance from a crash leftover).
+typedef PidAliveCheck = bool Function(int pid);
+
+/// Executable names that identify a yotavpn process (so a recycled PID that
+/// now belongs to some other program does not count as "owner still alive").
+bool _isYotavpnName(String name) {
+  final n = name.toLowerCase();
+  if (n.contains('yotavpn')) return true;
+  final own = Platform.resolvedExecutable.split(RegExp(r'[\\/]')).last.toLowerCase();
+  return own.isNotEmpty && n.trim() == own;
+}
+
+/// True when `tasklist /FI "PID eq <pid>" /FO CSV /NH` output shows [pid] as a
+/// yotavpn process. "INFO: No tasks..." and other image names mean not alive.
+bool tasklistShowsYotavpn(String stdout, int pid) {
+  for (final line in stdout.split(RegExp(r'\r?\n'))) {
+    final cols = RegExp(r'"([^"]*)"').allMatches(line).map((m) => m[1]!).toList();
+    if (cols.length >= 2 && cols[1] == '$pid') return _isYotavpnName(cols[0]);
+  }
+  return false;
+}
+
+/// True when the /proc entry of a process looks like yotavpn (comm or the
+/// first element of cmdline).
+bool procLooksLikeYotavpn({String? comm, String? cmdline}) {
+  if (comm != null && _isYotavpnName(comm.trim())) return true;
+  final exe = cmdline?.split('\u0000').first;
+  return exe != null && exe.isNotEmpty && _isYotavpnName(exe.split('/').last);
+}
+
+/// Default liveness check: Windows via `tasklist`, Linux via `/proc`.
+bool defaultIsPidAlive(int target) {
+  if (Platform.isWindows) {
+    final r = Process.runSync('tasklist', ['/FI', 'PID eq $target', '/FO', 'CSV', '/NH']);
+    return r.exitCode == 0 && tasklistShowsYotavpn('${r.stdout}', target);
+  }
+  final dir = Directory('/proc/$target');
+  if (!dir.existsSync()) return false;
+  String? read(String f) {
+    try {
+      return File('/proc/$target/$f').readAsStringSync();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  return procLooksLikeYotavpn(comm: read('comm'), cmdline: read('cmdline'));
+}
+
+/// Loads the persisted snapshot for [kind] if it is a crash leftover.
+/// Returns null when there is none, or when it belongs to ANOTHER yotavpn
+/// instance that is still running (its snapshot must stay intact). Snapshots
+/// without an owner pid (older versions) are treated as stale. If the
+/// liveness check itself fails the snapshot is conservatively left alone.
+Future<StoredProxySnapshot?> loadStaleSnapshot(
+  String kind, {
+  required int ownPid,
+  required PidAliveCheck isAlive,
+}) async {
+  final stored = await ProxySnapshotStorage.load(kind);
+  if (stored == null) return null;
+  final owner = stored.pid;
+  if (owner != null && owner != ownPid) {
+    try {
+      if (isAlive(owner)) return null;
+    } catch (_) {
+      return null;
+    }
+  }
+  return stored;
 }
 
 /// Result of an external command (reg.exe, gsettings).
@@ -106,9 +193,11 @@ class RegValue {
 /// WinINet proxy via HKCU registry + InternetSetOptionW so running apps
 /// pick the change up immediately. No admin rights needed.
 class WindowsSystemProxy implements SystemProxy {
-  WindowsSystemProxy({CommandRunner? run, void Function()? notify})
+  WindowsSystemProxy({CommandRunner? run, void Function()? notify, PidAliveCheck? isPidAlive, int? currentPid})
     : _run = run ?? runCommand,
-      _notify = notify ?? _winInetNotify;
+      _notify = notify ?? _winInetNotify,
+      _isPidAlive = isPidAlive ?? defaultIsPidAlive,
+      _ownPid = currentPid ?? pid;
 
   static const _key = r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings';
   static const _optionSettingsChanged = 39;
@@ -121,6 +210,8 @@ class WindowsSystemProxy implements SystemProxy {
 
   final CommandRunner _run;
   final void Function() _notify;
+  final PidAliveCheck _isPidAlive;
+  final int _ownPid;
   Map<String, RegValue>? _snapshot;
 
   /// True while our proxy is applied (a snapshot is held).
@@ -175,7 +266,7 @@ class WindowsSystemProxy implements SystemProxy {
       // Persist before touching anything so a crash can still be recovered.
       await ProxySnapshotStorage.save('windows', {
         for (final e in snap.entries) e.key: {'present': e.value.present, 'type': e.value.type, 'data': e.value.data},
-      });
+      }, ownerPid: _ownPid);
       _snapshot = snap;
     }
     try {
@@ -215,10 +306,10 @@ class WindowsSystemProxy implements SystemProxy {
   @override
   Future<bool> recoverStale() async {
     if (_snapshot != null) return false; // our own live snapshot
-    final stored = await ProxySnapshotStorage.load('windows');
+    final stored = await loadStaleSnapshot('windows', ownPid: _ownPid, isAlive: _isPidAlive);
     if (stored == null) return false;
     _snapshot = {
-      for (final e in stored.entries)
+      for (final e in stored.values.entries)
         e.key: (e.value['present'] as bool)
             ? RegValue(e.value['type'] as String, e.value['data'] as String)
             : const RegValue.absent(),
@@ -241,7 +332,10 @@ class WindowsSystemProxy implements SystemProxy {
 
 /// GNOME (and most GTK desktops) via gsettings. KDE: TODO (kwriteconfig).
 class GnomeSystemProxy implements SystemProxy {
-  GnomeSystemProxy({CommandRunner? run}) : _run = run ?? runCommand;
+  GnomeSystemProxy({CommandRunner? run, PidAliveCheck? isPidAlive, int? currentPid})
+    : _run = run ?? runCommand,
+      _isPidAlive = isPidAlive ?? defaultIsPidAlive,
+      _ownPid = currentPid ?? pid;
 
   static const _schema = 'org.gnome.system.proxy';
 
@@ -258,6 +352,8 @@ class GnomeSystemProxy implements SystemProxy {
   ];
 
   final CommandRunner _run;
+  final PidAliveCheck _isPidAlive;
+  final int _ownPid;
   Map<(String, String), String>? _snapshot;
 
   bool get hasSnapshot => _snapshot != null;
@@ -282,7 +378,9 @@ class GnomeSystemProxy implements SystemProxy {
       for (final k in _keys) {
         snap[k] = await _get(k.$1, k.$2);
       }
-      await ProxySnapshotStorage.save('gnome', {for (final e in snap.entries) '${e.key.$1}|${e.key.$2}': e.value});
+      await ProxySnapshotStorage.save('gnome', {
+        for (final e in snap.entries) '${e.key.$1}|${e.key.$2}': e.value,
+      }, ownerPid: _ownPid);
       _snapshot = snap;
     }
     try {
@@ -321,10 +419,10 @@ class GnomeSystemProxy implements SystemProxy {
   @override
   Future<bool> recoverStale() async {
     if (_snapshot != null) return false; // our own live snapshot
-    final stored = await ProxySnapshotStorage.load('gnome');
+    final stored = await loadStaleSnapshot('gnome', ownPid: _ownPid, isAlive: _isPidAlive);
     if (stored == null) return false;
     final snap = <(String, String), String>{};
-    for (final e in stored.entries) {
+    for (final e in stored.values.entries) {
       final i = e.key.indexOf('|');
       if (i > 0) snap[(e.key.substring(0, i), e.key.substring(i + 1))] = e.value as String;
     }

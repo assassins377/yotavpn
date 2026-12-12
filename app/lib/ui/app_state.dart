@@ -53,14 +53,27 @@ class AppState extends ChangeNotifier {
   /// against a not-yet-loaded (empty) list and wipe stored profiles/secrets.
   bool isLoadingProfiles = false;
 
-  /// Non-null while the last load/save could not use secure storage (e.g.
-  /// credentials were kept unencrypted or could not be read). Cleared when a
-  /// later load/save completes without a fallback.
-  String? storageWarning;
+  /// Set when the stored profiles could not be loaded. While set, profile
+  /// mutations are refused (they would overwrite the unreadable stored data
+  /// and delete its secrets); [retryLoadProfiles] clears it on success.
+  String? profilesLoadError;
+  bool get hasProfilesLoadError => profilesLoadError != null;
+
+  /// Same for the stored settings (updating them would replace unread values).
+  String? settingsLoadError;
+
+  /// Active secure-storage warnings: unread credentials from the last load
+  /// (kept until a clean reload / the affected profiles are gone or re-saved)
+  /// and, separately, a fallback to unencrypted credentials in the last save.
+  String? get storageWarning => store.warning;
+
+  /// Only the last save's fallback (credentials written unencrypted).
+  String? get saveWarning => store.saveWarning;
 
   Future<void>? _loadFuture;
   Future<void>? _initFuture;
-  Future<void> _queue = Future.value();
+  Future<void>? _queue; // created lazily, in the caller's zone
+  String? _loggedWarning;
 
   /// Startup: loads profiles/settings and restores system proxy settings left
   /// behind by an earlier unclean exit. Safe to call more than once.
@@ -79,45 +92,61 @@ class AppState extends ChangeNotifier {
       logs.add(CoreLogLine('error', 'Не удалось восстановить системный прокси после некорректного завершения: $e'));
       notifyListeners();
     }
-    try {
-      await loading;
-    } catch (e) {
-      logs.add(CoreLogLine('error', 'Не удалось загрузить профили: $e'));
-      notifyListeners();
-    }
+    await loading;
   }
 
+  /// Loads profiles, selection and settings. Never throws: failures are kept in
+  /// [profilesLoadError] / [settingsLoadError] and block overwriting mutations.
   Future<void> load() {
     final f = _load();
     _loadFuture = f;
     return f;
   }
 
+  Future<void> retryLoadProfiles() => load();
+
   Future<void> _load() async {
     isLoadingProfiles = true;
     notifyListeners();
     try {
-      profiles = await store.loadProfiles();
+      try {
+        profiles = await store.loadProfiles();
+        profilesLoadError = null;
+      } catch (e) {
+        profilesLoadError = '$e';
+        logs.add(CoreLogLine('error', 'Не удалось загрузить профили: $e'));
+      }
       _syncStoreWarning();
-      selectedId = await store.loadSelectedId();
-      settings = await store.loadSettings();
+      try {
+        selectedId = await store.loadSelectedId();
+        settings = await store.loadSettings();
+        settingsLoadError = null;
+      } catch (e) {
+        settingsLoadError = '$e';
+        logs.add(CoreLogLine('error', 'Не удалось загрузить настройки: $e'));
+      }
     } finally {
       isLoadingProfiles = false;
       notifyListeners();
     }
   }
 
-  /// Waits for the initial load (starting it if nobody did). Never throws:
-  /// load errors are reported by [init].
+  /// Waits for the latest load (starting the initial one if nobody did).
   Future<void> _ready() async {
-    try {
-      await (_initFuture ?? _loadFuture ?? load());
-    } catch (_) {}
+    await (_initFuture ?? (_loadFuture ??= load()));
+    // A retry may have replaced the load; mutations wait for the newest one.
+    final latest = _loadFuture;
+    if (latest != null) await latest;
   }
 
-  /// Runs profile mutations one after another, after the initial load.
+  void _requireProfilesLoaded() {
+    final e = profilesLoadError;
+    if (e != null) throw ProfilesUnavailableException('Профили не загружены, изменения отключены: $e');
+  }
+
+  /// Runs profile/settings mutations one after another, after the initial load.
   Future<T> _mutate<T>(Future<T> Function() action) {
-    final run = _queue.then((_) async {
+    final run = (_queue ?? Future<void>.value()).then((_) async {
       await _ready();
       return action();
     });
@@ -127,12 +156,14 @@ class AppState extends ChangeNotifier {
 
   void _syncStoreWarning() {
     final w = store.warning;
-    if (w != null && w != storageWarning) logs.add(CoreLogLine('warn', w));
-    storageWarning = w;
+    if (w != null && w != _loggedWarning) logs.add(CoreLogLine('warn', w));
+    _loggedWarning = w;
   }
 
   /// Imports links / subscription text. Returns the parse result for UI feedback.
+  /// Throws [ProfilesUnavailableException] if stored profiles could not be loaded.
   Future<ParseResult> importText(String text) => _mutate(() async {
+    _requireProfilesLoaded();
     final result = parseMany(text);
     if (result.profiles.isNotEmpty) {
       profiles = [...profiles, ...result.profiles];
@@ -146,6 +177,7 @@ class AppState extends ChangeNotifier {
   });
 
   Future<void> deleteProfile(String id) => _mutate(() async {
+    _requireProfilesLoaded();
     profiles = profiles
         .where((p) => p.id != id)
         .map((p) => p.detourId == id ? p.copyWith(clearDetour: true) : p)
@@ -158,6 +190,7 @@ class AppState extends ChangeNotifier {
   });
 
   Future<void> setDetour(String id, String? detourId) => _mutate(() async {
+    _requireProfilesLoaded();
     profiles = profiles
         .map((p) => p.id == id ? p.copyWith(detourId: detourId, clearDetour: detourId == null) : p)
         .toList();
@@ -167,14 +200,20 @@ class AppState extends ChangeNotifier {
   });
 
   Future<void> select(String id) => _mutate(() async {
+    _requireProfilesLoaded();
     selectedId = id;
     await store.saveSelectedId(id);
     notifyListeners();
   });
 
-  Future<void> updateSettings(AppSettings s) => _mutate(() async {
-    settings = s;
-    await store.saveSettings(s);
+  /// Applies [update] to the CURRENT settings once loading is done (inside the
+  /// mutation queue), so callers that built their change before the load
+  /// finished can never overwrite loaded values with stale defaults.
+  Future<void> updateSettings(AppSettings Function(AppSettings current) update) => _mutate(() async {
+    final e = settingsLoadError;
+    if (e != null) throw ProfilesUnavailableException('Настройки не загружены, изменения отключены: $e');
+    settings = update(settings);
+    await store.saveSettings(settings);
     notifyListeners();
   });
 
@@ -184,54 +223,115 @@ class AppState extends ChangeNotifier {
   /// True when the system proxy was switched on by us and not yet restored.
   bool _systemProxyApplied = false;
 
-  Future<void> toggle() async {
+  // --- connection lifecycle -------------------------------------------------
+  // connect / disconnect / shutdown run strictly one after another. A
+  // disconnect or shutdown requested while a connect is in flight cancels it
+  // (generation counter) and then runs AFTER the connect settled, so the final
+  // state is always "core stopped, system proxy restored".
+
+  Future<void>? _lifecycle; // created lazily, in the caller's zone
+  int _generation = 0;
+  int _pendingConnects = 0;
+  int _pendingDisconnects = 0;
+
+  Future<T> _serialLifecycle<T>(Future<T> Function() action) {
+    final run = (_lifecycle ?? Future<void>.value()).then((_) => action());
+    _lifecycle = run.then((_) {}, onError: (Object _) {});
+    return run;
+  }
+
+  /// Flips the intended state: connects when idle (or while a disconnect is
+  /// queued), disconnects when active or while a connect is in flight.
+  Future<void> toggle() {
+    if (_pendingDisconnects > 0) return connect();
+    return (isActive || _pendingConnects > 0) ? disconnect() : connect();
+  }
+
+  Future<void> connect() {
+    final gen = _generation;
+    _pendingConnects++;
+    return _serialLifecycle(() async {
+      try {
+        await _connect(gen);
+      } finally {
+        _pendingConnects--;
+      }
+    });
+  }
+
+  Future<void> disconnect() {
+    _generation++; // cancels a connect that is still in flight
+    _pendingDisconnects++;
+    return _serialLifecycle(() async {
+      try {
+        await _disconnect();
+      } finally {
+        _pendingDisconnects--;
+      }
+    });
+  }
+
+  bool _cancelled(int gen) => gen != _generation;
+
+  Future<void> _connect(int gen) async {
     lastError = null;
-    if (!isActive) await _ready(); // the selected profile is only known after loading
+    await _ready(); // the selected profile is only known after loading
     try {
-      if (isActive) {
-        Object? stopError;
+      if (_cancelled(gen)) return;
+      if (hasProfilesLoadError) throw ProfilesUnavailableException('Профили не загружены: $profilesLoadError');
+      final p = selected;
+      if (p == null) throw StateError('Сначала добавьте профиль');
+      final json = ConfigGenerator(android: Platform.isAndroid).generateJson(p, settings, all: profiles);
+      await core.start(json);
+      if (_cancelled(gen)) return; // the pending disconnect stops the core
+      if (_usesSystemProxy) {
+        try {
+          await systemProxy.enable('127.0.0.1', settings.proxyPort);
+          _systemProxyApplied = true;
+        } catch (e) {
+          // The core is running but the proxy could not be applied: roll back.
+          try {
+            await systemProxy.disable();
+          } catch (rollbackError) {
+            logs.add(CoreLogLine('error', 'Откат системного прокси не удался: $rollbackError'));
+          }
+          _systemProxyApplied = false;
+          try {
+            await core.stop();
+          } catch (stopError) {
+            logs.add(CoreLogLine('error', 'Остановка ядра после ошибки прокси не удалась: $stopError'));
+          }
+          throw StateError('Не удалось включить системный прокси: $e');
+        }
+      }
+    } catch (e) {
+      lastError = '$e';
+    }
+    notifyListeners();
+  }
+
+  Future<void> _disconnect() async {
+    lastError = null;
+    try {
+      Object? stopError;
+      if (status != CoreStatus.stopped) {
         try {
           await core.stop();
         } catch (e) {
           stopError = e;
         }
-        // Always try to restore the previous system proxy, even if stop failed.
-        if (_systemProxyApplied || _usesSystemProxy) {
-          try {
-            await systemProxy.disable();
-            _systemProxyApplied = false;
-          } catch (e) {
-            stopError ??= e;
-            logs.add(CoreLogLine('error', 'Не удалось восстановить системный прокси: $e'));
-          }
-        }
-        if (stopError != null) throw stopError;
-      } else {
-        final p = selected;
-        if (p == null) throw StateError('Сначала добавьте профиль');
-        final json = ConfigGenerator(android: Platform.isAndroid).generateJson(p, settings, all: profiles);
-        await core.start(json);
-        if (_usesSystemProxy) {
-          try {
-            await systemProxy.enable('127.0.0.1', settings.proxyPort);
-            _systemProxyApplied = true;
-          } catch (e) {
-            // The core is running but the proxy could not be applied: roll back.
-            try {
-              await systemProxy.disable();
-            } catch (rollbackError) {
-              logs.add(CoreLogLine('error', 'Откат системного прокси не удался: $rollbackError'));
-            }
-            _systemProxyApplied = false;
-            try {
-              await core.stop();
-            } catch (stopError) {
-              logs.add(CoreLogLine('error', 'Остановка ядра после ошибки прокси не удалась: $stopError'));
-            }
-            throw StateError('Не удалось включить системный прокси: $e');
-          }
+      }
+      // Always try to restore the previous system proxy, even if stop failed.
+      if (_systemProxyApplied || _usesSystemProxy) {
+        try {
+          await systemProxy.disable();
+          _systemProxyApplied = false;
+        } catch (e) {
+          stopError ??= e;
+          logs.add(CoreLogLine('error', 'Не удалось восстановить системный прокси: $e'));
         }
       }
+      if (stopError != null) throw stopError;
     } catch (e) {
       lastError = '$e';
     }
@@ -243,25 +343,29 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Window-close path (desktop): restore the system proxy FIRST, then stop
-  /// the core, awaiting both. Failures are logged; a failed proxy restore keeps
-  /// its persisted snapshot so the next start retries it.
-  Future<void> shutdown() async {
-    if (_systemProxyApplied) {
-      try {
-        await systemProxy.disable();
-        _systemProxyApplied = false;
-      } catch (e) {
-        logs.add(CoreLogLine('error', 'Не удалось восстановить системный прокси при выходе: $e'));
+  /// Window-close path (desktop): cancels a connect in flight, waits for it to
+  /// settle, restores the system proxy FIRST and then stops the core. Failures
+  /// are logged; a failed proxy restore keeps its persisted snapshot so the
+  /// next start retries it.
+  Future<void> shutdown() {
+    _generation++;
+    return _serialLifecycle(() async {
+      if (_systemProxyApplied) {
+        try {
+          await systemProxy.disable();
+          _systemProxyApplied = false;
+        } catch (e) {
+          logs.add(CoreLogLine('error', 'Не удалось восстановить системный прокси при выходе: $e'));
+        }
       }
-    }
-    if (isActive) {
-      try {
-        await core.stop();
-      } catch (e) {
-        logs.add(CoreLogLine('error', 'Не удалось остановить ядро при выходе: $e'));
+      if (isActive) {
+        try {
+          await core.stop();
+        } catch (e) {
+          logs.add(CoreLogLine('error', 'Не удалось остановить ядро при выходе: $e'));
+        }
       }
-    }
+    });
   }
 
   @override
@@ -276,4 +380,13 @@ class AppState extends ChangeNotifier {
     _logSub.cancel();
     super.dispose();
   }
+}
+
+/// Raised when a change is refused because the stored data could not be loaded
+/// (saving would overwrite it).
+class ProfilesUnavailableException implements Exception {
+  ProfilesUnavailableException(this.message);
+  final String message;
+  @override
+  String toString() => message;
 }

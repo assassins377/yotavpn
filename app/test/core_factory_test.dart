@@ -74,7 +74,7 @@ void main() {
     );
     await state.load();
     await state.importText('hy2://pw@hy.example.com:443#H');
-    await state.updateSettings(state.settings.copyWith(mode: ConnectionMode.systemProxy));
+    await state.updateSettings((s) => s.copyWith(mode: ConnectionMode.systemProxy));
     final statuses = <CoreStatus>[];
     final sub = core.status.listen(statuses.add);
     await state.toggle();

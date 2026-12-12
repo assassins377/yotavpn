@@ -106,7 +106,7 @@ void main() {
       final futures = [
         state.deleteProfile(ids[0]),
         state.select(ids[1]),
-        state.updateSettings(const AppSettings(proxyPort: 3456)),
+        state.updateSettings((_) => const AppSettings(proxyPort: 3456)),
         state.setDetour(ids[1], null),
       ];
       await Future<void>.delayed(const Duration(milliseconds: 20));
@@ -156,15 +156,17 @@ void main() {
       expect(state.isActive, isTrue);
     });
 
-    test('init() is idempotent and a failing load is logged, not thrown', () async {
+    test('init() is idempotent and a failing load is logged, not thrown, and blocks mutations', () async {
       SharedPreferences.setMockInitialValues({'profiles.v1': '{broken'});
       final state = _state(MemorySecretStore());
       await state.init();
       await state.init();
       expect(state.isLoadingProfiles, isFalse);
       expect(state.logs.where((l) => l.level == 'error'), hasLength(1));
-      await state.importText(_a); // still usable
-      expect(state.profiles, hasLength(1));
+      expect(state.hasProfilesLoadError, isTrue);
+      // Unreadable stored data must not be overwritten by a new import.
+      await expectLater(state.importText(_a), throwsA(isA<ProfilesUnavailableException>()));
+      expect(state.profiles, isEmpty);
     });
 
     testWidgets('profiles screen shows a spinner and disables add/delete while loading', (tester) async {
@@ -298,7 +300,7 @@ void main() {
     // (setup before the host is pumped, the exit request itself in runAsync).
     Future<void> connectInProxyMode(AppState state) async {
       await state.importText(_a);
-      await state.updateSettings(state.settings.copyWith(mode: ConnectionMode.systemProxy));
+      await state.updateSettings((s) => s.copyWith(mode: ConnectionMode.systemProxy));
       await state.toggle();
     }
 

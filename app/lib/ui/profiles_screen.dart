@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import '../profiles/link_parser.dart';
 import 'app_state.dart';
 
 class ProfilesScreen extends StatelessWidget {
@@ -20,19 +21,26 @@ class ProfilesScreen extends StatelessWidget {
       messenger.showSnackBar(const SnackBar(content: Text('Буфер обмена пуст')));
       return;
     }
-    final r = await state.importText(text);
+    final ParseResult r;
+    try {
+      r = await state.importText(text);
+    } on ProfilesUnavailableException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('$e'), duration: const Duration(seconds: 10)));
+      return;
+    }
     if (!context.mounted) return;
     final warning = state.storageWarning;
+    final savedUnencrypted = state.saveWarning != null;
     if (r.errors.isEmpty) {
       messenger.showSnackBar(
         SnackBar(
           content: Text(
-            warning == null
+            !savedUnencrypted
                 ? 'Добавлено профилей: ${r.profiles.length}'
                 : 'Добавлено профилей: ${r.profiles.length}. ⚠ Пароли сохранены без шифрования: защищённое хранилище недоступно',
           ),
-          backgroundColor: warning == null ? null : Theme.of(context).colorScheme.errorContainer,
-          duration: warning == null ? const Duration(seconds: 4) : const Duration(seconds: 10),
+          backgroundColor: !savedUnencrypted ? null : Theme.of(context).colorScheme.errorContainer,
+          duration: !savedUnencrypted ? const Duration(seconds: 4) : const Duration(seconds: 10),
         ),
       );
       return;
@@ -82,6 +90,15 @@ class ProfilesScreen extends StatelessWidget {
     if (text != null && context.mounted) await _import(context, text);
   }
 
+  Future<void> _guarded(BuildContext context, Future<void> action) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await action;
+    } on ProfilesUnavailableException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
   Future<void> _chooseDetour(BuildContext context, String id) async {
     final others = state.profiles.where((p) => p.id != id).toList();
     final choice = await showDialog<String>(
@@ -94,17 +111,24 @@ class ProfilesScreen extends StatelessWidget {
         ],
       ),
     );
-    if (choice != null) await state.setDetour(id, choice.isEmpty ? null : choice);
+    if (choice != null && context.mounted) {
+      await _guarded(context, state.setDetour(id, choice.isEmpty ? null : choice));
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     // Everything below listens to [state] through the parent ListenableBuilder.
-    final loading = state.isLoadingProfiles;
+    final loadError = state.profilesLoadError;
+    // Adding/deleting is blocked while loading and after a failed load: saving
+    // from an empty in-memory list would overwrite the stored profiles.
+    final loading = state.isLoadingProfiles || loadError != null;
     final warning = state.storageWarning;
     return Scaffold(
       body: Column(
         children: [
+          if (loadError != null && !state.isLoadingProfiles)
+            _LoadErrorBanner(message: loadError, onRetry: state.retryLoadProfiles),
           if (warning != null) _StorageWarningBanner(message: warning),
           Expanded(child: _body(context, loading)),
         ],
@@ -132,9 +156,10 @@ class ProfilesScreen extends StatelessWidget {
   }
 
   Widget _body(BuildContext context, bool loading) {
-    if (loading) {
+    if (state.isLoadingProfiles) {
       return const Center(child: CircularProgressIndicator(key: Key('profiles-loading')));
     }
+    if (state.hasProfilesLoadError) return const SizedBox.shrink();
     if (state.profiles.isEmpty) {
       return const Center(
         child: Text('Профилей пока нет.\nСкопируйте ссылку и нажмите «Вставить».', textAlign: TextAlign.center),
@@ -153,10 +178,10 @@ class ProfilesScreen extends StatelessWidget {
                   'через ${state.profiles.where((o) => o.id == p.detourId).map((o) => o.name).firstOrNull ?? '?'}',
               ].join('\n'),
             ),
-            onTap: () => state.select(p.id),
+            onTap: () => _guarded(context, state.select(p.id)),
             trailing: PopupMenuButton<String>(
               onSelected: (v) {
-                if (v == 'delete') state.deleteProfile(p.id);
+                if (v == 'delete') _guarded(context, state.deleteProfile(p.id));
                 if (v == 'detour') _chooseDetour(context, p.id);
               },
               itemBuilder: (_) => const [
@@ -166,6 +191,39 @@ class ProfilesScreen extends StatelessWidget {
             ),
           ),
       ],
+    );
+  }
+}
+
+/// Shown when stored profiles could not be read: nothing can be changed until
+/// a retry succeeds.
+class _LoadErrorBanner extends StatelessWidget {
+  const _LoadErrorBanner({required this.message, required this.onRetry});
+  final String message;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      key: const Key('profiles-load-error'),
+      color: scheme.errorContainer,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Row(
+          children: [
+            Icon(Icons.error_outline, color: scheme.onErrorContainer),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                'Не удалось загрузить сохранённые профили. Добавление и удаление отключены, чтобы не потерять данные.\n$message',
+                style: TextStyle(color: scheme.onErrorContainer),
+              ),
+            ),
+            TextButton(key: const Key('profiles-retry'), onPressed: onRetry, child: const Text('Повторить')),
+          ],
+        ),
+      ),
     );
   }
 }

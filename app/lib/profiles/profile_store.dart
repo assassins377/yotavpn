@@ -20,22 +20,46 @@ class ProfileStore {
 
   final SecretStore secrets;
 
-  /// Set when secure storage could not be used (credentials were kept where
-  /// they were instead of being lost). Shown to the user / logged by the app.
-  String? warning;
-
   /// Profiles whose credentials could not be read from the secret store; their
   /// stored credentials must not be deleted just because memory has none.
   final Set<String> _unhydrated = {};
+
+  /// Legacy profiles whose plaintext credentials could not be moved yet.
+  final Set<String> _legacyPending = {};
+  String _loadError = '';
+
+  /// Set by the last save when credentials had to stay unencrypted in prefs.
+  String? saveWarning;
+
+  /// Persists while profiles are in memory without their credentials (read
+  /// failed) or still hold plaintext legacy credentials. Saving ANOTHER
+  /// profile does not clear it; a successful reload, deleting the affected
+  /// profiles or saving their credentials does.
+  String? get loadWarning {
+    if (_unhydrated.isNotEmpty) return 'Защищённое хранилище недоступно, пароли не прочитаны: $_loadError';
+    if (_legacyPending.isNotEmpty) {
+      return 'Защищённое хранилище недоступно, пароли пока остаются в настройках приложения: $_loadError';
+    }
+    return null;
+  }
+
+  /// Everything the user must know about secure storage right now (load and
+  /// save problems combined), or null.
+  String? get warning {
+    final all = [loadWarning, saveWarning].whereType<String>();
+    return all.isEmpty ? null : all.join('\n');
+  }
 
   static String secretKey(String profileId) => 'yotavpn.profile.secrets.$profileId';
 
   Future<List<Profile>> loadProfiles() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_kProfiles);
-    warning = null;
-    if (raw == null) return [];
+    saveWarning = null;
     _unhydrated.clear();
+    _legacyPending.clear();
+    _loadError = '';
+    if (raw == null) return [];
     final list = (jsonDecode(raw) as List).cast<Map<String, dynamic>>();
     final profiles = <Profile>[];
     final legacy = <Profile>[];
@@ -51,7 +75,7 @@ class ProfileStore {
           }
         } catch (e) {
           _unhydrated.add(p.id);
-          warning = 'Защищённое хранилище недоступно, пароли не прочитаны: ${_brief(e)}';
+          _loadError = _brief(e);
         }
       }
       profiles.add(p);
@@ -69,7 +93,8 @@ class ProfileStore {
         await secrets.write(secretKey(p.id), jsonEncode(p.secretsJson()));
       }
     } catch (e) {
-      warning = 'Защищённое хранилище недоступно, пароли пока остаются в настройках приложения: ${_brief(e)}';
+      _legacyPending.addAll(legacy.map((p) => p.id));
+      _loadError = _brief(e);
       return;
     }
     await _writePublic(all);
@@ -79,7 +104,7 @@ class ProfileStore {
     final prefs = await SharedPreferences.getInstance();
     final previousIds = _storedIds(prefs.getString(_kProfiles));
     final currentIds = profiles.map((p) => p.id).toSet();
-    warning = null;
+    saveWarning = null;
     final inline = <String>{}; // profiles whose credentials stay in prefs (storage broken)
 
     // 1) credentials first
@@ -88,12 +113,13 @@ class ProfileStore {
         if (p.hasSecrets) {
           await secrets.write(secretKey(p.id), jsonEncode(p.secretsJson()));
           _unhydrated.remove(p.id);
+          _legacyPending.remove(p.id);
         } else if (!_unhydrated.contains(p.id)) {
           await secrets.delete(secretKey(p.id));
         }
       } catch (e) {
         if (p.hasSecrets) inline.add(p.id);
-        warning = 'Защищённое хранилище недоступно, пароли сохранены без шифрования: ${_brief(e)}';
+        saveWarning = 'Защищённое хранилище недоступно, пароли сохранены без шифрования: ${_brief(e)}';
       }
     }
     // 2) then metadata (without credentials, except the degraded case above)
@@ -104,6 +130,7 @@ class ProfileStore {
     // 3) finally forget credentials of deleted profiles
     for (final id in previousIds.difference(currentIds)) {
       _unhydrated.remove(id);
+      _legacyPending.remove(id);
       try {
         await secrets.delete(secretKey(id));
       } catch (_) {

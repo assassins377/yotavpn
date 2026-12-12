@@ -410,7 +410,7 @@ void main() {
       );
       await state.init();
       await state.importText('hy2://pw@hy.example.com:443#H');
-      await state.updateSettings(state.settings.copyWith(mode: ConnectionMode.systemProxy));
+      await state.updateSettings((s) => s.copyWith(mode: ConnectionMode.systemProxy));
       await state.toggle();
       expect(state.isActive, isTrue);
       await state.shutdown();
@@ -428,7 +428,7 @@ void main() {
       );
       await state.init();
       await state.importText('hy2://pw@hy.example.com:443#H');
-      await state.updateSettings(state.settings.copyWith(mode: ConnectionMode.systemProxy));
+      await state.updateSettings((s) => s.copyWith(mode: ConnectionMode.systemProxy));
       await state.toggle();
       reg.failAddNumber = 4;
       await state.shutdown(); // must not throw
@@ -460,7 +460,7 @@ void main() {
       );
       await state.load();
       await state.importText('hy2://pw@hy.example.com:443#H');
-      await state.updateSettings(state.settings.copyWith(mode: ConnectionMode.systemProxy));
+      await state.updateSettings((s) => s.copyWith(mode: ConnectionMode.systemProxy));
       await state.toggle();
       expect(core.currentStatus, CoreStatus.stopped);
       expect(proxy.disableCalls, 1);
@@ -481,7 +481,7 @@ void main() {
       );
       await state.load();
       await state.importText('hy2://pw@hy.example.com:443#H');
-      await state.updateSettings(state.settings.copyWith(mode: ConnectionMode.systemProxy));
+      await state.updateSettings((s) => s.copyWith(mode: ConnectionMode.systemProxy));
       await state.toggle();
       expect(state.isActive, isTrue);
       await state.toggle();

@@ -84,7 +84,7 @@ void main() {
     testWidgets('app builds in ${pref.name} theme and shows all tabs', (tester) async {
       final state = _state();
       await state.load();
-      await state.updateSettings(state.settings.copyWith(theme: pref));
+      await state.updateSettings((s) => s.copyWith(theme: pref));
       await tester.pumpWidget(YotaApp(state: state));
       expect(_appBrightness(tester), expected);
       expect(find.text('Отключено'), findsOneWidget);
@@ -117,7 +117,7 @@ void main() {
   testWidgets('switching theme in settings applies instantly and is saved', (tester) async {
     final state = _state();
     await state.load();
-    await state.updateSettings(state.settings.copyWith(theme: ThemePreference.light));
+    await state.updateSettings((s) => s.copyWith(theme: ThemePreference.light));
     await tester.pumpWidget(YotaApp(state: state));
     await tester.tap(find.text('Настройки'));
     await tester.pumpAndSettle();

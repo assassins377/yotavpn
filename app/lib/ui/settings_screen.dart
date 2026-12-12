@@ -12,12 +12,16 @@ class SettingsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = state.settings;
+    // Settings are only editable once the stored values are loaded, so a change
+    // can never be based on (and overwrite with) default values.
+    final locked = state.isLoadingProfiles || state.settingsLoadError != null;
+    final busy = state.isActive || locked;
     return ListView(
       children: [
         const ListTile(title: Text('Режим подключения')),
         RadioGroup<ConnectionMode>(
           groupValue: s.mode,
-          onChanged: (v) => state.updateSettings(s.copyWith(mode: v)),
+          onChanged: (v) => locked ? null : state.updateSettings((c) => c.copyWith(mode: v)),
           child: const Column(
             children: [
               RadioListTile(
@@ -38,7 +42,7 @@ class SettingsScreen extends StatelessWidget {
           title: const Text('Российские сайты напрямую'),
           subtitle: const Text('.ru / .su / .рф и geoip:ru мимо прокси'),
           value: s.ruDirect,
-          onChanged: state.isActive ? null : (v) => state.updateSettings(s.copyWith(ruDirect: v)),
+          onChanged: busy ? null : (v) => state.updateSettings((c) => c.copyWith(ruDirect: v)),
         ),
         ListTile(title: const Text('DNS через прокси (DoH)'), subtitle: Text(s.dohServer)),
         SwitchListTile(
@@ -46,14 +50,14 @@ class SettingsScreen extends StatelessWidget {
           title: const Text('Поддержка IPv6'),
           subtitle: const Text('Включайте, только если сервер поддерживает IPv6'),
           value: s.enableIpv6,
-          onChanged: state.isActive ? null : (v) => state.updateSettings(s.copyWith(enableIpv6: v)),
+          onChanged: busy ? null : (v) => state.updateSettings((c) => c.copyWith(enableIpv6: v)),
         ),
         SwitchListTile(
           key: const Key('block-quic-switch'),
           title: const Text('Блокировать QUIC (UDP 443)'),
           subtitle: const Text('Переключает YouTube и браузер на TCP — часто ускоряет работу поверх Hysteria2'),
           value: s.blockQuic,
-          onChanged: state.isActive ? null : (v) => state.updateSettings(s.copyWith(blockQuic: v)),
+          onChanged: busy ? null : (v) => state.updateSettings((c) => c.copyWith(blockQuic: v)),
         ),
         const ListTile(
           title: Text('Hysteria2: скорость канала, Мбит/с'),
@@ -68,8 +72,8 @@ class SettingsScreen extends StatelessWidget {
                   key: const Key('hy2-up'),
                   label: 'Отдача (up_mbps)',
                   value: s.hy2UpMbps,
-                  enabled: !state.isActive,
-                  onChanged: (v) => state.updateSettings(s.copyWith(hy2UpMbps: v)),
+                  enabled: !busy,
+                  onChanged: (v) => state.updateSettings((c) => c.copyWith(hy2UpMbps: v)),
                 ),
               ),
               const SizedBox(width: 12),
@@ -78,8 +82,8 @@ class SettingsScreen extends StatelessWidget {
                   key: const Key('hy2-down'),
                   label: 'Загрузка (down_mbps)',
                   value: s.hy2DownMbps,
-                  enabled: !state.isActive,
-                  onChanged: (v) => state.updateSettings(s.copyWith(hy2DownMbps: v)),
+                  enabled: !busy,
+                  onChanged: (v) => state.updateSettings((c) => c.copyWith(hy2DownMbps: v)),
                 ),
               ),
             ],
@@ -98,7 +102,7 @@ class SettingsScreen extends StatelessWidget {
             ],
             selected: {s.theme},
             showSelectedIcon: false,
-            onSelectionChanged: (v) => state.updateSettings(s.copyWith(theme: v.first)),
+            onSelectionChanged: locked ? null : (v) => state.updateSettings((c) => c.copyWith(theme: v.first)),
           ),
         ),
         const Divider(),
@@ -106,7 +110,7 @@ class SettingsScreen extends StatelessWidget {
           title: const Text('Подробные логи (debug)'),
           subtitle: const Text('Для поиска проблем; применяется при следующем подключении'),
           value: s.logLevel == 'debug' || s.logLevel == 'trace',
-          onChanged: (v) => state.updateSettings(s.copyWith(logLevel: v ? 'debug' : 'info')),
+          onChanged: locked ? null : (v) => state.updateSettings((c) => c.copyWith(logLevel: v ? 'debug' : 'info')),
         ),
         const ListTile(title: Text('Ядро'), subtitle: Text('sing-box $singBoxVersion')),
         if (state.isActive)
