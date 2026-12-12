@@ -1,0 +1,143 @@
+@TestOn('linux')
+library;
+
+import 'dart:ffi';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:yotavpn/config/app_settings.dart';
+import 'package:yotavpn/config/config_generator.dart';
+import 'package:yotavpn/core/core_service.dart';
+import 'package:yotavpn/core/desktop_core_service.dart';
+import 'package:yotavpn/profiles/link_parser.dart';
+
+import 'support.dart';
+
+/// DesktopCoreService runs start/stop in a separate isolate. The stub library
+/// (test/stub/yotacore_stub.c, same C ABI as libyotacore) blocks about 1.2 s in
+/// YotaStart and 0.8 s in YotaStop; built with gcc into a temp dir.
+void main() {
+  final dir = Directory.systemTemp.createTempSync('yotastub');
+  final stub = '${dir.path}/libyotastub.so';
+  final built = Process.runSync('gcc', ['-shared', '-fPIC', '-o', stub, 'test/stub/yotacore_stub.c']).exitCode == 0;
+  final skip = built ? false : 'gcc not available to build the stub core';
+
+  late int Function() starts;
+  late int Function() stops;
+  if (built) {
+    final lib = DynamicLibrary.open(stub);
+    starts = lib.lookupFunction<Int32 Function(), int Function()>('YotaStubStarts');
+    stops = lib.lookupFunction<Int32 Function(), int Function()>('YotaStubStops');
+  }
+  tearDownAll(() => dir.deleteSync(recursive: true));
+
+  /// Counts how often the calling isolate's event loop runs while [f] runs.
+  Future<(int, Object?)> ticksDuring(Future<void> Function() f) async {
+    var ticks = 0;
+    final timer = Stream<void>.periodic(const Duration(milliseconds: 20)).listen((_) => ticks++);
+    Object? error;
+    try {
+      await f();
+    } catch (e) {
+      error = e;
+    }
+    await timer.cancel();
+    return (ticks, error);
+  }
+
+  test('start and stop run off the calling isolate, which stays responsive', () async {
+    final core = DesktopCoreService(libraryPath: stub);
+    final statuses = <CoreStatus>[];
+    final sub = core.status.listen(statuses.add);
+    final (startTicks, startError) = await ticksDuring(() => core.start('{}'));
+    expect(startError, isNull);
+    expect(core.currentStatus, CoreStatus.running);
+    expect(startTicks, greaterThan(20)); // ~60 ticks in 1.2 s if not blocked
+
+    final (stopTicks, stopError) = await ticksDuring(core.stop);
+    expect(stopError, isNull);
+    expect(core.currentStatus, CoreStatus.stopped);
+    expect(stopTicks, greaterThan(15)); // ~40 ticks in 0.8 s
+    await Future<void>.delayed(Duration.zero);
+    expect(statuses, [CoreStatus.starting, CoreStatus.running, CoreStatus.stopping, CoreStatus.stopped]);
+    await sub.cancel();
+    await core.dispose();
+  }, skip: skip);
+
+  test('a native start error is propagated and leaves the error status', () async {
+    final core = DesktopCoreService(libraryPath: stub);
+    await expectLater(
+      core.start('{"fail":true}'),
+      throwsA(isA<StateError>().having((e) => e.message, 'm', contains('stub'))),
+    );
+    expect(core.currentStatus, CoreStatus.error);
+    await core.stop();
+    expect(core.currentStatus, CoreStatus.stopped);
+    await core.dispose();
+  }, skip: skip);
+
+  test('stop requested while start is still running waits for it and stops the core', () async {
+    final core = DesktopCoreService(libraryPath: stub);
+    final before = stops();
+    final start = core.start('{}');
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    final stop = core.stop();
+    await Future.wait([start, stop]);
+    expect(stops(), before + 1);
+    expect(core.currentStatus, CoreStatus.stopped);
+    // Give a late status poll a chance to overwrite the state.
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    expect(core.currentStatus, CoreStatus.stopped);
+    await core.dispose();
+  }, skip: skip);
+
+  test('repeated starts are serialized and run one after another', () async {
+    final core = DesktopCoreService(libraryPath: stub);
+    final before = starts();
+    await Future.wait([core.start('{}'), core.start('{}')]);
+    expect(starts(), before + 2);
+    expect(core.currentStatus, CoreStatus.running);
+    await core.stop();
+    await core.dispose();
+  }, skip: skip);
+
+  test('a failing call (e.g. the library cannot be loaded) surfaces as an error', () async {
+    final core = DesktopCoreService(libraryPath: stub, startCall: (_, _) async => throw ArgumentError('cannot load'));
+    await expectLater(core.start('{}'), throwsArgumentError);
+    expect(core.currentStatus, CoreStatus.error);
+    await core.dispose();
+  }, skip: skip);
+
+  test('injected calls receive the library path and config', () async {
+    final seen = <String?>[];
+    final core = DesktopCoreService(
+      libraryPath: stub,
+      startCall: (path, cfg) async {
+        seen.addAll([path, cfg]);
+        return (error: null);
+      },
+      stopCall: (path, cfg) async {
+        seen.addAll([path, cfg]);
+        return (error: null);
+      },
+    );
+    await core.start('{"x":1}');
+    expect(core.currentStatus, CoreStatus.running);
+    await core.stop();
+    expect(seen, [stub, '{"x":1}', stub, null]);
+    await core.dispose();
+  }, skip: skip);
+
+  final real = Platform.environment['YOTACORE_LIB'] ?? 'native/linux/libyotacore.so';
+  test('real core: start/stop through the isolate work', () async {
+    final core = DesktopCoreService(libraryPath: real);
+    final p = parseLink(linkA);
+    const settings = AppSettings(mode: ConnectionMode.systemProxy, proxyPort: 28082);
+    final (_, error) = await ticksDuring(() => core.start(const ConfigGenerator().generateJson(p, settings)));
+    expect(error, isNull);
+    expect(core.currentStatus, CoreStatus.running);
+    await core.stop();
+    expect(core.currentStatus, CoreStatus.stopped);
+    await core.dispose();
+  }, skip: File(real).existsSync() ? false : 'libyotacore.so not built');
+}

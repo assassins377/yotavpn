@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
 
@@ -11,11 +12,65 @@ typedef _StrArgFn = Pointer<Utf8> Function(Pointer<Utf8>);
 typedef _FreeC = Void Function(Pointer<Utf8>);
 typedef _FreeD = void Function(Pointer<Utf8>);
 
+/// Result of a blocking native call: [error] is null on success.
+typedef DesktopCoreCallResult = ({String? error});
+
+/// Runs one blocking native call (start/stop) and returns its error text.
+/// The default implementation runs it in a separate isolate.
+typedef DesktopCoreCall = Future<DesktopCoreCallResult> Function(String libraryPath, String? configJson);
+
+// The blocking calls run in their own isolate. Only strings cross the isolate
+// boundary: the library path and the config go in, the error text comes out.
+// DynamicLibrary / Pointer objects cannot be sent, so the isolate opens the
+// same library itself (dlopen returns the already loaded image) and frees the
+// strings it received there. yotacore serializes Start/Stop/Status with one
+// mutex, so calls from different threads are safe.
+
+DesktopCoreCallResult _nativeStart(String libraryPath, String configJson) {
+  final lib = DynamicLibrary.open(libraryPath);
+  final start = lib.lookupFunction<_StrArgFn, _StrArgFn>('YotaStart');
+  final free = lib.lookupFunction<_FreeC, _FreeD>('YotaFree');
+  final cfg = configJson.toNativeUtf8();
+  try {
+    return (error: _takeWith(free, start(cfg)));
+  } finally {
+    malloc.free(cfg);
+  }
+}
+
+DesktopCoreCallResult _nativeStop(String libraryPath) {
+  final lib = DynamicLibrary.open(libraryPath);
+  final stop = lib.lookupFunction<_StrFn, _StrFn>('YotaStop');
+  final free = lib.lookupFunction<_FreeC, _FreeD>('YotaFree');
+  return (error: _takeWith(free, stop()));
+}
+
+String? _takeWith(_FreeD free, Pointer<Utf8> p) {
+  if (p == nullptr) return null;
+  try {
+    return p.toDartString();
+  } finally {
+    free(p);
+  }
+}
+
+Future<DesktopCoreCallResult> _isolateStart(String libraryPath, String? configJson) =>
+    Isolate.run(() => _nativeStart(libraryPath, configJson ?? ''));
+
+Future<DesktopCoreCallResult> _isolateStop(String libraryPath, String? _) =>
+    Isolate.run(() => _nativeStop(libraryPath));
+
 /// Loads yotacore.dll / libyotacore.so (built from core/cshared) via dart:ffi.
+///
+/// Start and stop can block for several seconds (sing-box start, TUN setup,
+/// closing connections), so they run in a separate isolate and never stall the
+/// UI isolate. All start/stop calls are serialized in request order.
 class DesktopCoreService extends CoreServiceBase {
-  DesktopCoreService({String? libraryPath}) : _lib = DynamicLibrary.open(libraryPath ?? defaultLibraryPath()) {
-    _start = _lib.lookupFunction<_StrArgFn, _StrArgFn>('YotaStart');
-    _stop = _lib.lookupFunction<_StrFn, _StrFn>('YotaStop');
+  DesktopCoreService({String? libraryPath, DesktopCoreCall? startCall, DesktopCoreCall? stopCall})
+    : libraryPath = libraryPath ?? defaultLibraryPath(),
+      _startCall = startCall ?? _isolateStart,
+      _stopCall = stopCall ?? _isolateStop,
+      _lib = DynamicLibrary.open(libraryPath ?? defaultLibraryPath()) {
     _status = _lib.lookupFunction<_StrFn, _StrFn>('YotaStatus');
     _poll = _lib.lookupFunction<_StrFn, _StrFn>('YotaPollLogs');
     _version = _lib.lookupFunction<_StrFn, _StrFn>('YotaVersion');
@@ -23,9 +78,10 @@ class DesktopCoreService extends CoreServiceBase {
     _timer = Timer.periodic(const Duration(milliseconds: 500), (_) => _tick());
   }
 
+  final String libraryPath;
+  final DesktopCoreCall _startCall;
+  final DesktopCoreCall _stopCall;
   final DynamicLibrary _lib;
-  late final _StrArgFn _start;
-  late final _StrFn _stop;
   late final _StrFn _status;
   late final _StrFn _poll;
   late final _StrFn _version;
@@ -40,14 +96,12 @@ class DesktopCoreService extends CoreServiceBase {
   }
 
   /// Takes ownership of [p]: copies to a Dart string and frees it.
-  String? _take(Pointer<Utf8> p) {
-    if (p == nullptr) return null;
-    try {
-      return p.toDartString();
-    } finally {
-      _free(p);
-    }
-  }
+  String? _take(Pointer<Utf8> p) => _takeWith(_free, p);
+
+  /// Number of blocking native calls (start/stop) in flight in other isolates.
+  /// YotaStatus takes the same Go mutex as Start/Stop, so while one of them
+  /// runs the periodic status poll is skipped instead of blocking the UI.
+  int _blocking = 0;
 
   void _tick() {
     final logs = _take(_poll()) ?? '';
@@ -60,37 +114,64 @@ class DesktopCoreService extends CoreServiceBase {
         addLog(line.substring(0, tab), line.substring(tab + 1));
       }
     }
-    if (currentStatus != CoreStatus.stopping) {
+    if (_blocking == 0 && currentStatus != CoreStatus.stopping) {
       setStatus(parseCoreStatus(_take(_status()) ?? 'stopped'));
     }
   }
 
-  @override
-  Future<void> start(String configJson) async {
-    setStatus(CoreStatus.starting);
-    final cfg = configJson.toNativeUtf8();
-    try {
-      // TODO: move to an isolate; start can block for a few seconds.
-      final err = _take(_start(cfg));
-      _tick();
-      if (err != null) {
-        setStatus(CoreStatus.error);
-        throw StateError(err);
-      }
-      setStatus(CoreStatus.running);
-    } finally {
-      malloc.free(cfg);
-    }
+  // start/stop run strictly one after another, in the order they were called:
+  // a stop requested while a start is still running in its isolate waits for
+  // that start to finish and then stops the core, so the core never ends up
+  // running after a stop.
+  Future<void> _queue = Future<void>.value();
+
+  Future<T> _serial<T>(Future<T> Function() action) {
+    final run = _queue.then((_) => action());
+    _queue = run.then((_) {}, onError: (Object _) {});
+    return run;
   }
 
   @override
-  Future<void> stop() async {
+  Future<void> start(String configJson) => _serial(() async {
+    setStatus(CoreStatus.starting);
+    _blocking++;
+    final DesktopCoreCallResult r;
+    try {
+      r = await _startCall(libraryPath, configJson);
+    } catch (_) {
+      setStatus(CoreStatus.error);
+      rethrow;
+    } finally {
+      _blocking--;
+    }
+    _tick();
+    final err = r.error;
+    if (err != null) {
+      setStatus(CoreStatus.error);
+      throw StateError(err);
+    }
+    setStatus(CoreStatus.running);
+  });
+
+  @override
+  Future<void> stop() => _serial(() async {
     setStatus(CoreStatus.stopping);
-    final err = _take(_stop());
+    _blocking++;
+    final DesktopCoreCallResult r;
+    try {
+      r = await _stopCall(libraryPath, null);
+    } catch (e) {
+      addLog('error', 'Остановка ядра не удалась: $e');
+      setStatus(CoreStatus.stopped); // do not stay in "stopping" forever
+      rethrow;
+    } finally {
+      _blocking--;
+    }
     setStatus(CoreStatus.stopped);
     _tick();
+    final err = r.error;
     if (err != null) addLog('error', err);
-  }
+  });
 
   @override
   Future<String> version() async => _take(_version()) ?? '?';
