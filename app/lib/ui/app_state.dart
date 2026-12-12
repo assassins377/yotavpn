@@ -317,8 +317,14 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   });
 
-  bool get _usesSystemProxy =>
-      settings.mode == ConnectionMode.systemProxy && !isAndroid && !kIsWeb && (Platform.isWindows || Platform.isLinux);
+  /// Whether a connection started with [s] configures the OS system proxy
+  /// (desktop system-proxy mode only).
+  bool _usesSystemProxyFor(AppSettings s) =>
+      s.mode == ConnectionMode.systemProxy && !isAndroid && !kIsWeb && (Platform.isWindows || Platform.isLinux);
+
+  /// The settings the running connection was started with, or the configured
+  /// ones when nothing is active.
+  AppSettings get _connectionSettings => _activeSettings ?? settings;
 
   /// True when the system proxy was switched on by us and not yet restored.
   bool _systemProxyApplied = false;
@@ -381,7 +387,11 @@ class AppState extends ChangeNotifier {
       if (hasProfilesLoadError) throw ProfilesUnavailableException('Профили не загружены: $profilesLoadError');
       final p = selected;
       if (p == null) throw StateError('Сначала добавьте профиль');
-      final started = settings; // the connection is built from exactly these settings
+      // Snapshot taken once: the config, the active settings AND the system
+      // proxy decision after the core started all come from exactly these
+      // settings. Changing the mode (or port) while the core is starting only
+      // affects the NEXT connection (reconnectNeeded), never a mix of both.
+      final started = settings.normalizedFor(android: isAndroid);
       final all = List<Profile>.of(profiles);
       final json = ConfigGenerator(android: isAndroid).generateJson(p, started, all: all);
       _activeSettings = started;
@@ -390,9 +400,9 @@ class AppState extends ChangeNotifier {
       _activeConfig = json;
       await core.start(json);
       if (_cancelled(gen)) return; // the pending disconnect stops the core
-      if (_usesSystemProxy) {
+      if (_usesSystemProxyFor(started)) {
         try {
-          await systemProxy.enable('127.0.0.1', settings.proxyPort);
+          await systemProxy.enable('127.0.0.1', started.proxyPort);
           _systemProxyApplied = true;
         } catch (e) {
           // The core is running but the proxy could not be applied: roll back.
@@ -429,7 +439,9 @@ class AppState extends ChangeNotifier {
         }
       }
       // Always try to restore the previous system proxy, even if stop failed.
-      if (_systemProxyApplied || _usesSystemProxy) {
+      // Based on the connection's own settings (not the configured ones, which
+      // may have been changed meanwhile); disable() is a no-op if nothing was applied.
+      if (_systemProxyApplied || _usesSystemProxyFor(_connectionSettings)) {
         try {
           await systemProxy.disable();
           _systemProxyApplied = false;
