@@ -125,7 +125,7 @@ List<Profile> replaceSubscriptionProfiles(String sourceId, List<Profile> profile
         ...incoming.toJson(),
         'id': old?.id ?? incoming.id,
         'subscriptionId': sourceId,
-        if (old?.detourId case final detourId?) 'detourId': detourId,
+        'detourId': ?old?.detourId,
       }),
     );
   }
