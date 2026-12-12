@@ -1,22 +1,33 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
 import '../config/app_settings.dart';
 import '../config/config_generator.dart';
+import '../core/core_diagnostics.dart';
 import '../core/core_service.dart';
 import '../platform/system_proxy.dart';
+import '../platform/windows_tun.dart';
 import '../profiles/link_parser.dart';
 import '../profiles/profile.dart';
 import '../profiles/profile_store.dart';
+import '../profiles/subscription.dart';
 
 class AppState extends ChangeNotifier {
   /// [isAndroid] defaults to the running platform; tests inject it to cover both.
-  AppState({required this.core, ProfileStore? store, SystemProxy? systemProxy, bool? isAndroid})
-    : isAndroid = isAndroid ?? (!kIsWeb && Platform.isAndroid),
-      store = store ?? ProfileStore(),
-      systemProxy = systemProxy ?? SystemProxy.forPlatform() {
+  AppState({
+    required this.core,
+    ProfileStore? store,
+    SystemProxy? systemProxy,
+    bool? isAndroid,
+    this.diagnosticsEnabled = false,
+    Future<String> Function(Uri)? fetchSubscription,
+  }) : _fetchSubscription = fetchSubscription ?? downloadSubscription,
+       isAndroid = isAndroid ?? (!kIsWeb && Platform.isAndroid),
+       store = store ?? ProfileStore(),
+       systemProxy = systemProxy ?? SystemProxy.forPlatform() {
     _statusSub = core.status.listen((s) {
       status = s;
       // The core ended (stopped, crashed): no connection is active any more.
@@ -32,9 +43,30 @@ class AppState extends ChangeNotifier {
 
   static const maxLogs = 1000;
   final CoreService core;
+  final bool diagnosticsEnabled;
+  CoreDiagnostics? diagnostics;
 
   /// Android: always TUN (no system proxy mode).
   final bool isAndroid;
+  bool get isWindows => !isAndroid && Platform.isWindows;
+  bool needsWindowsElevation = false;
+  bool restartingElevated = false;
+
+  Future<bool> restartAsAdministrator() async {
+    if (!isWindows || !needsWindowsElevation || restartingElevated || isActive) return false;
+    restartingElevated = true;
+    notifyListeners();
+    try {
+      if (await launchElevated()) return true;
+      lastError = 'Запуск с правами администратора отменён или недоступен.';
+    } catch (_) {
+      lastError = 'Не удалось запустить приложение с правами администратора.';
+    }
+    restartingElevated = false;
+    notifyListeners();
+    return false;
+  }
+
   final ProfileStore store;
   final SystemProxy systemProxy;
   final List<CoreLogLine> logs = [];
@@ -81,7 +113,11 @@ class AppState extends ChangeNotifier {
     if (sel == null || sel.id != a.id) return true;
     try {
       // With the settings the connection runs with: only profile changes count.
-      return ConfigGenerator(android: isAndroid).generateJson(sel, _activeSettings ?? settings, all: profiles) != cfg;
+      return ConfigGenerator(
+            android: isAndroid,
+            windows: isWindows,
+          ).generateJson(sel, _activeSettings ?? settings, all: profiles) !=
+          cfg;
     } catch (_) {
       return true; // e.g. a detour profile of the chain was deleted
     }
@@ -101,6 +137,7 @@ class AppState extends ChangeNotifier {
   String? _activeConfig;
 
   void _clearActive() {
+    diagnostics = null;
     _activeSettings = null;
     _activeProfile = null;
     _activeProfiles = null;
@@ -175,6 +212,15 @@ class AppState extends ChangeNotifier {
   Future<void>? _queue; // created lazily, in the caller's zone
   String? _loggedWarning;
 
+  final Future<String> Function(Uri) _fetchSubscription;
+  List<ProfileSubscription> subscriptions = [];
+  bool subscriptionsLoadFailed = false;
+  final updatingSubscriptions = <String>{};
+  final subscriptionErrors = <String, String>{};
+  Timer? _subscriptionTimer;
+  bool _disposed = false;
+  static const subscriptionRefreshInterval = Duration(hours: 24);
+
   /// Startup: loads profiles/settings and restores system proxy settings left
   /// behind by an earlier unclean exit. Safe to call more than once.
   Future<void> init() => _initFuture ??= _init();
@@ -193,6 +239,7 @@ class AppState extends ChangeNotifier {
       notifyListeners();
     }
     await loading;
+    unawaited(_updateDueSubscriptions());
   }
 
   /// Loads profiles, selection and settings. Never throws: failures are kept in
@@ -218,6 +265,13 @@ class AppState extends ChangeNotifier {
       }
       _syncStoreWarning();
       try {
+        subscriptions = await store.loadSubscriptions();
+        subscriptionsLoadFailed = false;
+      } catch (_) {
+        subscriptionsLoadFailed = true;
+        logs.add(CoreLogLine('error', 'Не удалось загрузить список подписок.'));
+      }
+      try {
         selectedId = await store.loadSelectedId();
         settings = (await store.loadSettings()).normalizedFor(android: isAndroid);
         settingsLoadError = null;
@@ -227,7 +281,8 @@ class AppState extends ChangeNotifier {
       }
     } finally {
       isLoadingProfiles = false;
-      notifyListeners();
+      _scheduleSubscriptionUpdates();
+      if (!_disposed) notifyListeners();
     }
   }
 
@@ -306,6 +361,124 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   });
 
+  void _requireSubscriptionsLoaded() {
+    _requireProfilesLoaded();
+    if (subscriptionsLoadFailed) throw const SubscriptionException('Не удалось загрузить список подписок.');
+  }
+
+  Future<void> _saveSubscriptions(List<ProfileSubscription> items) async {
+    await store.saveSubscriptions(items);
+    subscriptions = items;
+    _scheduleSubscriptionUpdates();
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<void> addSubscription(String text) async {
+    final uri = subscriptionUri(text);
+    final id = await _mutate(() async {
+      _requireSubscriptionsLoaded();
+      try {
+        for (final existing in subscriptions) {
+          if (await store.readSubscriptionUrl(existing.id) == uri.toString()) return existing.id;
+        }
+        final source = ProfileSubscription(id: Profile.newId(), host: uri.host);
+        await store.writeSubscriptionUrl(source.id, uri.toString());
+        try {
+          await _saveSubscriptions([...subscriptions, source]);
+        } catch (_) {
+          try {
+            await store.deleteSubscriptionUrl(source.id);
+          } catch (_) {
+            // The URL remains protected and has no subscription referencing it.
+          }
+          rethrow;
+        }
+        return source.id;
+      } catch (_) {
+        throw const SubscriptionException('Не удалось сохранить ссылку подписки.');
+      }
+    });
+    await refreshSubscription(id);
+  }
+
+  Future<void> setSubscriptionAutoRefresh(String id, bool enabled) => _mutate(() async {
+    _requireSubscriptionsLoaded();
+    await _saveSubscriptions([
+      for (final item in subscriptions) item.id == id ? item.copyWith(autoRefresh: enabled) : item,
+    ]);
+  });
+
+  Future<void> _replaceProfilesFromSubscription(List<Profile> next) async {
+    await store.saveProfiles(next);
+    profiles = next;
+    _syncStoreWarning();
+    if (!profiles.any((profile) => profile.id == selectedId)) {
+      selectedId = profiles.firstOrNull?.id;
+      await store.saveSelectedId(selectedId);
+    }
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<void> refreshSubscription(String id) async {
+    await _ready();
+    if (_disposed || !subscriptions.any((item) => item.id == id) || !updatingSubscriptions.add(id)) return;
+    subscriptionErrors.remove(id);
+    notifyListeners();
+    try {
+      _requireSubscriptionsLoaded();
+      final url = await store.readSubscriptionUrl(id);
+      if (url == null) throw const SubscriptionException('Ссылка подписки недоступна в защищённом хранилище.');
+      final body = await _fetchSubscription(subscriptionUri(url));
+      await _mutate(() async {
+        if (_disposed || !subscriptions.any((item) => item.id == id)) return;
+        _requireSubscriptionsLoaded();
+        final next = replaceSubscriptionProfiles(id, profiles, body);
+        await _replaceProfilesFromSubscription(next);
+        final updated = DateTime.now();
+        await _saveSubscriptions([
+          for (final item in subscriptions) item.id == id ? item.copyWith(lastUpdated: updated) : item,
+        ]);
+      });
+    } catch (error) {
+      if (subscriptions.any((item) => item.id == id)) {
+        subscriptionErrors[id] = error is SubscriptionException ? error.message : 'Не удалось обновить подписку.';
+      }
+    } finally {
+      updatingSubscriptions.remove(id);
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  Future<void> deleteSubscription(String id) => _mutate(() async {
+    _requireSubscriptionsLoaded();
+    final remaining = profiles.where((profile) => profile.subscriptionId != id).toList();
+    await _replaceProfilesFromSubscription(removeMissingDetours(remaining));
+    await _saveSubscriptions(subscriptions.where((item) => item.id != id).toList());
+    await store.deleteSubscriptionUrl(id);
+    subscriptionErrors.remove(id);
+  });
+
+  void _scheduleSubscriptionUpdates() {
+    if (_disposed || subscriptionsLoadFailed || !subscriptions.any((source) => source.autoRefresh)) {
+      _subscriptionTimer?.cancel();
+      _subscriptionTimer = null;
+      return;
+    }
+    _subscriptionTimer ??= Timer.periodic(const Duration(minutes: 15), (_) {
+      unawaited(_updateDueSubscriptions());
+    });
+  }
+
+  Future<void> _updateDueSubscriptions() async {
+    final cutoff = DateTime.now().subtract(subscriptionRefreshInterval);
+    for (final item in subscriptions) {
+      if (_disposed) return;
+      if (item.autoRefresh && (item.lastUpdated?.isBefore(cutoff) ?? true)) {
+        await refreshSubscription(item.id);
+      }
+    }
+  }
+
   /// Applies [update] to the CURRENT settings once loading is done (inside the
   /// mutation queue), so callers that built their change before the load
   /// finished can never overwrite loaded values with stale defaults.
@@ -381,6 +554,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> _connect(int gen) async {
     lastError = null;
+    needsWindowsElevation = false;
     await _ready(); // the selected profile is only known after loading
     try {
       if (_cancelled(gen)) return;
@@ -392,13 +566,26 @@ class AppState extends ChangeNotifier {
       // settings. Changing the mode (or port) while the core is starting only
       // affects the NEXT connection (reconnectNeeded), never a mix of both.
       final started = settings.normalizedFor(android: isAndroid);
+      if (isWindows && started.mode == ConnectionMode.tun && !isWindowsElevated()) {
+        needsWindowsElevation = true;
+        throw StateError('Для Windows TUN нужны права администратора.');
+      }
       final all = List<Profile>.of(profiles);
-      final json = ConfigGenerator(android: isAndroid).generateJson(p, started, all: all);
+      final json = ConfigGenerator(android: isAndroid, windows: isWindows).generateJson(p, started, all: all);
       _activeSettings = started;
       _activeProfile = p; // and exactly from this profile (detour chain resolved in [all])
       _activeProfiles = all;
       _activeConfig = json;
-      await core.start(json);
+      var runtimeConfig = json;
+      if (diagnosticsEnabled) {
+        final session = CoreDiagnostics();
+        diagnostics = session;
+        final config = jsonDecode(json) as Map<String, dynamic>;
+        final experimental = config['experimental'] as Map<String, dynamic>;
+        experimental['clash_api'] = {'external_controller': CoreDiagnostics.controller, 'secret': session.secret};
+        runtimeConfig = jsonEncode(config);
+      }
+      await core.start(runtimeConfig);
       if (_cancelled(gen)) return; // the pending disconnect stops the core
       if (_usesSystemProxyFor(started)) {
         try {
@@ -490,6 +677,8 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
+    _subscriptionTimer?.cancel();
     // Last resort when the state is torn down without [shutdown] (the app is
     // normally closed through AppLifecycleListener.onExitRequested).
     if (_systemProxyApplied) {

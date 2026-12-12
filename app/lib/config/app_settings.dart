@@ -24,6 +24,7 @@ class AppSettings {
     this.blockQuic = false,
     this.hy2UpMbps = 0,
     this.hy2DownMbps = 0,
+    this.directAppPaths = const [],
   });
 
   /// IPv6 inside the tunnel. Off by default: IPv4-only TUN and DNS (`ipv4_only`)
@@ -53,6 +54,7 @@ class AppSettings {
   final String dohServer;
   final String logLevel;
   final int proxyPort;
+  final List<String> directAppPaths;
 
   /// True when both would produce the same connection (everything except the
   /// theme, which applies immediately without reconnecting).
@@ -65,7 +67,10 @@ class AppSettings {
       enableIpv6 == o.enableIpv6 &&
       blockQuic == o.blockQuic &&
       hy2UpMbps == o.hy2UpMbps &&
-      hy2DownMbps == o.hy2DownMbps;
+      hy2DownMbps == o.hy2DownMbps &&
+      (mode != ConnectionMode.tun ||
+          (directAppPaths.length == o.directAppPaths.length &&
+              directAppPaths.indexed.every((item) => item.$2 == o.directAppPaths[item.$1])));
 
   /// Android always routes through the VpnService TUN: a local proxy (system
   /// proxy mode) would leave other apps' traffic outside any tunnel, so a
@@ -83,6 +88,7 @@ class AppSettings {
     bool? blockQuic,
     int? hy2UpMbps,
     int? hy2DownMbps,
+    List<String>? directAppPaths,
   }) => AppSettings(
     enableIpv6: enableIpv6 ?? this.enableIpv6,
     blockQuic: blockQuic ?? this.blockQuic,
@@ -94,6 +100,7 @@ class AppSettings {
     dohServer: dohServer ?? this.dohServer,
     logLevel: logLevel ?? this.logLevel,
     proxyPort: proxyPort,
+    directAppPaths: directAppPaths == null ? this.directAppPaths : List.unmodifiable(directAppPaths),
   );
 
   Map<String, dynamic> toJson() => {
@@ -107,6 +114,7 @@ class AppSettings {
     'blockQuic': blockQuic,
     'hy2UpMbps': hy2UpMbps,
     'hy2DownMbps': hy2DownMbps,
+    if (directAppPaths.isNotEmpty) 'directAppPaths': directAppPaths,
   };
 
   factory AppSettings.fromJson(Map<String, dynamic> j) => AppSettings(
@@ -120,7 +128,18 @@ class AppSettings {
     blockQuic: j['blockQuic'] as bool? ?? false,
     hy2UpMbps: _nonNegative(j['hy2UpMbps']),
     hy2DownMbps: _nonNegative(j['hy2DownMbps']),
+    directAppPaths: switch (j['directAppPaths']) {
+      final List paths => List.unmodifiable(paths.whereType<String>().where(isWindowsExecutablePath)),
+      _ => const [],
+    },
   );
 
   static int _nonNegative(Object? v) => v is num && v > 0 ? v.toInt() : 0;
+}
+
+/// Accept local or UNC Windows executable paths. Reject relative paths and
+/// wildcard input so a saved rule always identifies one executable.
+bool isWindowsExecutablePath(String path) {
+  final absolute = RegExp(r'^(?:[A-Za-z]:\\|\\\\[^\\]+\\[^\\]+\\)');
+  return absolute.hasMatch(path) && path.toLowerCase().endsWith('.exe') && !RegExp(r'[<>|?*"\x00-\x1f]').hasMatch(path);
 }

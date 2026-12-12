@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../profiles/link_parser.dart';
 import 'app_state.dart';
+import 'subscriptions_screen.dart';
 
 class ProfilesScreen extends StatelessWidget {
   const ProfilesScreen({super.key, required this.state});
@@ -130,6 +131,16 @@ class ProfilesScreen extends StatelessWidget {
           if (loadError != null && !state.isLoadingProfiles)
             _LoadErrorBanner(message: loadError, onRetry: state.retryLoadProfiles),
           if (warning != null) _StorageWarningBanner(message: warning),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              icon: const Icon(Icons.rss_feed),
+              label: const Text('Подписки'),
+              onPressed: () =>
+                  Navigator.of(context)
+                      .push(MaterialPageRoute<void>(builder: (_) => SubscriptionsScreen(state: state))),
+            ),
+          ),
           Expanded(child: _body(context, loading)),
         ],
       ),

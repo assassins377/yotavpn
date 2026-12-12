@@ -14,7 +14,11 @@ import 'ui/settings_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(YotaHost(stateFactory: () => AppState(core: createCoreService())));
+  runApp(
+    YotaHost(
+      stateFactory: () => AppState(core: createCoreService(), diagnosticsEnabled: !fakeCoreEnabled),
+    ),
+  );
 }
 
 /// Owns the [AppState]: starts it, restores the system proxy when the window is

@@ -1,8 +1,14 @@
 #include "flutter_window.h"
 
+#include <commdlg.h>
+#include <flutter/method_channel.h>
+#include <flutter/standard_method_codec.h>
+
 #include <optional>
+#include <vector>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "utils.h"
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -25,6 +31,32 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  flutter::MethodChannel<flutter::EncodableValue> platform_channel(
+      flutter_controller_->engine()->messenger(), "io.yotavpn/windows",
+      &flutter::StandardMethodCodec::GetInstance());
+  platform_channel.SetMethodCallHandler([this](const auto& call, auto result) {
+    if (call.method_name() != "pickExecutable") {
+      result->NotImplemented();
+      return;
+    }
+
+    std::vector<wchar_t> path(32768);
+    OPENFILENAMEW dialog = {};
+    dialog.lStructSize = sizeof(dialog);
+    dialog.hwndOwner = GetHandle();
+    dialog.lpstrFilter = L"Executable files (*.exe)\0*.exe\0";
+    dialog.lpstrFile = path.data();
+    dialog.nMaxFile = static_cast<DWORD>(path.size());
+    dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR |
+                   OFN_HIDEREADONLY | OFN_EXPLORER;
+    if (GetOpenFileNameW(&dialog)) {
+      result->Success(flutter::EncodableValue(Utf8FromUtf16(path.data())));
+    } else if (CommDlgExtendedError() != 0) {
+      result->Error("file_dialog", "Could not open the executable picker.");
+    } else {
+      result->Success();
+    }
+  });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
