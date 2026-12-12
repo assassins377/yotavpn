@@ -17,6 +17,8 @@ class AppState extends ChangeNotifier {
       systemProxy = systemProxy ?? SystemProxy.forPlatform() {
     _statusSub = core.status.listen((s) {
       status = s;
+      // The core ended (stopped, crashed): no connection is active any more.
+      if (s == CoreStatus.stopped || s == CoreStatus.error) _activeSettings = null;
       notifyListeners();
     });
     _logSub = core.logs.listen((l) {
@@ -44,6 +46,24 @@ class AppState extends ChangeNotifier {
       if (p.id == selectedId) return p;
     }
     return profiles.isEmpty ? null : profiles.first;
+  }
+
+  /// Settings the CURRENT connection was started with (null when not connected).
+  /// Changing settings while connected does not alter the running connection,
+  /// so the UI must show these, not [settings], until the next reconnect.
+  AppSettings? get activeSettings => _activeSettings;
+  AppSettings? _activeSettings;
+
+  /// What the connection really uses: the active connection's settings while
+  /// connecting/connected/stopping, otherwise the configured ones.
+  AppSettings get effectiveSettings =>
+      (isActive || status == CoreStatus.stopping) ? (_activeSettings ?? settings) : settings;
+
+  /// Connected with settings that differ from the configured ones: the change
+  /// takes effect only after reconnecting.
+  bool get reconnectNeeded {
+    final a = _activeSettings;
+    return isActive && a != null && !a.sameConnectionAs(settings);
   }
 
   bool get isActive => status == CoreStatus.running || status == CoreStatus.starting;
@@ -281,7 +301,9 @@ class AppState extends ChangeNotifier {
       if (hasProfilesLoadError) throw ProfilesUnavailableException('Профили не загружены: $profilesLoadError');
       final p = selected;
       if (p == null) throw StateError('Сначала добавьте профиль');
-      final json = ConfigGenerator(android: Platform.isAndroid).generateJson(p, settings, all: profiles);
+      final started = settings; // the connection is built from exactly these settings
+      final json = ConfigGenerator(android: Platform.isAndroid).generateJson(p, started, all: profiles);
+      _activeSettings = started;
       await core.start(json);
       if (_cancelled(gen)) return; // the pending disconnect stops the core
       if (_usesSystemProxy) {
@@ -306,6 +328,7 @@ class AppState extends ChangeNotifier {
       }
     } catch (e) {
       lastError = '$e';
+      _activeSettings = null; // the connection attempt failed
     }
     notifyListeners();
   }
@@ -331,6 +354,7 @@ class AppState extends ChangeNotifier {
           logs.add(CoreLogLine('error', 'Не удалось восстановить системный прокси: $e'));
         }
       }
+      _activeSettings = null;
       if (stopError != null) throw stopError;
     } catch (e) {
       lastError = '$e';

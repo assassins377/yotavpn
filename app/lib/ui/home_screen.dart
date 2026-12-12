@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../config/app_settings.dart';
 import '../core/core_service.dart';
 import 'app_state.dart';
 import 'app_theme.dart';
@@ -11,6 +12,8 @@ String statusLabel(CoreStatus s) => switch (s) {
   CoreStatus.stopping => 'Отключение…',
   CoreStatus.error => 'Ошибка',
 };
+
+String modeLabel(ConnectionMode m) => m == ConnectionMode.tun ? 'TUN' : 'системный прокси';
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key, required this.state, required this.onOpenProfiles});
@@ -91,11 +94,24 @@ class HomeScreen extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 8),
+            // While connected this shows what the connection was STARTED with, not
+            // the (possibly already changed) setting.
             Text(
-              'Режим: ${state.settings.mode.name == 'tun' ? 'TUN' : 'системный прокси'}'
-              '${state.settings.ruDirect ? ' • РФ напрямую' : ''}',
+              'Режим: ${modeLabel(state.effectiveSettings.mode)}'
+              '${state.effectiveSettings.ruDirect ? ' • РФ напрямую' : ''}',
+              key: const Key('mode-label'),
               style: Theme.of(context).textTheme.bodySmall,
             ),
+            if (state.reconnectNeeded)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  'Новые настройки (${modeLabel(state.settings.mode)}) применятся после переподключения',
+                  key: const Key('reconnect-note'),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.tertiary),
+                  textAlign: TextAlign.center,
+                ),
+              ),
             // TODO: up/down speed via Clash API (127.0.0.1:9090/traffic).
           ],
         ),

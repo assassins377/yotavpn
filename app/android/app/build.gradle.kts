@@ -63,6 +63,7 @@ kotlin {
 
 dependencies {
     if (coreAar.exists()) implementation(files(coreAar))
+    testImplementation("junit:junit:4.13.2")
 }
 
 flutter {

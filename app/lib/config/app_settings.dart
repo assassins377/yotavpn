@@ -54,6 +54,19 @@ class AppSettings {
   final String logLevel;
   final int proxyPort;
 
+  /// True when both would produce the same connection (everything except the
+  /// theme, which applies immediately without reconnecting).
+  bool sameConnectionAs(AppSettings o) =>
+      mode == o.mode &&
+      ruDirect == o.ruDirect &&
+      dohServer == o.dohServer &&
+      logLevel == o.logLevel &&
+      proxyPort == o.proxyPort &&
+      enableIpv6 == o.enableIpv6 &&
+      blockQuic == o.blockQuic &&
+      hy2UpMbps == o.hy2UpMbps &&
+      hy2DownMbps == o.hy2DownMbps;
+
   AppSettings copyWith({
     ConnectionMode? mode,
     bool? ruDirect,

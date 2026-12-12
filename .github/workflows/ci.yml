@@ -102,6 +102,9 @@ jobs:
       - name: Build APK
         working-directory: app
         run: flutter build apk --debug
+      - name: Kotlin unit tests (start/stop cancellation)
+        working-directory: app/android
+        run: ./gradlew --no-daemon :app:testDebugUnitTest
       - uses: actions/upload-artifact@v4
         with:
           name: yotavpn-debug-apk

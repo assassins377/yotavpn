@@ -11,13 +11,20 @@ import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import org.json.JSONObject
-import kotlin.concurrent.thread
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 class YotaVpnService : VpnService(), CorePlatform {
     companion object {
         const val ACTION_START = "io.yotavpn.START"
         const val ACTION_STOP = "io.yotavpn.STOP"
         const val EXTRA_CONFIG = "config"
+
+        /** Process-wide: a stop (or newer start) invalidates any start in flight. */
+        private val guard = StartGuard()
+        private val worker: ExecutorService = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "yota-core").apply { isDaemon = true }
+        }
         private const val CHANNEL_ID = "vpn"
         private const val NOTIFICATION_ID = 1
 
@@ -32,31 +39,55 @@ class YotaVpnService : VpnService(), CorePlatform {
     }
 
     private val core: CoreBridge = GoCoreBridge
-    private var tun: ParcelFileDescriptor? = null
-    private val monitor by lazy {
+    @Volatile private var tun: ParcelFileDescriptor? = null
+    private val monitorDelegate = lazy {
         NetworkMonitor(this) { network ->
             // Keep Android's view of the VPN (metered state, etc.) in sync on Wi-Fi <-> mobile switches.
             runCatching { setUnderlyingNetworks(network?.let { arrayOf(it) }) }
         }
     }
+    private val monitor by monitorDelegate
+
+    /** Generation of the start this instance is currently running (checked inside openTun & co). */
+    @Volatile private var startGen = 0
+
+    private val lifecycle = CoreLifecycle(guard, object : CoreLifecycle.Ops {
+        override fun setup() {
+            // Android's cwd is "/", which is read-only: put cache.db etc. in the app dirs.
+            core.setup(filesDir.absolutePath, java.io.File(filesDir, "sing-box").absolutePath, cacheDir.absolutePath)
+        }
+
+        override fun startCore(config: String) = core.start(config, this@YotaVpnService)
+
+        override fun stopCore() = core.stop()
+        override fun closeTun() = this@YotaVpnService.closeTun()
+        override fun closeMonitor() {
+            if (monitorDelegate.isInitialized()) monitor.close()
+        }
+
+        override fun publishRunning() = CoreEvents.status("running")
+        override fun publishError(e: Throwable) {
+            CoreEvents.log("error", e.message ?: e.toString())
+            CoreEvents.status("error")
+        }
+    })
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_STOP -> stopCore()
+            ACTION_STOP -> requestStop(startId)
             ACTION_START -> {
                 val config = intent.getStringExtra(EXTRA_CONFIG) ?: return START_NOT_STICKY
                 startForegroundCompat()
-                CoreEvents.status("starting")
-                thread(name = "yota-core-start") {
-                    try {
-                        // Android's cwd is "/", which is read-only: put cache.db etc. in the app dirs.
-                        core.setup(filesDir.absolutePath, java.io.File(filesDir, "sing-box").absolutePath, cacheDir.absolutePath)
-                        core.start(config, this)
-                        CoreEvents.status("running")
-                    } catch (e: Throwable) {
-                        CoreEvents.log("error", e.message ?: e.toString())
-                        CoreEvents.status("error")
-                        stopCore()
+                val gen = guard.begin { CoreEvents.status("starting") }
+                // One serial worker for every start and teardown: a stop that arrives
+                // while Core.start is blocked is queued behind it, and the cancelled
+                // start cleans up after itself as soon as it returns.
+                worker.execute {
+                    startGen = gen
+                    val outcome = lifecycle.runStart(gen, config)
+                    if (outcome == CoreLifecycle.Outcome.FAILED) {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf(startId)
                     }
                 }
             }
@@ -64,31 +95,44 @@ class YotaVpnService : VpnService(), CorePlatform {
         return START_NOT_STICKY
     }
 
-    override fun onRevoke() = stopCore()
+    override fun onRevoke() = requestStop(null)
 
     override fun onDestroy() {
-        runCatching { core.stop() }
-        closeTun()
-        monitor.shutdown()
+        // Never block the main thread on a Core.start that is still running.
+        guard.cancel()
+        worker.execute {
+            lifecycle.teardown()
+            if (monitorDelegate.isInitialized()) monitor.shutdown()
+        }
         super.onDestroy()
     }
 
-    private fun stopCore() {
-        runCatching { core.stop() }.onFailure { CoreEvents.log("error", it.toString()) }
-        closeTun()
-        if (CoreEvents.lastStatus != "error") CoreEvents.status("stopped")
+    /**
+     * Disconnect: invalidates any start in flight right away (so it can never
+     * reach "running"), reports "stopped", removes the notification, and queues
+     * the teardown. If Core.start is still blocked, the cancelled start cleans
+     * up itself when it returns and the queued teardown then finds nothing to do.
+     */
+    private fun requestStop(startId: Int?) {
+        guard.cancel { CoreEvents.status("stopped") }
         stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        worker.execute {
+            lifecycle.teardown()
+            // stopSelf(startId) is a no-op when a newer start command arrived meanwhile.
+            if (startId != null) stopSelf(startId) else stopSelf()
+        }
     }
 
     private fun closeTun() {
-        runCatching { tun?.close() }
+        val t = tun
         tun = null
+        runCatching { t?.close() }
     }
 
     // --- CorePlatform (called from Go threads) ---
 
     override fun openTun(configJson: String): Int {
+        guard.checkpoint(startGen) // before opening the TUN
         val cfg = JSONObject(configJson)
         val b = Builder().setSession("Yotavpn").setMtu(cfg.optInt("mtu", 9000))
         if (Build.VERSION.SDK_INT >= 29) b.setMetered(false)
@@ -121,6 +165,11 @@ class YotaVpnService : VpnService(), CorePlatform {
             for (i in 0 until a.length()) runCatching { b.addDisallowedApplication(a.getString(i)) }
         }
         val pfd = b.establish() ?: throw IllegalStateException("VPN permission revoked")
+        if (!guard.isCurrent(startGen)) {
+            // Cancelled while establish() was running: do not keep the TUN.
+            runCatching { pfd.close() }
+            throw StartCancelledException()
+        }
         tun = pfd
         return pfd.fd // Go dup()s this fd; we keep pfd open until stop.
     }
@@ -131,7 +180,10 @@ class YotaVpnService : VpnService(), CorePlatform {
 
     override fun log(level: String, message: String) = CoreEvents.log(level, message)
 
-    override fun startDefaultInterfaceMonitor(listener: DefaultInterfaceListener) = monitor.start(listener)
+    override fun startDefaultInterfaceMonitor(listener: DefaultInterfaceListener) {
+        guard.checkpoint(startGen)
+        monitor.start(listener)
+    }
 
     override fun closeDefaultInterfaceMonitor() = monitor.close()
 
