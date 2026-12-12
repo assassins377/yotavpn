@@ -146,8 +146,8 @@ void main() {
   });
 
   group('Hysteria2 real-world exports', () {
-    test('insecure, sni, pinSHA256 (ignored), name', () {
-      final p = parseLink('hy2://pass@example.com:443?insecure=1&sni=a.example.org&pinSHA256=AA%3ABB%3ACC#hy-1');
+    test('insecure, sni, name', () {
+      final p = parseLink('hy2://pass@example.com:443?insecure=1&sni=a.example.org#hy-1');
       expect(p.insecure, isTrue);
       expect(p.sni, 'a.example.org');
       expect(p.serverPorts, isEmpty);

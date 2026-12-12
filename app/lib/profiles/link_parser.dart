@@ -195,6 +195,25 @@ String _nameOf(_Link l) => l.fragment.isEmpty ? l.host : l.fragment;
 
 List<String> _alpnOf(String v) => v.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
 
+/// Certificate pinning parameters (Hysteria2 `pinSHA256`, Xray `pcs`).
+/// The pinned core (sing-box) cannot verify a certificate by its SHA-256 hash,
+/// so a link that asks for pinning is rejected instead of silently connecting
+/// without it (e.g. with `insecure=1`, which would disable verification).
+const _certPinKeys = {'pinsha256', 'pin_sha256', 'pcs'};
+
+void _rejectCertPin(_Link l, String link) {
+  for (final e in l.query.entries) {
+    if (_certPinKeys.contains(e.key) && e.value.trim().isNotEmpty) {
+      throw LinkParseException(
+        'Проверка сертификата по отпечатку (pinSHA256) пока не поддерживается. '
+        'Ссылка отклонена, чтобы подключение не работало без проверки сертификата сервера; '
+        'используйте ссылку без pinSHA256',
+        link,
+      );
+    }
+  }
+}
+
 const _xhttpMessage = 'XHTTP не поддерживается ядром sing-box (нужен Xray-core, это в планах)';
 
 /// Fields shared by VLESS / Trojan / VMess (TLS + transport).
@@ -213,6 +232,7 @@ class _Common {
 }
 
 _Common _common(_Link l, String link, {required String defaultSecurity}) {
+  _rejectCertPin(l, link);
   final c = _Common();
   var type = l.q('type', 'net', 'network').toLowerCase();
   // Absent type means plain TCP (Xray default).
@@ -324,6 +344,7 @@ Profile parseTrojan(String link) {
 
 Profile parseHysteria2(String link) {
   final l = _split(link, link);
+  _rejectCertPin(l, link);
   // Password is the whole userinfo ("user:pass" stays intact); `auth` is an alias.
   final password = l.userInfo.isNotEmpty ? l.userInfo : l.q('auth', 'password');
   final host = _hostOf(l, link);
@@ -357,7 +378,6 @@ Profile parseHysteria2(String link) {
     sni: l.q('sni', 'peer', 'servername'),
     obfs: obfs,
     obfsPassword: obfsPassword,
-    // pinSHA256 is a certificate hash; sing-box has no equivalent, so it is ignored.
     insecure: l.flag('insecure', 'allowInsecure', 'skip_cert_verify'),
     alpn: _alpnOf(l.q('alpn')),
     serverPorts: ranges,
@@ -387,6 +407,7 @@ Profile parseTuic(String link) {
   final uuid = colon < 0 ? l.userInfo : l.userInfo.substring(0, colon);
   final password = colon < 0 ? '' : l.userInfo.substring(colon + 1);
   if (uuid.isEmpty) throw LinkParseException('Не указан UUID', link);
+  _rejectCertPin(l, link);
   return Profile(
     name: _nameOf(l),
     type: ProfileType.tuic,

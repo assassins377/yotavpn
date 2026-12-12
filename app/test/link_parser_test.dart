@@ -173,6 +173,74 @@ void main() {
     });
   });
 
+  group('certificate pinning (pinSHA256) is rejected, not ignored', () {
+    const pin = 'AA%3ABB%3ACC%3ADD';
+    Matcher rejected() => throwsA(isA<LinkParseException>().having((e) => e.message, 'message', contains('pinSHA256')));
+
+    test('hy2:// with pinSHA256 is rejected with a clear error', () {
+      expect(() => parseLink('hy2://pw@example.com:443?sni=a.example.org&pinSHA256=$pin#hy'), rejected());
+      expect(
+        () => parseLink('hy2://pw@example.com:443?pinSHA256=$pin'),
+        throwsA(isA<LinkParseException>().having((e) => e.message, 'message', contains('не поддерживается'))),
+      );
+    });
+
+    test('hy2:// with pinSHA256 and insecure=1 is rejected (no downgrade)', () {
+      expect(() => parseLink('hy2://pw@example.com:443?insecure=1&pinSHA256=$pin'), rejected());
+      expect(() => parseLink('hysteria2://pw@example.com:443?pinSHA256=$pin&insecure=1'), rejected());
+    });
+
+    test('case and spelling variants of the key are rejected', () {
+      for (final k in ['pinsha256', 'PINSHA256', 'PinSha256', 'pin_sha256', 'pin-sha256', 'PIN_SHA256', 'pcs']) {
+        expect(() => parseLink('hy2://pw@example.com:443?insecure=1&$k=$pin'), rejected(), reason: k);
+      }
+    });
+
+    test('empty pinSHA256 (no value) does not reject the link', () {
+      for (final q in ['pinSHA256=', 'pinSHA256', 'pinSHA256=%20', 'insecure=1&pinSHA256=']) {
+        final p = parseLink('hy2://pw@example.com:443?$q');
+        expect(p.type, ProfileType.hysteria2, reason: q);
+        expect(p.insecure, q.startsWith('insecure'), reason: q);
+      }
+    });
+
+    test('normal Hysteria2 links parse as before', () {
+      final a = parseLink(
+        'hy2://s3cr3t-pass@hy.example.com:8443?sni=hy.example.com&obfs=salamander&obfs-password=obfsPass#HY2%20FI',
+      );
+      expect(a.password, 's3cr3t-pass');
+      expect(a.server, 'hy.example.com');
+      expect(a.port, 8443);
+      expect(a.obfs, 'salamander');
+      expect(a.insecure, isFalse);
+      expect(a.name, 'HY2 FI');
+      final b = parseLink('hysteria2://pw@example.com:443?insecure=1&sni=a.example.org&alpn=h3#hy-1');
+      expect(b.insecure, isTrue);
+      expect(b.sni, 'a.example.org');
+      expect(b.alpn, ['h3']);
+      expect(b.name, 'hy-1');
+      // allowInsecure=true without a pin stays accepted.
+      expect(parseLink('hy2://pw@example.com:443?allowInsecure=true').insecure, isTrue);
+    });
+
+    test('parseMany reports the pinned link as an error and keeps the others', () {
+      final r = parseMany('hy2://pw@a.example.com:443#A\nhy2://pw@b.example.com:443?pinSHA256=$pin&insecure=1#B');
+      expect(r.profiles.map((p) => p.name), ['A']);
+      expect(r.errors, hasLength(1));
+      expect(r.errors.single.reason, contains('pinSHA256'));
+    });
+
+    test('other TLS protocols with a pin are rejected consistently', () {
+      expect(() => parseLink('vless://$uuid@example.com:443?security=tls&pcs=$pin&allowInsecure=1'), rejected());
+      expect(() => parseLink('trojan://pw@example.com:443?pinSHA256=$pin'), rejected());
+      expect(() => parseLink('tuic://$uuid:pw@example.com:443?pinSHA256=$pin&allow_insecure=1'), rejected());
+      expect(() => parseLink('vmess://$uuid@example.com:443?security=tls&pcs=$pin'), rejected());
+      // Without a pin they still parse.
+      expect(parseLink('tuic://$uuid:pw@example.com:443?allow_insecure=1').insecure, isTrue);
+      expect(parseLink('vless://$uuid@example.com:443?security=tls&pcs=').type, ProfileType.vless);
+    });
+  });
+
   test('Profile JSON round-trip', () {
     final p = parseLink('vless://$uuid@[2001:db8::1]:443?type=ws&security=tls&path=/x&host=h.example.com&alpn=h2#n')
         .copyWith(detourId: 'abc');
