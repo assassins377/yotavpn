@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:ui' show AppExitResponse;
+
 import 'package:material_ui/material_ui.dart';
 
 import 'core/core_factory.dart';
@@ -11,9 +14,52 @@ import 'ui/settings_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  final state = AppState(core: createCoreService());
-  state.load();
-  runApp(YotaApp(state: state));
+  runApp(YotaHost(stateFactory: () => AppState(core: createCoreService())));
+}
+
+/// Owns the [AppState]: starts it, restores the system proxy when the window is
+/// closed (desktop `onExitRequested`) and disposes it when unmounted.
+class YotaHost extends StatefulWidget {
+  const YotaHost({super.key, required this.stateFactory, this.exitTimeout = const Duration(seconds: 8)});
+  final AppState Function() stateFactory;
+
+  /// Upper bound for the shutdown work on exit so closing never hangs.
+  final Duration exitTimeout;
+
+  @override
+  State<YotaHost> createState() => _YotaHostState();
+}
+
+class _YotaHostState extends State<YotaHost> {
+  late final AppState _state = widget.stateFactory();
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    _state.init();
+    _lifecycle = AppLifecycleListener(onExitRequested: _onExitRequested);
+  }
+
+  Future<AppExitResponse> _onExitRequested() async {
+    try {
+      await _state.shutdown().timeout(widget.exitTimeout);
+    } catch (_) {
+      // Timed out or failed: exit anyway; a persisted proxy snapshot is
+      // restored on the next start.
+    }
+    return AppExitResponse.exit;
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    _state.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => YotaApp(state: _state);
 }
 
 class YotaApp extends StatelessWidget {

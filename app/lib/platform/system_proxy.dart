@@ -1,14 +1,29 @@
+import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
+
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Sets / clears the OS-wide HTTP(S)+SOCKS proxy for system-proxy mode.
 ///
 /// Implementations remember the system settings that were in place before
 /// [enable] and put them back on [disable], so a proxy the user (or their
 /// company) had configured before is not lost.
+///
+/// The original settings are also persisted ([ProxySnapshotStorage]) while our
+/// proxy is applied, so [recoverStale] can put them back after a crash or a
+/// force-kill that never ran [disable].
 abstract class SystemProxy {
   Future<void> enable(String host, int port);
+
+  /// Restores the settings captured by [enable]. The snapshot (in memory and
+  /// persisted) is kept if any restore step fails, so calling it again retries.
   Future<void> disable();
+
+  /// Startup crash recovery: if a persisted snapshot was left behind by an
+  /// unclean exit, restore it. Returns true when stale settings were restored.
+  /// Throws (keeping the snapshot for a later retry) when restoring fails.
+  Future<bool> recoverStale();
 
   static SystemProxy forPlatform() {
     if (Platform.isWindows) return WindowsSystemProxy();
@@ -22,6 +37,37 @@ class NoopSystemProxy implements SystemProxy {
   Future<void> enable(String host, int port) async {}
   @override
   Future<void> disable() async {}
+  @override
+  Future<bool> recoverStale() async => false;
+}
+
+/// Persists the pre-enable proxy snapshot in shared_preferences as
+/// `{"kind": "windows"|"gnome", "values": {...}}` under [key].
+class ProxySnapshotStorage {
+  static const key = 'yotavpn.system_proxy.snapshot';
+
+  static Future<void> save(String kind, Map<String, Object?> values) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(key, jsonEncode({'kind': kind, 'values': values}));
+  }
+
+  /// The stored values for [kind]; null when absent, written by another
+  /// implementation (left untouched) or corrupt (cleared).
+  static Future<Map<String, dynamic>?> load(String kind) async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(key);
+    if (raw == null) return null;
+    try {
+      final m = jsonDecode(raw) as Map<String, dynamic>;
+      if (m['kind'] != kind) return null;
+      return (m['values'] as Map).cast<String, dynamic>();
+    } catch (_) {
+      await prefs.remove(key);
+      return null;
+    }
+  }
+
+  static Future<void> clear() async => (await SharedPreferences.getInstance()).remove(key);
 }
 
 /// Result of an external command (reg.exe, gsettings).
@@ -126,6 +172,10 @@ class WindowsSystemProxy implements SystemProxy {
       for (final n in _names) {
         snap[n] = await _query(n);
       }
+      // Persist before touching anything so a crash can still be recovered.
+      await ProxySnapshotStorage.save('windows', {
+        for (final e in snap.entries) e.key: {'present': e.value.present, 'type': e.value.type, 'data': e.value.data},
+      });
       _snapshot = snap;
     }
     try {
@@ -156,8 +206,25 @@ class WindowsSystemProxy implements SystemProxy {
     } catch (e) {
       firstError ??= e;
     }
-    _snapshot = null;
+    // Keep the snapshot until everything was restored, so disable() can retry.
     if (firstError != null) throw firstError;
+    _snapshot = null;
+    await ProxySnapshotStorage.clear();
+  }
+
+  @override
+  Future<bool> recoverStale() async {
+    if (_snapshot != null) return false; // our own live snapshot
+    final stored = await ProxySnapshotStorage.load('windows');
+    if (stored == null) return false;
+    _snapshot = {
+      for (final e in stored.entries)
+        e.key: (e.value['present'] as bool)
+            ? RegValue(e.value['type'] as String, e.value['data'] as String)
+            : const RegValue.absent(),
+    };
+    await _restore();
+    return true;
   }
 
   Future<void> _rollback() async {
@@ -215,6 +282,7 @@ class GnomeSystemProxy implements SystemProxy {
       for (final k in _keys) {
         snap[k] = await _get(k.$1, k.$2);
       }
+      await ProxySnapshotStorage.save('gnome', {for (final e in snap.entries) '${e.key.$1}|${e.key.$2}': e.value});
       _snapshot = snap;
     }
     try {
@@ -244,8 +312,25 @@ class GnomeSystemProxy implements SystemProxy {
         firstError ??= e;
       }
     }
-    _snapshot = null;
+    // Keep the snapshot until everything was restored, so disable() can retry.
     if (firstError != null) throw firstError;
+    _snapshot = null;
+    await ProxySnapshotStorage.clear();
+  }
+
+  @override
+  Future<bool> recoverStale() async {
+    if (_snapshot != null) return false; // our own live snapshot
+    final stored = await ProxySnapshotStorage.load('gnome');
+    if (stored == null) return false;
+    final snap = <(String, String), String>{};
+    for (final e in stored.entries) {
+      final i = e.key.indexOf('|');
+      if (i > 0) snap[(e.key.substring(0, i), e.key.substring(i + 1))] = e.value as String;
+    }
+    _snapshot = snap;
+    await _restore();
+    return true;
   }
 
   Future<void> _rollback() async {

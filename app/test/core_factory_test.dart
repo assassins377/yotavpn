@@ -20,6 +20,8 @@ class RecordingSystemProxy implements SystemProxy {
   Future<void> enable(String host, int port) async => enabled++;
   @override
   Future<void> disable() async => disabled++;
+  @override
+  Future<bool> recoverStale() async => false;
 }
 
 CoreService _missingLibrary() => DesktopCoreService(libraryPath: '/nonexistent/yotacore-missing.so');

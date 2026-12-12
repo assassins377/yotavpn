@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:yotavpn/config/app_settings.dart';
@@ -84,6 +86,8 @@ class ThrowingProxy implements SystemProxy {
   Future<void> enable(String host, int port) async => throw StateError('proxy boom');
   @override
   Future<void> disable() async => disableCalls++;
+  @override
+  Future<bool> recoverStale() async => false;
 }
 
 void main() {
@@ -203,6 +207,245 @@ void main() {
       await expectLater(p.enable('127.0.0.1', 2080), throwsA(anything));
       expect(gs.values, before);
       expect(p.hasSnapshot, isFalse);
+    });
+  });
+
+  group('snapshot retention and retry (finding 3)', () {
+    RegValue d(String v) => RegValue('REG_DWORD', v);
+    FakeRegistry corp() => FakeRegistry()
+      ..values['ProxyEnable'] = d('0x1')
+      ..values['ProxyServer'] = const RegValue('REG_SZ', 'corp.example.com:8080')
+      ..values['ProxyOverride'] = const RegValue('REG_SZ', '<local>');
+
+    test('Windows: failed restore keeps the snapshot (memory + persisted), retry restores and clears', () async {
+      final reg = corp();
+      final before = reg.dump();
+      final p = WindowsSystemProxy(run: reg.run, notify: () {});
+      await p.enable('127.0.0.1', 2080); // reg adds 1..3
+      reg.failAddNumber = 4; // first restore write fails
+      await expectLater(p.disable(), throwsA(anything));
+      expect(p.hasSnapshot, isTrue);
+      expect((await SharedPreferences.getInstance()).getString(ProxySnapshotStorage.key), isNotNull);
+      expect(reg.dump(), isNot(before));
+      await p.disable(); // retry
+      expect(reg.dump(), before);
+      expect(p.hasSnapshot, isFalse);
+      expect((await SharedPreferences.getInstance()).getString(ProxySnapshotStorage.key), isNull);
+    });
+
+    test('Windows: a failing change notification also keeps the snapshot', () async {
+      final reg = corp();
+      var failNotify = false;
+      final p = WindowsSystemProxy(
+        run: reg.run,
+        notify: () {
+          if (failNotify) throw StateError('wininet');
+        },
+      );
+      await p.enable('127.0.0.1', 2080);
+      failNotify = true;
+      await expectLater(p.disable(), throwsA(isA<StateError>()));
+      expect(p.hasSnapshot, isTrue);
+      failNotify = false;
+      await p.disable();
+      expect(p.hasSnapshot, isFalse);
+    });
+
+    test('Windows: enable after a failed restore reuses the original snapshot', () async {
+      final reg = corp();
+      final before = reg.dump();
+      final p = WindowsSystemProxy(run: reg.run, notify: () {});
+      await p.enable('127.0.0.1', 2080);
+      reg.failAddNumber = 4;
+      await expectLater(p.disable(), throwsA(anything));
+      await p.enable('127.0.0.1', 2081); // must not snapshot our own proxy as "original"
+      await p.disable();
+      expect(reg.dump(), before);
+    });
+
+    test('GNOME: failed restore keeps the snapshot (memory + persisted), retry restores and clears', () async {
+      final gs = FakeGSettings()
+        ..values.addAll({
+          'org.gnome.system.proxy mode': "'manual'",
+          'org.gnome.system.proxy ignore-hosts': "['localhost']",
+          for (final s in ['http', 'https', 'socks']) ...{
+            'org.gnome.system.proxy.$s host': "'corp.example.com'",
+            'org.gnome.system.proxy.$s port': 'uint32 3128',
+          },
+        });
+      final before = Map.of(gs.values);
+      final p = GnomeSystemProxy(run: gs.run);
+      await p.enable('127.0.0.1', 2080); // 8 sets
+      gs.failSetNumber = 9; // first restore set fails
+      await expectLater(p.disable(), throwsA(anything));
+      expect(p.hasSnapshot, isTrue);
+      expect((await SharedPreferences.getInstance()).getString(ProxySnapshotStorage.key), isNotNull);
+      expect(gs.values, isNot(before));
+      await p.disable();
+      expect(gs.values, before);
+      expect(p.hasSnapshot, isFalse);
+      expect((await SharedPreferences.getInstance()).getString(ProxySnapshotStorage.key), isNull);
+    });
+  });
+
+  group('snapshot persistence and crash recovery (finding 2)', () {
+    test('Windows: enable persists the ORIGINAL values before changing anything', () async {
+      final reg = FakeRegistry()
+        ..values['ProxyEnable'] = const RegValue('REG_DWORD', '0x1')
+        ..values['ProxyServer'] = const RegValue('REG_SZ', 'corp.example.com:8080');
+      final p = WindowsSystemProxy(run: reg.run, notify: () {});
+      await p.enable('127.0.0.1', 2080);
+      final saved = jsonDecode((await SharedPreferences.getInstance()).getString('yotavpn.system_proxy.snapshot')!);
+      expect(saved['kind'], 'windows');
+      expect(saved['values']['ProxyServer'], {'present': true, 'type': 'REG_SZ', 'data': 'corp.example.com:8080'});
+      expect(saved['values']['ProxyOverride']['present'], isFalse);
+      expect(jsonEncode(saved), isNot(contains('127.0.0.1')));
+    });
+
+    test('Windows: crash after enable, new process restores the original settings on startup', () async {
+      final reg = FakeRegistry()
+        ..values['ProxyEnable'] = const RegValue('REG_DWORD', '0x0')
+        ..values['ProxyServer'] = const RegValue('REG_SZ', 'corp.example.com:8080');
+      final before = reg.dump();
+      await WindowsSystemProxy(run: reg.run, notify: () {}).enable('127.0.0.1', 2080);
+      // ... process killed here: the instance above is gone, only prefs + registry remain.
+      expect(reg.values['ProxyServer']!.data, '127.0.0.1:2080');
+      final fresh = WindowsSystemProxy(run: reg.run, notify: () {});
+      expect(await fresh.recoverStale(), isTrue);
+      expect(reg.dump(), before);
+      expect(fresh.hasSnapshot, isFalse);
+      expect((await SharedPreferences.getInstance()).getString(ProxySnapshotStorage.key), isNull);
+      expect(await fresh.recoverStale(), isFalse); // nothing left
+    });
+
+    test('GNOME: crash after enable, new process restores the original settings on startup', () async {
+      final gs = FakeGSettings()
+        ..values['org.gnome.system.proxy mode'] = "'none'"
+        ..values['org.gnome.system.proxy.http host'] = "''"
+        ..values['org.gnome.system.proxy.http port'] = 'uint32 0';
+      await GnomeSystemProxy(run: gs.run).enable('127.0.0.1', 2080);
+      expect(gs.values['org.gnome.system.proxy mode'], 'manual');
+      final fresh = GnomeSystemProxy(run: gs.run);
+      expect(await fresh.recoverStale(), isTrue);
+      expect(gs.values['org.gnome.system.proxy mode'], "'none'");
+      expect(gs.values['org.gnome.system.proxy.http port'], 'uint32 0');
+      expect(fresh.hasSnapshot, isFalse);
+      expect((await SharedPreferences.getInstance()).getString(ProxySnapshotStorage.key), isNull);
+    });
+
+    test('failed recovery keeps the persisted snapshot for the next start', () async {
+      final reg = FakeRegistry()..values['ProxyServer'] = const RegValue('REG_SZ', 'corp.example.com:8080');
+      final before = reg.dump();
+      await WindowsSystemProxy(run: reg.run, notify: () {}).enable('127.0.0.1', 2080);
+      reg.failAddNumber = 4;
+      final p = WindowsSystemProxy(run: reg.run, notify: () {});
+      await expectLater(p.recoverStale(), throwsA(anything));
+      expect((await SharedPreferences.getInstance()).getString(ProxySnapshotStorage.key), isNotNull);
+      expect(await WindowsSystemProxy(run: reg.run, notify: () {}).recoverStale(), isTrue); // next start
+      expect(reg.dump(), before);
+    });
+
+    test('recoverStale ignores a snapshot of another kind and clears a corrupt one', () async {
+      final gs = FakeGSettings();
+      await GnomeSystemProxy(run: gs.run).enable('127.0.0.1', 2080);
+      final reg = FakeRegistry();
+      expect(await WindowsSystemProxy(run: reg.run, notify: () {}).recoverStale(), isFalse);
+      expect((await SharedPreferences.getInstance()).getString(ProxySnapshotStorage.key), isNotNull);
+      SharedPreferences.setMockInitialValues({ProxySnapshotStorage.key: '{not json'});
+      expect(await WindowsSystemProxy(run: reg.run, notify: () {}).recoverStale(), isFalse);
+      expect((await SharedPreferences.getInstance()).getString(ProxySnapshotStorage.key), isNull);
+    });
+
+    test('a live snapshot of this instance is not treated as stale', () async {
+      final reg = FakeRegistry();
+      final p = WindowsSystemProxy(run: reg.run, notify: () {});
+      await p.enable('127.0.0.1', 2080);
+      expect(await p.recoverStale(), isFalse);
+      expect(reg.values['ProxyServer']!.data, '127.0.0.1:2080');
+    });
+
+    test('Noop proxy has nothing to recover', () async {
+      expect(await NoopSystemProxy().recoverStale(), isFalse);
+    });
+
+    test('AppState.init restores stale proxy settings and logs it', () async {
+      final reg = FakeRegistry()..values['ProxyServer'] = const RegValue('REG_SZ', 'corp.example.com:8080');
+      final before = reg.dump();
+      await WindowsSystemProxy(run: reg.run, notify: () {}).enable('127.0.0.1', 2080);
+      final state = AppState(
+        store: ProfileStore(secrets: MemorySecretStore()),
+        core: FakeCoreService(delay: Duration.zero),
+        systemProxy: WindowsSystemProxy(run: reg.run, notify: () {}),
+      );
+      await state.init();
+      expect(reg.dump(), before);
+      expect(state.logs.map((l) => l.message), contains(contains('некорректного завершения')));
+      expect(state.isLoadingProfiles, isFalse);
+    });
+
+    test('AppState.init logs (and survives) a failing recovery', () async {
+      final reg = FakeRegistry()..values['ProxyServer'] = const RegValue('REG_SZ', 'corp.example.com:8080');
+      await WindowsSystemProxy(run: reg.run, notify: () {}).enable('127.0.0.1', 2080);
+      reg.failAddNumber = 4;
+      final state = AppState(
+        store: ProfileStore(secrets: MemorySecretStore()),
+        core: FakeCoreService(delay: Duration.zero),
+        systemProxy: WindowsSystemProxy(run: reg.run, notify: () {}),
+      );
+      await state.init();
+      expect(state.logs.where((l) => l.level == 'error').map((l) => l.message), isNotEmpty);
+      expect(state.isLoadingProfiles, isFalse);
+    });
+  });
+
+  group('AppState.shutdown (window close)', () {
+    test('restores the proxy, then stops the core, awaiting both', () async {
+      final core = FakeCoreService(delay: Duration.zero);
+      final reg = FakeRegistry()..values['ProxyServer'] = const RegValue('REG_SZ', 'corp.example.com:8080');
+      final before = reg.dump();
+      final state = AppState(
+        store: ProfileStore(secrets: MemorySecretStore()),
+        core: core,
+        systemProxy: WindowsSystemProxy(run: reg.run, notify: () {}),
+      );
+      await state.init();
+      await state.importText('hy2://pw@hy.example.com:443#H');
+      await state.updateSettings(state.settings.copyWith(mode: ConnectionMode.systemProxy));
+      await state.toggle();
+      expect(state.isActive, isTrue);
+      await state.shutdown();
+      expect(reg.dump(), before);
+      expect(core.currentStatus, CoreStatus.stopped);
+    });
+
+    test('a failed restore on exit is logged and keeps the persisted snapshot', () async {
+      final core = FakeCoreService(delay: Duration.zero);
+      final reg = FakeRegistry()..values['ProxyServer'] = const RegValue('REG_SZ', 'corp.example.com:8080');
+      final state = AppState(
+        store: ProfileStore(secrets: MemorySecretStore()),
+        core: core,
+        systemProxy: WindowsSystemProxy(run: reg.run, notify: () {}),
+      );
+      await state.init();
+      await state.importText('hy2://pw@hy.example.com:443#H');
+      await state.updateSettings(state.settings.copyWith(mode: ConnectionMode.systemProxy));
+      await state.toggle();
+      reg.failAddNumber = 4;
+      await state.shutdown(); // must not throw
+      expect(core.currentStatus, CoreStatus.stopped);
+      expect(state.logs.any((l) => l.level == 'error'), isTrue);
+      expect((await SharedPreferences.getInstance()).getString(ProxySnapshotStorage.key), isNotNull);
+    });
+
+    test('shutdown when nothing is running is a no-op', () async {
+      final proxy = ThrowingProxy();
+      final state = AppState(
+        store: ProfileStore(secrets: MemorySecretStore()),
+        core: FakeCoreService(delay: Duration.zero),
+        systemProxy: proxy,
+      );
+      await state.shutdown();
+      expect(proxy.disableCalls, 0);
     });
   });
 

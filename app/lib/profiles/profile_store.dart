@@ -33,8 +33,8 @@ class ProfileStore {
   Future<List<Profile>> loadProfiles() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_kProfiles);
-    if (raw == null) return [];
     warning = null;
+    if (raw == null) return [];
     _unhydrated.clear();
     final list = (jsonDecode(raw) as List).cast<Map<String, dynamic>>();
     final profiles = <Profile>[];

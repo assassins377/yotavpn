@@ -22,8 +22,19 @@ class ProfilesScreen extends StatelessWidget {
     }
     final r = await state.importText(text);
     if (!context.mounted) return;
+    final warning = state.storageWarning;
     if (r.errors.isEmpty) {
-      messenger.showSnackBar(SnackBar(content: Text('Добавлено профилей: ${r.profiles.length}')));
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            warning == null
+                ? 'Добавлено профилей: ${r.profiles.length}'
+                : 'Добавлено профилей: ${r.profiles.length}. ⚠ Пароли сохранены без шифрования: защищённое хранилище недоступно',
+          ),
+          backgroundColor: warning == null ? null : Theme.of(context).colorScheme.errorContainer,
+          duration: warning == null ? const Duration(seconds: 4) : const Duration(seconds: 10),
+        ),
+      );
       return;
     }
     await showDialog<void>(
@@ -35,6 +46,7 @@ class ProfilesScreen extends StatelessWidget {
           child: ListView(
             shrinkWrap: true,
             children: [
+              if (warning != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: Text('⚠ $warning')),
               for (final e in r.errors)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
@@ -87,56 +99,102 @@ class ProfilesScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Everything below listens to [state] through the parent ListenableBuilder.
+    final loading = state.isLoadingProfiles;
+    final warning = state.storageWarning;
     return Scaffold(
-      body: state.profiles.isEmpty
-          ? const Center(
-              child: Text('Профилей пока нет.\nСкопируйте ссылку и нажмите «Вставить».', textAlign: TextAlign.center),
-            )
-          : ListView(
-              children: [
-                for (final p in state.profiles)
-                  ListTile(
-                    leading: Icon(p.id == state.selected?.id ? Icons.radio_button_checked : Icons.radio_button_off),
-                    title: Text(p.name),
-                    subtitle: Text(
-                      [
-                        '${p.protocolLabel} • ${p.displayAddress}',
-                        if (p.detourId != null)
-                          'через ${state.profiles.where((o) => o.id == p.detourId).map((o) => o.name).firstOrNull ?? '?'}',
-                      ].join('\n'),
-                    ),
-                    onTap: () => state.select(p.id),
-                    trailing: PopupMenuButton<String>(
-                      onSelected: (v) {
-                        if (v == 'delete') state.deleteProfile(p.id);
-                        if (v == 'detour') _chooseDetour(context, p.id);
-                      },
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(value: 'detour', child: Text('Каскад…')),
-                        PopupMenuItem(value: 'delete', child: Text('Удалить')),
-                      ],
-                    ),
-                  ),
-              ],
-            ),
+      body: Column(
+        children: [
+          if (warning != null) _StorageWarningBanner(message: warning),
+          Expanded(child: _body(context, loading)),
+        ],
+      ),
       floatingActionButton: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           FloatingActionButton.small(
             heroTag: 'manual',
-            onPressed: () => _manual(context),
+            onPressed: loading ? null : () => _manual(context),
             tooltip: 'Ввести вручную',
             child: const Icon(Icons.edit),
           ),
           const SizedBox(height: 12),
           FloatingActionButton.extended(
             heroTag: 'paste',
-            onPressed: () => _paste(context),
+            onPressed: loading ? null : () => _paste(context),
             icon: const Icon(Icons.content_paste),
             label: const Text('Вставить'),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _body(BuildContext context, bool loading) {
+    if (loading) {
+      return const Center(child: CircularProgressIndicator(key: Key('profiles-loading')));
+    }
+    if (state.profiles.isEmpty) {
+      return const Center(
+        child: Text('Профилей пока нет.\nСкопируйте ссылку и нажмите «Вставить».', textAlign: TextAlign.center),
+      );
+    }
+    return ListView(
+      children: [
+        for (final p in state.profiles)
+          ListTile(
+            leading: Icon(p.id == state.selected?.id ? Icons.radio_button_checked : Icons.radio_button_off),
+            title: Text(p.name),
+            subtitle: Text(
+              [
+                '${p.protocolLabel} • ${p.displayAddress}',
+                if (p.detourId != null)
+                  'через ${state.profiles.where((o) => o.id == p.detourId).map((o) => o.name).firstOrNull ?? '?'}',
+              ].join('\n'),
+            ),
+            onTap: () => state.select(p.id),
+            trailing: PopupMenuButton<String>(
+              onSelected: (v) {
+                if (v == 'delete') state.deleteProfile(p.id);
+                if (v == 'detour') _chooseDetour(context, p.id);
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'detour', child: Text('Каскад…')),
+                PopupMenuItem(value: 'delete', child: Text('Удалить')),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// Persistent warning shown while credentials could not use secure storage.
+class _StorageWarningBanner extends StatelessWidget {
+  const _StorageWarningBanner({required this.message});
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      key: const Key('storage-warning'),
+      color: scheme.errorContainer,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Row(
+          children: [
+            Icon(Icons.warning_amber, color: scheme.onErrorContainer),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                'Защищённое хранилище недоступно: пароли профилей могут храниться без шифрования.\n$message',
+                style: TextStyle(color: scheme.onErrorContainer),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
