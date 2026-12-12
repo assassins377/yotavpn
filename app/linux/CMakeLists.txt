@@ -135,9 +135,33 @@ install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../native/linux/libyotacore.so"
 # Installed under <prefix>/share, next to the bundle layout used by
 # `flutter build linux` (prefix = build/linux/<mode>/bundle). For a system or
 # user install, configure with -DCMAKE_INSTALL_PREFIX=/usr/local (or ~/.local)
-# so the destinations follow the prefix; the binary itself is installed into
-# <prefix> (not <prefix>/bin), so Exec=yotavpn only resolves if <prefix> is on PATH.
+# so the destinations follow the prefix.
+#
+# The binary itself is installed into <prefix> (not <prefix>/bin), because the
+# Flutter Linux runner locates lib/ ($ORIGIN/lib) and data/ relative to it.
+# <prefix> is usually not on PATH, so the .desktop file is generated from
+# ${APPLICATION_ID}.desktop.in with Exec set to the absolute path of the
+# installed binary, <prefix>/<BINARY_NAME>. This keeps the menu entry working
+# regardless of PATH, at the cost of the generated file depending on the prefix
+# it was configured with.
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/icons/hicolor"
   DESTINATION "${CMAKE_INSTALL_PREFIX}/share/icons" COMPONENT Runtime)
-install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/${APPLICATION_ID}.desktop"
+
+# Escape the executable path for the Exec key according to the Desktop Entry
+# Specification: a literal "%" is written as "%%"; if the path contains
+# reserved characters it is quoted with double quotes, characters special
+# inside quotes (", `, $ and \) get a backslash, and every backslash is then
+# doubled by the general string escape rule of .desktop files.
+set(YOTAVPN_DESKTOP_EXEC "${CMAKE_INSTALL_PREFIX}/${BINARY_NAME}")
+string(REPLACE "%" "%%" YOTAVPN_DESKTOP_EXEC "${YOTAVPN_DESKTOP_EXEC}")
+if(YOTAVPN_DESKTOP_EXEC MATCHES "[ \t\n\"'`><~|&;$*?#()\\\\]")
+  string(REPLACE "\\" "\\\\\\\\" YOTAVPN_DESKTOP_EXEC "${YOTAVPN_DESKTOP_EXEC}")
+  string(REPLACE "\"" "\\\\\"" YOTAVPN_DESKTOP_EXEC "${YOTAVPN_DESKTOP_EXEC}")
+  string(REPLACE "`" "\\\\`" YOTAVPN_DESKTOP_EXEC "${YOTAVPN_DESKTOP_EXEC}")
+  string(REPLACE "$" "\\\\$" YOTAVPN_DESKTOP_EXEC "${YOTAVPN_DESKTOP_EXEC}")
+  set(YOTAVPN_DESKTOP_EXEC "\"${YOTAVPN_DESKTOP_EXEC}\"")
+endif()
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/${APPLICATION_ID}.desktop.in"
+  "${CMAKE_CURRENT_BINARY_DIR}/${APPLICATION_ID}.desktop" @ONLY)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/${APPLICATION_ID}.desktop"
   DESTINATION "${CMAKE_INSTALL_PREFIX}/share/applications" COMPONENT Runtime)
