@@ -20,7 +20,7 @@ class AppState extends ChangeNotifier {
     _statusSub = core.status.listen((s) {
       status = s;
       // The core ended (stopped, crashed): no connection is active any more.
-      if (s == CoreStatus.stopped || s == CoreStatus.error) _activeSettings = null;
+      if (s == CoreStatus.stopped || s == CoreStatus.error) _clearActive();
       notifyListeners();
     });
     _logSub = core.logs.listen((l) {
@@ -64,11 +64,86 @@ class AppState extends ChangeNotifier {
   AppSettings get effectiveSettings =>
       (isActive || status == CoreStatus.stopping) ? (_activeSettings ?? settings) : settings;
 
-  /// Connected with settings that differ from the configured ones: the change
-  /// takes effect only after reconnecting.
-  bool get reconnectNeeded {
+  /// Connected with settings that differ from the configured ones.
+  bool get settingsChangeRequiresReconnect {
     final a = _activeSettings;
     return isActive && a != null && !a.sameConnectionAs(settings);
+  }
+
+  /// Connected, and reconnecting now would use a different profile
+  /// configuration: another profile is selected, or the active one (or a
+  /// profile in its detour chain) was edited or deleted.
+  bool get profileChangeRequiresReconnect {
+    final a = _activeProfile;
+    final cfg = _activeConfig;
+    if (!isActive || a == null || cfg == null) return false;
+    final sel = selected;
+    if (sel == null || sel.id != a.id) return true;
+    try {
+      // With the settings the connection runs with: only profile changes count.
+      return ConfigGenerator(android: isAndroid).generateJson(sel, _activeSettings ?? settings, all: profiles) != cfg;
+    } catch (_) {
+      return true; // e.g. a detour profile of the chain was deleted
+    }
+  }
+
+  /// Connected with settings or a profile configuration that differ from the
+  /// running connection: the change takes effect only after reconnecting.
+  bool get reconnectNeeded => settingsChangeRequiresReconnect || profileChangeRequiresReconnect;
+
+  /// Profile (and the full profile list, for its detour chain) the CURRENT
+  /// connection was started with; null when not connected. Selecting, editing
+  /// or deleting profiles while connected does not alter the running
+  /// connection, so the UI must show this snapshot until the next reconnect.
+  Profile? get activeProfile => _activeProfile;
+  Profile? _activeProfile;
+  List<Profile>? _activeProfiles;
+  String? _activeConfig;
+
+  void _clearActive() {
+    _activeSettings = null;
+    _activeProfile = null;
+    _activeProfiles = null;
+    _activeConfig = null;
+  }
+
+  bool get _showsActive => isActive || status == CoreStatus.stopping;
+
+  /// The profile the connection really uses: the one it was started with while
+  /// connecting/connected/stopping, otherwise the selected one.
+  Profile? get effectiveProfile => _showsActive ? (_activeProfile ?? selected) : selected;
+
+  /// The detour profile of [p] as the connection uses it (snapshot while
+  /// connected), or null.
+  Profile? effectiveDetourOf(Profile p) {
+    final id = p.detourId;
+    if (id == null) return null;
+    final all = _showsActive && _activeProfile != null ? (_activeProfiles ?? profiles) : profiles;
+    for (final o in all) {
+      if (o.id == id) return o;
+    }
+    return null;
+  }
+
+  /// Text of the home-screen note shown while [reconnectNeeded]; null otherwise.
+  String? get reconnectNote {
+    final settingsChanged = settingsChangeRequiresReconnect;
+    final profileChanged = profileChangeRequiresReconnect;
+    if (!settingsChanged && !profileChanged) return null;
+    final mode = settings.mode == ConnectionMode.tun ? 'TUN' : 'системный прокси';
+    if (!profileChanged) return 'Новые настройки ($mode) применятся после переподключения';
+    final sel = selected;
+    final active = _activeProfile;
+    final String what;
+    if (sel != null && active != null && sel.id != active.id) {
+      what = 'Выбран профиль «${sel.name}»';
+    } else if (sel == null) {
+      what = 'Активный профиль удалён';
+    } else {
+      what = 'Профиль изменён';
+    }
+    if (settingsChanged) return '$what, новые настройки ($mode) — применятся после переподключения';
+    return '$what — применится после переподключения';
   }
 
   bool get isActive => status == CoreStatus.running || status == CoreStatus.starting;
@@ -307,8 +382,12 @@ class AppState extends ChangeNotifier {
       final p = selected;
       if (p == null) throw StateError('Сначала добавьте профиль');
       final started = settings; // the connection is built from exactly these settings
-      final json = ConfigGenerator(android: isAndroid).generateJson(p, started, all: profiles);
+      final all = List<Profile>.of(profiles);
+      final json = ConfigGenerator(android: isAndroid).generateJson(p, started, all: all);
       _activeSettings = started;
+      _activeProfile = p; // and exactly from this profile (detour chain resolved in [all])
+      _activeProfiles = all;
+      _activeConfig = json;
       await core.start(json);
       if (_cancelled(gen)) return; // the pending disconnect stops the core
       if (_usesSystemProxy) {
@@ -333,7 +412,7 @@ class AppState extends ChangeNotifier {
       }
     } catch (e) {
       lastError = '$e';
-      _activeSettings = null; // the connection attempt failed
+      _clearActive(); // the connection attempt failed
     }
     notifyListeners();
   }
@@ -359,7 +438,7 @@ class AppState extends ChangeNotifier {
           logs.add(CoreLogLine('error', 'Не удалось восстановить системный прокси: $e'));
         }
       }
-      _activeSettings = null;
+      _clearActive();
       if (stopError != null) throw stopError;
     } catch (e) {
       lastError = '$e';

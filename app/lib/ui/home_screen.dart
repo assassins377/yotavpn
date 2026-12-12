@@ -23,7 +23,9 @@ class HomeScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final p = state.selected;
+    // While connected this is the profile the connection was STARTED with.
+    final p = state.effectiveProfile;
+    final detour = p == null ? null : state.effectiveDetourOf(p);
     final running = state.status == CoreStatus.running;
     final busy = state.status == CoreStatus.starting || state.status == CoreStatus.stopping;
     final st = StatusColors.of(context);
@@ -87,7 +89,12 @@ class HomeScreen extends StatelessWidget {
                 leading: const Icon(Icons.dns),
                 title: Text(p?.name ?? 'Профиль не выбран'),
                 subtitle: Text(
-                  p == null ? 'Добавьте ссылку vless:// или hy2://' : '${p.protocolLabel} • ${p.displayAddress}',
+                  p == null
+                      ? 'Добавьте ссылку vless:// или hy2://'
+                      : [
+                          '${p.protocolLabel} • ${p.displayAddress}',
+                          if (detour != null) 'через ${detour.name}',
+                        ].join(' • '),
                 ),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: onOpenProfiles,
@@ -102,11 +109,11 @@ class HomeScreen extends StatelessWidget {
               key: const Key('mode-label'),
               style: Theme.of(context).textTheme.bodySmall,
             ),
-            if (state.reconnectNeeded)
+            if (state.reconnectNote != null)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: Text(
-                  'Новые настройки (${modeLabel(state.settings.mode)}) применятся после переподключения',
+                  state.reconnectNote!,
                   key: const Key('reconnect-note'),
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.tertiary),
                   textAlign: TextAlign.center,

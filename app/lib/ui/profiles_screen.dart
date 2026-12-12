@@ -176,6 +176,8 @@ class ProfilesScreen extends StatelessWidget {
                 '${p.protocolLabel} • ${p.displayAddress}',
                 if (p.detourId != null)
                   'через ${state.profiles.where((o) => o.id == p.detourId).map((o) => o.name).firstOrNull ?? '?'}',
+                // Connected through another profile: this one applies after reconnecting.
+                if (state.isActive && p.id == state.activeProfile?.id) 'Подключено',
               ].join('\n'),
             ),
             onTap: () => _guarded(context, state.select(p.id)),
