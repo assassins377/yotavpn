@@ -3,8 +3,10 @@
 Собственный кроссплатформенный VPN-клиент: **Flutter UI + ядро sing-box**, встроенное как библиотека.
 Протоколы: **VLESS** (TCP / gRPC / WebSocket / HTTPUpgrade / H2, TLS и Reality), **Hysteria2** (salamander, port hopping), **TUIC v5**, **Shadowsocks** (в т.ч. 2022, плагины v2ray-plugin / obfs), **Trojan**, **VMess**.
 
-> Статус: каркас (scaffold). Парсер ссылок, генератор конфига, UI и ядро для десктопа работают;
-> Android-сервис собран, но ещё не проверен на устройстве. См. «Что готово» ниже.
+> Статус: текущий выпуск — [v0.1.9](https://github.com/assassins377/yotavpn/releases/tag/v0.1.9)
+> (Android arm64-v8a APK и Windows x64 zip). Android-приложение с TUN и Hysteria2 проверено на реальном
+> телефоне в сети Yota; десктопные сборки для Windows и Linux собираются, но на живых машинах пока
+> не проверялись. См. «Что готово и что нет» ниже.
 
 ## Архитектура
 
@@ -17,12 +19,17 @@ yotavpn/
     cmd/yotacheck/          CLI: запуск/проверка конфига тем же ядром
     Makefile
   app/                      Flutter (android, windows, linux)
-    lib/profiles/           модель Profile, парсеры vless:// hy2:// tuic:// ss:// trojan:// vmess://, подписки base64, хранение
-    lib/config/             генератор Profile → JSON-конфиг sing-box 1.14
-    lib/core/               CoreService: Android (MethodChannel), Desktop (dart:ffi), Fake (тесты/UI)
-    lib/platform/           системный прокси: Windows (реестр + InternetSetOptionW), GNOME (gsettings)
-    lib/ui/                 экраны: Главная, Профили, Логи, Настройки (Material 3, тёмная тема)
-    android/.../YotaVpnService.kt   VpnService + foreground-уведомление
+    lib/profiles/           модель Profile, парсеры vless:// hy2:// tuic:// ss:// trojan:// vmess://, подписки base64;
+                            метаданные в shared_preferences, пароли — в защищённом хранилище системы
+    lib/config/             генератор Profile → JSON-конфиг sing-box 1.14, настройки приложения
+    lib/core/               CoreService: Android (MethodChannel), Desktop (dart:ffi, start/stop в отдельном изоляте),
+                            Unavailable (ядро не загрузилось — явная ошибка), Fake (только по явному флагу)
+    lib/platform/           системный прокси: Windows (реестр + InternetSetOptionW), GNOME (gsettings);
+                            сохранение и восстановление прежних настроек
+    lib/ui/                 экраны: Главная, Профили, Логи, Настройки (Material 3, тема: системная / светлая / тёмная)
+    android/.../YotaVpnService.kt   VpnService (только TUN) + foreground-уведомление
+    android/.../NetworkMonitor.kt   монитор сети по умолчанию через ConnectivityManager
+    linux/                          .desktop (генерируется CMake с абсолютным путём) и hicolor-значки
     tool/gen_samples.dart   примеры конфигов для проверки через yotacheck
 ```
 
@@ -31,10 +38,15 @@ UI ничего не знает о протоколах: он хранит пр�
 
 ### Конфиг (формат sing-box 1.14)
 
-* inbound: `tun` (`address`, `auto_route`, `strict_route`, `stack: mixed`) или `mixed` на `127.0.0.1:2080` (режим системного прокси);
+* inbound: `tun` (`address`, `auto_route`, `strict_route`; стек `gvisor` и MTU 1500 на Android, `mixed` и MTU 9000 на десктопе)
+  или `mixed` на `127.0.0.1:2080` (режим системного прокси, только Windows/Linux — на Android всегда TUN);
 * outbound на профиль + `direct`; каскад через поле `detour` (профиль A → через профиль B, цепочки любой длины, циклы отклоняются);
 * route: rule actions `sniff` и `hijack-dns`, `auto_detect_interface`, `default_domain_resolver`;
 * DNS: новый формат серверов, DoH (`1.1.1.1`) через прокси, `local` для резолва адресов серверов;
+* по умолчанию только IPv4 (TUN и DNS, `ipv4_only`) — IPv6 включается опцией «Поддержка IPv6»;
+  опция «Блокировать QUIC (UDP 443)» переводит браузеры на TCP; скорость канала Hysteria2 up/down (Мбит/с) берётся из ссылки, иначе из настроек,
+  а если не задана нигде — авто (BBR);
+* Clash API на `127.0.0.1:9090` включён, но приложением пока не используется;
 * опция «Российские сайты напрямую» (по умолчанию выключена): `.ru/.su/.рф` + remote rule-set `geoip-ru` и `geosite-category-ru`, скачиваются через прокси (`http_clients`).
   Если прокси недоступен при первом запуске, rule-set не скачается и ядро не стартует; потом он берётся из `cache_file`.
 
@@ -71,7 +83,7 @@ make android        # ../app/android/app/libs/yotacore.aar (gomobile)
 cd app
 flutter pub get
 flutter test && flutter analyze
-flutter run -d linux      # нужна libyotacore.so (make -C ../core linux); без неё используется фейковое ядро
+flutter run -d linux      # нужна libyotacore.so (make -C ../core linux); без неё приложение покажет ошибку ядра
 flutter build apk         # если нет libs/yotacore.aar, собирается заглушка ядра
 flutter build windows     # yotacore.dll кладётся рядом с exe
 ```
@@ -83,24 +95,43 @@ flutter build windows     # yotacore.dll кладётся рядом с exe
 | Часть | Статус |
 |---|---|
 | Парсеры `vless://`, `hy2://`/`hysteria2://`, `tuic://`, `ss://` (SIP002, 2022, legacy), `trojan://`, `vmess://` (base64 JSON и URI), многострочная вставка, base64-подписка, понятная ошибка по каждой ссылке | ✅ с тестами |
-| Генератор конфига sing-box 1.14 (TUN, прокси, каскад, РФ напрямую) | ✅ с тестами, проверен реальным ядром (`yotacheck -check`) |
-| Go-ядро: yotacore, c-shared ABI, yotacheck | ✅ собирается, конфиги стартуют |
-| Desktop: dart:ffi к libyotacore.so / yotacore.dll, режим системного прокси | ✅ код есть, на живом Windows не проверено |
-| Android: VpnService, уведомление, MethodChannel/EventChannel, .aar | 🟡 собирается, на устройстве не проверено |
-| Android: монитор сети через ConnectivityManager (как в libbox) | ⏳ TODO (`core/mobile/platform.go`) |
-| Windows TUN (wintun, нужны права администратора) | ⏳ TODO |
-| Скорость up/down на главном экране (Clash API) | ⏳ TODO |
+| Генератор конфига sing-box 1.14 (TUN, прокси, каскад, РФ напрямую, IPv4/IPv6, блокировка QUIC, Hysteria2 up/down) | ✅ с тестами, проверен реальным ядром (`yotacheck -check`) |
+| Go-ядро: yotacore, c-shared ABI, gomobile AAR, yotacheck | ✅ собирается, конфиги стартуют, тесты в CI |
+| Android: VpnService (только TUN), уведомление, MethodChannel/EventChannel, .aar | ✅ проверено на реальном телефоне в сети Yota (Hysteria2) |
+| Android: монитор сети по умолчанию через ConnectivityManager и список интерфейсов без netlink (`core/mobile/platform.go`, `monitor.go`, `NetworkMonitor.kt`) | ✅ реализовано |
+| Android: проверка, что ядро действительно открыло TUN (иначе ошибка запуска вместо «Подключено»), отмена запуска быстрой остановкой | ✅ с тестами |
+| Пароли профилей (`uuid`, `password`, `obfsPassword`) в защищённом хранилище системы (Android Keystore, DPAPI на Windows, libsecret на Linux), перенос старых профилей | ✅ с тестами |
+| Десктоп без тихой подмены ядра: если библиотека не загрузилась — явная ошибка; фейковое ядро только по `YOTAVPN_FAKE_CORE=true` | ✅ с тестами |
+| Системный прокси Windows и GNOME: прежние настройки сохраняются и восстанавливаются при отключении, закрытии окна и после сбоя; откат при ошибке применения | ✅ с тестами, на живых Windows/Linux не проверено |
+| Десктоп: запуск и остановка ядра в отдельном изоляте (UI не зависает) | ✅ с тестами |
+| Главный экран показывает профиль и режим, с которыми запущено подключение, и подсказку о переподключении | ✅ с тестами |
+| Тема оформления: системная / светлая / тёмная | ✅ с тестами |
+| Linux: `.desktop` (генерируется CMake, `Exec` — абсолютный путь к бинарнику) и hicolor-значки | ✅ правила установки проверены отдельно; Linux-сборки в CI и в релизах нет |
+| Desktop: dart:ffi к libyotacore.so / yotacore.dll, режим системного прокси | 🟡 Windows-сборка есть в CI и в релизах; на живом Windows/Linux работа не проверена |
+| Windows TUN (wintun, нужны права администратора) | ⏳ TODO: режим TUN на десктопе предлагается, но запрос прав администратора не сделан |
+| Системный прокси в KDE | ⏳ TODO |
+| Скорость up/down на главном экране, пинг (Clash API) | ⏳ TODO |
 
 ## Дорожная карта
 
-1. Подписки по URL с автообновлением.
-2. Проверка пинга и выбор лучшего сервера через Clash API (`127.0.0.1:9090`, уже включён в конфиге).
-3. Windows TUN через wintun с запросом повышения прав.
-4. Linux TUN: `CAP_NET_ADMIN` (`setcap cap_net_admin+ep`) или polkit-хелпер; KDE-прокси.
-5. Правила маршрутизации, раздельное туннелирование по приложениям на Android.
-6. iOS/macOS: Network Extension, нужен платный аккаунт Apple Developer.
-7. Публикация в F-Droid.
-8. Второе ядро Xray-core для XHTTP (`type=xhttp`): sing-box его не поддерживает.
+### Ближайшие задачи
+
+1. Проверка пинга, выбор лучшего сервера и скорость up/down на главном экране через Clash API (`127.0.0.1:9090`, уже включён в конфиге).
+2. Подписки по URL с автообновлением.
+3. Проверка десктопных сборок на живых Windows и Linux: подключение, режим системного прокси, восстановление прежних настроек прокси.
+4. Linux-сборка приложения в CI (и, при необходимости, Linux-архив в релизах).
+
+### Среднесрочные задачи
+
+5. Windows TUN через wintun с запросом повышения прав.
+6. Linux TUN: `CAP_NET_ADMIN` (`setcap cap_net_admin+ep`) или polkit-хелпер; системный прокси для KDE.
+7. Правила маршрутизации, раздельное туннелирование по приложениям на Android.
+
+### На будущее
+
+8. iOS/macOS: Network Extension, нужен платный аккаунт Apple Developer.
+9. Публикация в F-Droid.
+10. Второе ядро Xray-core для XHTTP (`type=xhttp`): sing-box его не поддерживает.
 
 **XHTTP** (`type=xhttp` / `splithttp`): такие ссылки сейчас отклоняются с понятной ошибкой на русском, где указано, какая именно ссылка не подошла.
 
