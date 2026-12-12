@@ -165,6 +165,58 @@ void main() {
     });
   });
 
+  group('Windows bypass list (ProxyOverride)', () {
+    /// Approximates WinINet bypass matching: the list is ';'-separated, each
+    /// entry may contain '*' (any run of characters) or '?' (one character),
+    /// matching is case-insensitive and must cover the whole host.
+    bool winInetBypassed(String list, String host) {
+      for (final raw in list.split(';')) {
+        final entry = raw.trim();
+        if (entry.isEmpty || entry == '<local>') continue;
+        final re = RegExp(
+          '^${RegExp.escape(entry).replaceAll(r'\*', '.*').replaceAll(r'\?', '.')}\$',
+          caseSensitive: false,
+        );
+        if (re.hasMatch(host)) return true;
+      }
+      return false;
+    }
+
+    test('enable writes a bypass list with 172.16.*-172.31.* listed explicitly', () async {
+      final reg = FakeRegistry();
+      final p = WindowsSystemProxy(run: reg.run, notify: () {});
+      await p.enable('127.0.0.1', 2080);
+      final written = reg.values['ProxyOverride']!.data;
+      expect(written, WindowsSystemProxy.bypass);
+      final entries = written.split(';');
+      for (var i = 16; i <= 31; i++) {
+        expect(entries, contains('172.$i.*'), reason: '172.$i.* must be bypassed');
+      }
+      expect(entries, isNot(contains('172.2*')));
+      expect(entries, containsAll(['localhost', '127.*', '10.*', '192.168.*', '<local>']));
+    });
+
+    test('WinINet wildcards bypass the private 172.16/12 range only', () {
+      const list = WindowsSystemProxy.bypass;
+      for (final ip in ['172.16.0.1', '172.20.1.1', '172.29.255.1', '172.31.255.254']) {
+        expect(winInetBypassed(list, ip), isTrue, reason: '$ip is private and must bypass');
+      }
+      for (final ip in ['172.15.0.1', '172.2.1.1', '172.200.1.1', '172.32.0.1']) {
+        expect(winInetBypassed(list, ip), isFalse, reason: '$ip is public and must use the proxy');
+      }
+      // Other entries still behave as before.
+      for (final ip in ['localhost', '127.0.0.1', '10.1.2.3', '192.168.1.1']) {
+        expect(winInetBypassed(list, ip), isTrue);
+      }
+      expect(winInetBypassed(list, '8.8.8.8'), isFalse);
+    });
+
+    test('the old 172.2* pattern would have bypassed public 172.200.x/172.2.x', () {
+      expect(winInetBypassed('172.2*', '172.200.1.1'), isTrue);
+      expect(winInetBypassed('172.2*', '172.2.1.1'), isTrue);
+    });
+  });
+
   group('GNOME snapshot/restore', () {
     Map<String, String> manual() => {
       'org.gnome.system.proxy mode': "'manual'",
