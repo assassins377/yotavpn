@@ -67,6 +67,12 @@ class AppSettings {
       hy2UpMbps == o.hy2UpMbps &&
       hy2DownMbps == o.hy2DownMbps;
 
+  /// Android always routes through the VpnService TUN: a local proxy (system
+  /// proxy mode) would leave other apps' traffic outside any tunnel, so a
+  /// saved/requested [ConnectionMode.systemProxy] becomes [ConnectionMode.tun].
+  AppSettings normalizedFor({required bool android}) =>
+      android && mode != ConnectionMode.tun ? copyWith(mode: ConnectionMode.tun) : this;
+
   AppSettings copyWith({
     ConnectionMode? mode,
     bool? ruDirect,

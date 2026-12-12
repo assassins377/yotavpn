@@ -14,6 +14,7 @@ import org.junit.Test
 private class FakeOps(
     private val onStartCore: (FakeOps) -> Unit = {},
     private val onSetup: () -> Unit = {},
+    private val opensTun: Boolean = true,
 ) : CoreLifecycle.Ops {
     val events = java.util.Collections.synchronizedList(mutableListOf<String>())
     override fun setup() {
@@ -26,6 +27,8 @@ private class FakeOps(
         onStartCore(this)
         events += "start-returned"
     }
+
+    override fun hasTun(): Boolean = opensTun
 
     override fun stopCore() { events += "stopCore" }
     override fun closeTun() { events += "closeTun" }
@@ -44,6 +47,38 @@ class CoreLifecycleTest {
         val gen = guard.begin()
         assertEquals(CoreLifecycle.Outcome.RUNNING, CoreLifecycle(guard, ops).runStart(gen, "cfg"))
         assertEquals(listOf("setup", "start:cfg", "start-returned", "running"), ops.events)
+    }
+
+    @Test
+    fun coreStartedWithoutTunFailsPublishesErrorAndTearsDown() {
+        val guard = StartGuard()
+        val ops = FakeOps(opensTun = false)
+        val gen = guard.begin()
+        assertEquals(CoreLifecycle.Outcome.FAILED, CoreLifecycle(guard, ops).runStart(gen, "cfg"))
+        assertEquals(
+            listOf("setup", "start:cfg", "start-returned", "error:VPN tunnel (TUN) was not opened") + cleanup,
+            ops.events,
+        )
+        assertFalse(ops.events.contains("running"))
+    }
+
+    @Test
+    fun coreStartedWithTunPublishesRunning() {
+        val guard = StartGuard()
+        val ops = FakeOps(opensTun = true)
+        val gen = guard.begin()
+        assertEquals(CoreLifecycle.Outcome.RUNNING, CoreLifecycle(guard, ops).runStart(gen, "cfg"))
+        assertEquals("running", ops.events.last())
+        assertFalse(ops.events.any { it.startsWith("error:") || it == "stopCore" })
+    }
+
+    @Test
+    fun cancelledStartWithoutTunIsQuietNotAnError() {
+        val guard = StartGuard()
+        val ops = FakeOps(opensTun = false, onStartCore = { guard.cancel() })
+        val gen = guard.begin()
+        assertEquals(CoreLifecycle.Outcome.CANCELLED, CoreLifecycle(guard, ops).runStart(gen, "cfg"))
+        assertFalse(ops.events.any { it.startsWith("error:") || it == "running" })
     }
 
     @Test
@@ -193,6 +228,7 @@ class CoreLifecycleTest {
             val ops = object : CoreLifecycle.Ops {
                 override fun setup() {}
                 override fun startCore(config: String) {}
+                override fun hasTun(): Boolean = true
                 override fun stopCore() {}
                 override fun closeTun() {}
                 override fun closeMonitor() {}

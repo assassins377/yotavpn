@@ -12,8 +12,10 @@ import '../profiles/profile.dart';
 import '../profiles/profile_store.dart';
 
 class AppState extends ChangeNotifier {
-  AppState({required this.core, ProfileStore? store, SystemProxy? systemProxy})
-    : store = store ?? ProfileStore(),
+  /// [isAndroid] defaults to the running platform; tests inject it to cover both.
+  AppState({required this.core, ProfileStore? store, SystemProxy? systemProxy, bool? isAndroid})
+    : isAndroid = isAndroid ?? (!kIsWeb && Platform.isAndroid),
+      store = store ?? ProfileStore(),
       systemProxy = systemProxy ?? SystemProxy.forPlatform() {
     _statusSub = core.status.listen((s) {
       status = s;
@@ -30,6 +32,9 @@ class AppState extends ChangeNotifier {
 
   static const maxLogs = 1000;
   final CoreService core;
+
+  /// Android: always TUN (no system proxy mode).
+  final bool isAndroid;
   final ProfileStore store;
   final SystemProxy systemProxy;
   final List<CoreLogLine> logs = [];
@@ -139,7 +144,7 @@ class AppState extends ChangeNotifier {
       _syncStoreWarning();
       try {
         selectedId = await store.loadSelectedId();
-        settings = await store.loadSettings();
+        settings = (await store.loadSettings()).normalizedFor(android: isAndroid);
         settingsLoadError = null;
       } catch (e) {
         settingsLoadError = '$e';
@@ -232,13 +237,13 @@ class AppState extends ChangeNotifier {
   Future<void> updateSettings(AppSettings Function(AppSettings current) update) => _mutate(() async {
     final e = settingsLoadError;
     if (e != null) throw ProfilesUnavailableException('Настройки не загружены, изменения отключены: $e');
-    settings = update(settings);
+    settings = update(settings).normalizedFor(android: isAndroid);
     await store.saveSettings(settings);
     notifyListeners();
   });
 
   bool get _usesSystemProxy =>
-      settings.mode == ConnectionMode.systemProxy && !kIsWeb && (Platform.isWindows || Platform.isLinux);
+      settings.mode == ConnectionMode.systemProxy && !isAndroid && !kIsWeb && (Platform.isWindows || Platform.isLinux);
 
   /// True when the system proxy was switched on by us and not yet restored.
   bool _systemProxyApplied = false;
@@ -302,7 +307,7 @@ class AppState extends ChangeNotifier {
       final p = selected;
       if (p == null) throw StateError('Сначала добавьте профиль');
       final started = settings; // the connection is built from exactly these settings
-      final json = ConfigGenerator(android: Platform.isAndroid).generateJson(p, started, all: profiles);
+      final json = ConfigGenerator(android: isAndroid).generateJson(p, started, all: profiles);
       _activeSettings = started;
       await core.start(json);
       if (_cancelled(gen)) return; // the pending disconnect stops the core

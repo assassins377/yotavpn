@@ -63,6 +63,9 @@ class CoreLifecycle(private val guard: StartGuard, private val ops: Ops) {
         /** Blocking Core.start(...); may call back into openTun etc. */
         fun startCore(config: String)
 
+        /** True when the core opened the VPN TUN (openTun succeeded and is still held). */
+        fun hasTun(): Boolean
+
         fun stopCore()
         fun closeTun()
         fun closeMonitor()
@@ -75,7 +78,8 @@ class CoreLifecycle(private val guard: StartGuard, private val ops: Ops) {
     /**
      * Runs a start for generation [gen]. Checkpoints: before anything is
      * opened, before Core.start, and right after Core.start returns (the
-     * TUN checkpoints live in openTun). A cancelled start tears everything it
+     * TUN checkpoints live in openTun). After that the TUN must really be open
+     * ([Ops.hasTun]), otherwise the start fails instead of publishing "running". A cancelled start tears everything it
      * opened down again (core, TUN, monitor) and never publishes "running".
      */
     fun runStart(gen: Int, config: String): Outcome {
@@ -84,6 +88,10 @@ class CoreLifecycle(private val guard: StartGuard, private val ops: Ops) {
             ops.setup()
             guard.checkpoint(gen)
             ops.startCore(config)
+            guard.checkpoint(gen)
+            // A core that started without a TUN (e.g. a proxy-only config) would report
+            // "running" while no traffic is tunnelled: treat that as a failed start.
+            if (!ops.hasTun()) throw IllegalStateException("VPN tunnel (TUN) was not opened")
             if (!guard.runIfCurrent(gen) { ops.publishRunning() }) throw StartCancelledException()
             return Outcome.RUNNING
         } catch (e: Throwable) {

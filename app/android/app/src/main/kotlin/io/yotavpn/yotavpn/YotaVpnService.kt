@@ -59,6 +59,8 @@ class YotaVpnService : VpnService(), CorePlatform {
 
         override fun startCore(config: String) = core.start(config, this@YotaVpnService)
 
+        override fun hasTun(): Boolean = tun != null
+
         override fun stopCore() = core.stop()
         override fun closeTun() = this@YotaVpnService.closeTun()
         override fun closeMonitor() {

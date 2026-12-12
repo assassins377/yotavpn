@@ -120,7 +120,9 @@ class ConfigGenerator {
       const JsonEncoder.withIndent('  ').convert(generate(selected, settings, all: all));
 
   Map<String, dynamic> _inbound(AppSettings s) {
-    switch (s.mode) {
+    // Android has no system-proxy support: it must always get a TUN inbound,
+    // never a proxy-only config that would report "connected" without a tunnel.
+    switch (android ? ConnectionMode.tun : s.mode) {
       case ConnectionMode.tun:
         return {
           'type': 'tun',

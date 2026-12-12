@@ -12,6 +12,7 @@ class SettingsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = state.settings;
+    final android = state.isAndroid;
     // Settings are only editable once the stored values are loaded, so a change
     // can never be based on (and overwrite with) default values.
     final locked = state.isLoadingProfiles || state.settingsLoadError != null;
@@ -21,19 +22,29 @@ class SettingsScreen extends StatelessWidget {
         const ListTile(title: Text('Режим подключения')),
         RadioGroup<ConnectionMode>(
           groupValue: s.mode,
-          onChanged: (v) => locked ? null : state.updateSettings((c) => c.copyWith(mode: v)),
-          child: const Column(
+          onChanged: (v) {
+            if (locked || v == null) return;
+            // Android only supports TUN; never switch it to the system proxy.
+            if (android && v != ConnectionMode.tun) return;
+            state.updateSettings((c) => c.copyWith(mode: v));
+          },
+          child: Column(
             children: [
               RadioListTile(
                 value: ConnectionMode.tun,
-                title: Text('TUN (весь трафик)'),
-                subtitle: Text('Android; на Windows/Linux нужны права администратора'),
+                title: const Text('TUN (весь трафик)'),
+                subtitle: Text(
+                  android
+                      ? 'На Android весь трафик всегда идёт через VPN-туннель (TUN)'
+                      : 'На Windows/Linux нужны права администратора',
+                ),
               ),
-              RadioListTile(
-                value: ConnectionMode.systemProxy,
-                title: Text('Системный прокси'),
-                subtitle: Text('127.0.0.1:2080, без прав администратора (Windows/Linux)'),
-              ),
+              if (!android)
+                const RadioListTile(
+                  value: ConnectionMode.systemProxy,
+                  title: Text('Системный прокси'),
+                  subtitle: Text('127.0.0.1:2080, без прав администратора (Windows/Linux)'),
+                ),
             ],
           ),
         ),
