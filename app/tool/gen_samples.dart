@@ -39,6 +39,8 @@ void main(List<String> args) {
   final all = [entry, exit];
   final samples = {
     'tun': g.generateJson(exit, const AppSettings(), all: all),
+    'tun-windows-apps': const ConfigGenerator(windows: true)
+        .generateJson(exit, const AppSettings(directAppPaths: [r'C:\Games\Warface\Game.exe']), all: all),
     'tun-ru': g.generateJson(exit, const AppSettings(ruDirect: true), all: all),
     'proxy': g.generateJson(entry, const AppSettings(mode: ConnectionMode.systemProxy)),
     'proxy-grpc': g.generateJson(grpc, const AppSettings(mode: ConnectionMode.systemProxy, ruDirect: true)),

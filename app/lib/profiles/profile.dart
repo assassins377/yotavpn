@@ -36,6 +36,7 @@ class Profile {
     this.alterId = 0,
     this.cipher = '',
     this.detourId,
+    this.subscriptionId,
     this.upMbps,
     this.downMbps,
   }) : id = id ?? newId();
@@ -90,6 +91,7 @@ class Profile {
   /// Optional id of another profile this one is chained through
   /// (sing-box `detour`): traffic goes app -> detour profile -> this profile.
   final String? detourId;
+  final String? subscriptionId;
 
   /// Hysteria2 bandwidth hints in Mbit/s (null = not set, use app default / BBR).
   final int? upMbps;
@@ -163,6 +165,7 @@ class Profile {
     'alterId': alterId,
     'cipher': cipher,
     if (detourId != null) 'detourId': detourId,
+    if (subscriptionId != null) 'subscriptionId': subscriptionId,
     if (upMbps != null) 'upMbps': upMbps,
     if (downMbps != null) 'downMbps': downMbps,
   };
@@ -224,6 +227,7 @@ class Profile {
     alterId: j['alterId'] as int? ?? 0,
     cipher: j['cipher'] as String? ?? '',
     detourId: j['detourId'] as String?,
+    subscriptionId: j['subscriptionId'] as String?,
     upMbps: (j['upMbps'] as num?)?.toInt(),
     downMbps: (j['downMbps'] as num?)?.toInt(),
   );

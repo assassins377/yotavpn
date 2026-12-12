@@ -1,9 +1,13 @@
+import 'dart:ui' show AppExitType;
+
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../config/app_settings.dart';
 import '../core/core_service.dart';
 import 'app_state.dart';
 import 'app_theme.dart';
+import 'diagnostics_panel.dart';
 
 String statusLabel(CoreStatus s) => switch (s) {
   CoreStatus.stopped => 'Отключено',
@@ -27,6 +31,7 @@ class HomeScreen extends StatelessWidget {
     final p = state.effectiveProfile;
     final detour = p == null ? null : state.effectiveDetourOf(p);
     final running = state.status == CoreStatus.running;
+    final diagnostics = state.diagnostics;
     final busy = state.status == CoreStatus.starting || state.status == CoreStatus.stopping;
     final st = StatusColors.of(context);
     final (color, onColor) = running
@@ -55,7 +60,7 @@ class HomeScreen extends StatelessWidget {
                   disabledForegroundColor: onColor,
                   elevation: 2,
                 ),
-                onPressed: busy ? null : state.toggle,
+                onPressed: busy || state.restartingElevated ? null : state.toggle,
                 child: busy
                     ? const CircularProgressIndicator()
                     : Icon(Icons.power_settings_new, size: 72, color: onColor),
@@ -83,6 +88,17 @@ class HomeScreen extends StatelessWidget {
                 textAlign: TextAlign.center,
               ),
             ],
+            if (state.needsWindowsElevation && state.settings.mode == ConnectionMode.tun)
+              TextButton(
+                onPressed: state.restartingElevated
+                    ? null
+                    : () async {
+                        if (await state.restartAsAdministrator()) {
+                          await ServicesBinding.instance.exitApplication(AppExitType.cancelable);
+                        }
+                      },
+                child: const Text('Перезапустить от имени администратора'),
+              ),
             const SizedBox(height: 24),
             Card(
               child: ListTile(
@@ -119,7 +135,7 @@ class HomeScreen extends StatelessWidget {
                   textAlign: TextAlign.center,
                 ),
               ),
-            // TODO: up/down speed via Clash API (127.0.0.1:9090/traffic).
+            if (running && diagnostics != null) DiagnosticsPanel(key: ObjectKey(diagnostics), diagnostics: diagnostics),
           ],
         ),
       ),

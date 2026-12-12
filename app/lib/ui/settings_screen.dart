@@ -9,6 +9,27 @@ class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key, required this.state});
   final AppState state;
 
+  Future<void> _pickExecutable(BuildContext context) async {
+    try {
+      final path = await const MethodChannel('io.yotavpn/windows').invokeMethod<String>('pickExecutable');
+      if (path == null || !context.mounted) return;
+      if (!isWindowsExecutablePath(path)) {
+        throw const FormatException('Требуется файл .exe');
+      }
+      await state.updateSettings((current) {
+        if (current.directAppPaths.any((existing) => existing.toLowerCase() == path.toLowerCase())) {
+          return current;
+        }
+        return current.copyWith(directAppPaths: [...current.directAppPaths, path]);
+      });
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Не удалось добавить приложение. Выберите файл .exe.')));
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = state.settings;
@@ -48,6 +69,35 @@ class SettingsScreen extends StatelessWidget {
             ],
           ),
         ),
+        if (state.isWindows && s.mode == ConnectionMode.tun) ...[
+          ListTile(
+            title: const Text('Приложения напрямую'),
+            subtitle: const Text(
+              'Соединения выбранных программ идут напрямую. Изменения применятся после переподключения.',
+            ),
+            trailing: IconButton(
+              tooltip: 'Добавить .exe',
+              onPressed: locked ? null : () => _pickExecutable(context),
+              icon: const Icon(Icons.add),
+            ),
+          ),
+          for (final path in s.directAppPaths)
+            ListTile(
+              title: Text(path.split(r'\').last),
+              subtitle: Text(path),
+              trailing: IconButton(
+                tooltip: 'Убрать из исключений',
+                onPressed: locked
+                    ? null
+                    : () => state.updateSettings(
+                        (current) => current.copyWith(
+                          directAppPaths: current.directAppPaths.where((value) => value != path).toList(),
+                        ),
+                      ),
+                icon: const Icon(Icons.remove_circle_outline),
+              ),
+            ),
+        ],
         const Divider(),
         SwitchListTile(
           title: const Text('Российские сайты напрямую'),

@@ -19,13 +19,14 @@ const geoipRuUrl = 'https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-s
 const geositeRuUrl = 'https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ru.srs';
 
 class ConfigGenerator {
-  const ConfigGenerator({this.android = false});
+  const ConfigGenerator({this.android = false, this.windows = false});
 
   /// Android (VpnService) target: the TUN uses the gVisor userspace stack.
   /// The `system`/`mixed` stacks terminate TCP in a kernel socket of our own
   /// process, which depends on Android's per-UID VPN routing; gVisor writes
   /// every packet straight to the TUN fd, so it works regardless.
   final bool android;
+  final bool windows;
 
   /// [all] is used to resolve [Profile.detourId] chains.
   Map<String, dynamic> generate(Profile selected, AppSettings settings, {List<Profile> all = const []}) {
@@ -53,10 +54,17 @@ class ConfigGenerator {
     }
     outbounds.add({'type': 'direct', 'tag': 'direct'});
 
+    final directPaths = settings.directAppPaths.where(isWindowsExecutablePath);
     final routeRules = <Map<String, dynamic>>[
       {'action': 'sniff'},
       {'protocol': 'dns', 'action': 'hijack-dns'},
       {'port': 53, 'action': 'hijack-dns'},
+      if (windows && !android && settings.mode == ConnectionMode.tun && directPaths.isNotEmpty)
+        {
+          'process_path_regex': directPaths.map((path) => '(?i)^${RegExp.escape(path)}\$').toList(),
+          'action': 'route',
+          'outbound': 'direct',
+        },
       {'ip_is_private': true, 'outbound': 'direct'},
       if (settings.blockQuic) {'protocol': 'quic', 'action': 'reject'},
     ];
@@ -84,7 +92,6 @@ class ConfigGenerator {
       'route': route,
       'experimental': {
         'cache_file': {'enabled': true},
-        'clash_api': {'external_controller': '127.0.0.1:9090'},
       },
     };
 

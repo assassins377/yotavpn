@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../config/app_settings.dart';
 import 'profile.dart';
 import 'secret_store.dart';
+import 'subscription.dart';
 
 /// Persists profiles, the selected profile and settings.
 ///
@@ -17,6 +18,7 @@ class ProfileStore {
   static const _kProfiles = 'profiles.v1';
   static const _kSelected = 'selected.v1';
   static const _kSettings = 'settings.v1';
+  static const _kSubscriptions = 'subscriptions.v1';
 
   final SecretStore secrets;
 
@@ -51,6 +53,33 @@ class ProfileStore {
   }
 
   static String secretKey(String profileId) => 'yotavpn.profile.secrets.$profileId';
+
+  Future<List<ProfileSubscription>> loadSubscriptions() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_kSubscriptions);
+    if (raw == null) return [];
+    return (jsonDecode(raw) as List).cast<Map<String, dynamic>>().map(ProfileSubscription.fromJson).toList();
+  }
+
+  Future<void> saveSubscriptions(List<ProfileSubscription> subscriptions) async {
+    final prefs = await SharedPreferences.getInstance();
+    await _saveString(prefs, _kSubscriptions, jsonEncode(subscriptions.map((item) => item.toJson()).toList()));
+  }
+
+  String _subscriptionKey(String id) => 'yotavpn.subscription.url.$id';
+
+  Future<String?> readSubscriptionUrl(String id) => secrets.read(_subscriptionKey(id));
+
+  Future<void> writeSubscriptionUrl(String id, String url) => secrets.write(_subscriptionKey(id), url);
+
+  Future<void> deleteSubscriptionUrl(String id) => secrets.delete(_subscriptionKey(id));
+
+  Future<void> _saveString(SharedPreferences prefs, String key, String value) async {
+    if (!await prefs.setString(key, value)) {
+      await prefs.reload();
+      throw StateError('Не удалось сохранить данные приложения.');
+    }
+  }
 
   Future<List<Profile>> loadProfiles() async {
     final prefs = await SharedPreferences.getInstance();
@@ -123,7 +152,8 @@ class ProfileStore {
       }
     }
     // 2) then metadata (without credentials, except the degraded case above)
-    await prefs.setString(
+    await _saveString(
+      prefs,
       _kProfiles,
       jsonEncode(profiles.map((p) => inline.contains(p.id) ? p.toJson() : p.toPublicJson()).toList()),
     );
@@ -141,7 +171,7 @@ class ProfileStore {
 
   Future<void> _writePublic(List<Profile> profiles) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_kProfiles, jsonEncode(profiles.map((p) => p.toPublicJson()).toList()));
+    await _saveString(prefs, _kProfiles, jsonEncode(profiles.map((p) => p.toPublicJson()).toList()));
   }
 
   static Set<String> _storedIds(String? raw) {
