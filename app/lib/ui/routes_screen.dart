@@ -114,13 +114,18 @@ class _RoutesScreenState extends State<RoutesScreen> {
           Expanded(
             child: ListView.builder(
               itemCount: visible.length,
+              findChildIndexCallback: (key) {
+                if (key is! ValueKey<String>) return null;
+                final index = visible.indexWhere((connection) => connection.id == key.value);
+                return index < 0 ? null : index;
+              },
               itemBuilder: (context, index) {
                 final connection = visible[index];
                 final route = _outboundLabel(connection.outbound);
                 final process = connection.processName.isEmpty ? 'Процесс неизвестен' : connection.processName;
                 final destination = connection.destination.isEmpty ? 'Адрес неизвестен' : connection.destination;
                 return ExpansionTile(
-                  key: PageStorageKey(connection.id),
+                  key: ValueKey(connection.id),
                   title: Text(process),
                   subtitle: Text('${connection.network} · $route · $destination'),
                   childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
