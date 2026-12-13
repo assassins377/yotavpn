@@ -13,7 +13,7 @@ Source2:        LICENSE
 BuildArch:      x86_64
 AutoReqProv:    no
 Requires:       glibc >= 2.39, gtk3, libsecret, libstdc++, xz-libs
-Requires:       libglvnd-egl, libglvnd-glx, gsettings-desktop-schemas
+Requires:       libglvnd-egl, libglvnd-gles, libglvnd-glx, gsettings-desktop-schemas
 Recommends:     gnome-keyring
 
 %description
