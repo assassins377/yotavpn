@@ -3,6 +3,7 @@ import 'dart:ui' show AppExitResponse;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'config/app_settings.dart';
 import 'core/core_factory.dart';
 import 'core/core_service.dart';
 import 'ui/app_state.dart';
@@ -10,6 +11,7 @@ import 'ui/app_theme.dart';
 import 'ui/home_screen.dart';
 import 'ui/logs_screen.dart';
 import 'ui/profiles_screen.dart';
+import 'ui/routes_screen.dart';
 import 'ui/settings_screen.dart';
 
 void main() {
@@ -96,7 +98,7 @@ class RootScreen extends StatefulWidget {
 
 class _RootScreenState extends State<RootScreen> {
   int _tab = 0;
-  static const _titles = ['Yotavpn', 'Профили', 'Логи', 'Настройки'];
+  static const _titles = ['Yotavpn', 'Профили', 'Логи', 'Настройки', 'Маршруты'];
 
   @override
   Widget build(BuildContext context) {
@@ -104,11 +106,15 @@ class _RootScreenState extends State<RootScreen> {
       listenable: widget.state,
       builder: (context, _) {
         final s = widget.state;
+        final diagnostics = s.status == CoreStatus.running && s.effectiveSettings.mode == ConnectionMode.tun
+            ? s.diagnostics
+            : null;
         final pages = [
           HomeScreen(state: s, onOpenProfiles: () => setState(() => _tab = 1)),
           ProfilesScreen(state: s),
           LogsScreen(state: s),
           SettingsScreen(state: s),
+          if (s.isWindows) RoutesScreen(key: ObjectKey(diagnostics), diagnostics: diagnostics),
         ];
         return Scaffold(
           appBar: AppBar(
@@ -125,11 +131,12 @@ class _RootScreenState extends State<RootScreen> {
           bottomNavigationBar: NavigationBar(
             selectedIndex: _tab,
             onDestinationSelected: (i) => setState(() => _tab = i),
-            destinations: const [
-              NavigationDestination(icon: Icon(Icons.power_settings_new), label: 'Главная'),
-              NavigationDestination(icon: Icon(Icons.list), label: 'Профили'),
-              NavigationDestination(icon: Icon(Icons.article), label: 'Логи'),
-              NavigationDestination(icon: Icon(Icons.settings), label: 'Настройки'),
+            destinations: [
+              const NavigationDestination(icon: Icon(Icons.power_settings_new), label: 'Главная'),
+              const NavigationDestination(icon: Icon(Icons.list), label: 'Профили'),
+              const NavigationDestination(icon: Icon(Icons.article), label: 'Логи'),
+              const NavigationDestination(icon: Icon(Icons.settings), label: 'Настройки'),
+              if (s.isWindows) const NavigationDestination(icon: Icon(Icons.alt_route), label: 'Маршруты'),
             ],
           ),
         );
