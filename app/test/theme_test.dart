@@ -5,10 +5,13 @@ import 'package:yotavpn/config/app_settings.dart';
 import 'package:yotavpn/core/fake_core_service.dart';
 import 'package:yotavpn/main.dart';
 import 'package:yotavpn/platform/system_proxy.dart';
+import 'package:yotavpn/profiles/link_parser.dart';
 import 'package:yotavpn/profiles/profile_store.dart';
 import 'package:yotavpn/profiles/secret_store.dart';
 import 'package:yotavpn/ui/app_state.dart';
 import 'package:yotavpn/ui/app_theme.dart';
+
+import 'support.dart';
 
 AppState _state({bool? isAndroid}) => AppState(
   store: ProfileStore(secrets: MemorySecretStore()),
@@ -100,7 +103,7 @@ void main() {
       expect(find.text('Вставить'), findsOneWidget);
       await tester.tap(find.byTooltip('Назад'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Настройки'));
+      await tester.tap(find.byKey(const Key('nav-settings')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Диагностика'));
       await tester.pumpAndSettle();
@@ -141,11 +144,13 @@ void main() {
     await state.load();
     await tester.pumpWidget(YotaApp(state: state));
     await tester.pumpAndSettle();
-    expect(find.byType(NavigationBar), findsNothing);
+    expect(find.byType(NavigationBar), findsOneWidget);
     final action = find.byKey(const Key('connect-button'));
     expect(action.hitTestable(), findsOneWidget);
-    expect(tester.getSize(action), const Size(274, 44));
-    expect(tester.getBottomRight(action).dy, lessThan(640));
+    final size = tester.getSize(action);
+    expect(size.width, closeTo(size.height, 1));
+    expect(size.width, inInclusiveRange(112, 150));
+    expect(tester.getBottomRight(action).dy, lessThan(tester.getTopLeft(find.byType(NavigationBar)).dy));
     expect(tester.takeException(), isNull);
   });
 
@@ -158,12 +163,13 @@ void main() {
     await state.load();
     await tester.pumpWidget(YotaApp(state: state));
     await tester.pumpAndSettle();
-    expect(find.byType(NavigationBar), findsNothing);
+    expect(find.byType(NavigationBar), findsOneWidget);
     final panel = find.byKey(const Key('connection-panel'));
     final profile = find.byKey(const Key('profile-button'));
     final action = find.byKey(const Key('connect-button'));
-    expect(tester.getSize(profile), const Size(300, 42));
-    expect(tester.getSize(action), const Size(300, 42));
+    expect(tester.getSize(profile).width, 400);
+    expect(tester.getSize(action).width, closeTo(tester.getSize(action).height, 1));
+    expect(tester.getBottomRight(action).dy, lessThan(tester.getTopLeft(find.text('Отключено')).dy));
     expect(tester.getBottomRight(find.text('Отключено')).dy, lessThan(tester.getTopLeft(profile).dy));
     expect(tester.getCenter(panel).dx, closeTo(600, 2));
 
@@ -178,12 +184,38 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('server picker selects a saved profile on a narrow screen', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.4;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+    final state = _state(isAndroid: true);
+    addTearDown(state.dispose);
+    await state.load();
+    final first = parseLink(linkA).copyWith(name: 'Первый сервер');
+    final second = parseLink(linkB).copyWith(name: 'Второй сервер');
+    state.profiles = [first, second];
+    state.selectedId = first.id;
+    await tester.pumpWidget(YotaApp(state: state));
+    await tester.tap(find.byKey(const Key('profile-button')));
+    await tester.pumpAndSettle();
+    expect(find.text('Управление профилями'), findsOneWidget);
+    await tester.tap(find.byKey(ValueKey('profile-choice-${second.id}')));
+    await tester.pumpAndSettle();
+    expect(state.selectedId, second.id);
+    expect(find.text('Второй сервер'), findsOneWidget);
+    expect(find.text('Отключено'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('switching theme in settings applies instantly and is saved', (tester) async {
     final state = _state();
     await state.load();
     await state.updateSettings((s) => s.copyWith(theme: ThemePreference.light));
     await tester.pumpWidget(YotaApp(state: state));
-    await tester.tap(find.byTooltip('Настройки'));
+    await tester.tap(find.byKey(const Key('nav-settings')));
     await tester.pumpAndSettle();
     expect(_appBrightness(tester), Brightness.light);
     await tester.scrollUntilVisible(find.text('Тёмная'), 300, scrollable: find.byType(Scrollable).last);

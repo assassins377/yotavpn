@@ -6,12 +6,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_icons/phosphor_icons.dart' show PhosphorIconsRegular;
 
 import '../config/app_settings.dart';
+import '../core/core_diagnostics.dart';
 import '../core/core_service.dart';
 import '../core/masked_server_ip.dart';
+import '../profiles/profile.dart';
 import 'app_state.dart';
 import 'app_theme.dart';
 
-String statusLabel(CoreStatus s) => switch (s) {
+String statusLabel(CoreStatus status) => switch (status) {
   CoreStatus.stopped => 'Отключено',
   CoreStatus.starting => 'Подключение…',
   CoreStatus.running => 'Подключено',
@@ -28,18 +30,17 @@ class HomeScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
-      final wide = !state.isAndroid && constraints.maxWidth >= 600;
-      final top = wide ? 16.0 : (constraints.maxHeight * .19).clamp(24.0, 112.0);
-      final bottom = wide ? 44.0 : 28.0;
+      const verticalPadding = 20.0;
+      final wide = constraints.maxWidth >= 600;
+      final ringSize = wide ? 184.0 : (constraints.maxWidth * .54).clamp(132.0, 192.0);
       return SingleChildScrollView(
-        padding: EdgeInsets.fromLTRB(18, top, 18, bottom),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: verticalPadding),
         child: ConstrainedBox(
-          constraints: BoxConstraints(minHeight: math.max(0, constraints.maxHeight - top - bottom)),
-          child: Align(
-            alignment: wide ? Alignment.center : Alignment.topCenter,
+          constraints: BoxConstraints(minHeight: math.max(0, constraints.maxHeight - 2 * verticalPadding)),
+          child: Center(
             child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: wide ? 300 : 274),
-              child: _ConnectionControls(state: state, wide: wide, onOpenProfiles: onOpenProfiles),
+              constraints: BoxConstraints(maxWidth: wide ? 400 : 368),
+              child: _ConnectionControls(state: state, ringSize: ringSize, onOpenProfiles: onOpenProfiles),
             ),
           ),
         ),
@@ -49,10 +50,10 @@ class HomeScreen extends StatelessWidget {
 }
 
 class _ConnectionControls extends StatelessWidget {
-  const _ConnectionControls({required this.state, required this.wide, required this.onOpenProfiles});
+  const _ConnectionControls({required this.state, required this.ringSize, required this.onOpenProfiles});
 
   final AppState state;
-  final bool wide;
+  final double ringSize;
   final VoidCallback onOpenProfiles;
 
   @override
@@ -64,15 +65,23 @@ class _ConnectionControls extends StatelessWidget {
     final reconnecting = state.reconnecting;
     final profile = state.effectiveProfile;
     final active = state.activeProfile;
-    final running = status == CoreStatus.running;
+    final running = status == CoreStatus.running && !reconnecting;
     final busy = status == CoreStatus.starting || status == CoreStatus.stopping;
-    final minSize = Size(0, wide ? 42 : 44);
-    final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(9));
-    final indicator = switch (status) {
+    final diagnostics = running ? state.diagnostics : null;
+    final action = reconnecting
+        ? 'Отменить'
+        : switch (status) {
+            CoreStatus.running => 'Отключить',
+            CoreStatus.starting => 'Подключаем…',
+            CoreStatus.stopping => 'Отключаем…',
+            CoreStatus.stopped || CoreStatus.error => 'Подключить',
+          };
+    final statusColor = switch (status) {
+      _ when reconnecting => statusColors.connecting,
       CoreStatus.running => statusColors.connected,
       CoreStatus.starting || CoreStatus.stopping => statusColors.connecting,
       CoreStatus.error => statusColors.error,
-      CoreStatus.stopped => scheme.outline,
+      CoreStatus.stopped => scheme.onSurfaceVariant,
     };
 
     return Column(
@@ -80,108 +89,62 @@ class _ConnectionControls extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Semantics(
-          header: true,
-          liveRegion: true,
-          child: Wrap(
-            spacing: 9,
-            runSpacing: 4,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            alignment: WrapAlignment.center,
-            children: [
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  color: reconnecting ? statusColors.connecting : indicator,
-                  shape: BoxShape.circle,
-                ),
-                child: const SizedBox.square(dimension: 9),
-              ),
-              Text(
-                reconnecting ? 'Переподключение…' : statusLabel(status),
-                textAlign: TextAlign.center,
-                style: theme.textTheme.headlineMedium?.copyWith(
-                  fontSize: wide ? 31 : 28,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: -1,
-                  height: 1.17,
-                ),
-              ),
-            ],
+        Center(
+          child: _PowerButton(
+            size: ringSize,
+            connected: running,
+            checking: busy || reconnecting,
+            action: action,
+            onPressed: (busy && !reconnecting) || state.restartingElevated ? null : state.toggle,
           ),
         ),
-        if (running && !reconnecting && active != null) ...[
-          const SizedBox(height: 8),
-          _ConnectionDetails(
-            key: ValueKey((active.server, state.diagnostics)),
+        const SizedBox(height: 12),
+        Center(
+          child: Semantics(
+            liveRegion: true,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: Color.alphaBlend(statusColor.withValues(alpha: .10), scheme.surface),
+                borderRadius: BorderRadius.circular(24),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 3,
+                  alignment: WrapAlignment.center,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    DecoratedBox(
+                      decoration: BoxDecoration(color: statusColor, shape: BoxShape.circle),
+                      child: const SizedBox.square(dimension: 6),
+                    ),
+                    Text(
+                      reconnecting ? 'Переподключение…' : statusLabel(status),
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.labelMedium?.copyWith(color: statusColor, fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (running && active != null) ...[
+          const SizedBox(height: 6),
+          _ServerIp(
+            key: ValueKey((active.server, diagnostics)),
             server: active.server,
-            delayMs: state.connectionDelayMs,
-            resolveName: state.diagnostics != null,
+            resolveName: diagnostics != null,
           ),
         ],
-        SizedBox(height: wide ? 21 : 18),
-        OutlinedButton(
-          key: const Key('profile-button'),
-          onPressed: onOpenProfiles,
-          style: OutlinedButton.styleFrom(
-            minimumSize: minSize,
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
-            shape: shape,
-            side: BorderSide(color: scheme.outlineVariant),
-            foregroundColor: scheme.onSurface,
-          ),
-          child: Row(
-            children: [
-              Icon(PhosphorIconsRegular.hardDrives, size: 17, color: scheme.onSurfaceVariant),
-              const SizedBox(width: 9),
-              Expanded(
-                child: Text(
-                  profile == null ? 'Профиль не выбран' : maskServerInLabel(profile.name, profile.server),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              if (profile != null) ...[
-                const SizedBox(width: 6),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 86),
-                  child: Text(
-                    profile.protocolLabel,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant),
-                  ),
-                ),
-              ],
-              const SizedBox(width: 6),
-              Icon(PhosphorIconsRegular.caretRight, size: 16, color: scheme.onSurfaceVariant),
-            ],
-          ),
-        ),
-        const SizedBox(height: 8),
-        FilledButton(
-          key: const Key('connect-button'),
-          onPressed: (busy && !reconnecting) || state.restartingElevated ? null : state.toggle,
-          style: FilledButton.styleFrom(
-            minimumSize: minSize,
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            shape: shape,
-            side: running ? BorderSide(color: scheme.outlineVariant) : null,
-            backgroundColor: running ? scheme.surface : scheme.primary,
-            foregroundColor: running ? scheme.onSurface : scheme.onPrimary,
-          ),
-          child: Text(
-            reconnecting
-                ? 'Отменить'
-                : switch (status) {
-                    CoreStatus.running => 'Отключить',
-                    CoreStatus.starting => 'Подключаем…',
-                    CoreStatus.stopping => 'Отключаем…',
-                    CoreStatus.stopped || CoreStatus.error => 'Подключить',
-                  },
-            textAlign: TextAlign.center,
-          ),
+        const SizedBox(height: 16),
+        _ProfileButton(profile: profile, onPressed: onOpenProfiles),
+        const SizedBox(height: 10),
+        _TrafficSummary(
+          key: ObjectKey(diagnostics),
+          diagnostics: diagnostics,
+          delay: running ? state.connectionDelayMs : null,
         ),
         if (state.reconnectNote case final note?) ...[
           const SizedBox(height: 8),
@@ -211,46 +174,282 @@ class _ConnectionControls extends StatelessWidget {
   }
 }
 
-class _ConnectionDetails extends StatefulWidget {
-  const _ConnectionDetails({super.key, required this.server, required this.delayMs, required this.resolveName});
+class _PowerButton extends StatelessWidget {
+  const _PowerButton({
+    required this.size,
+    required this.connected,
+    required this.checking,
+    required this.action,
+    required this.onPressed,
+  });
+
+  final double size;
+  final bool connected;
+  final bool checking;
+  final String action;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final ink = connected ? const Color(0xFFFFFFFF) : scheme.onSurfaceVariant;
+    return SizedBox.square(
+      dimension: size,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (checking)
+            const ExcludeSemantics(child: CircularProgressIndicator(strokeWidth: 2, color: connectionAccent))
+          else
+            CustomPaint(
+              painter: _PowerRing(track: scheme.outlineVariant, active: connected),
+            ),
+          Center(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: scheme.surfaceContainerLow,
+                gradient: connected
+                    ? const LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [Color(0xFFE97F52), Color(0xFFBA4A28)],
+                      )
+                    : null,
+                boxShadow: connected
+                    ? [
+                        BoxShadow(
+                          color: connectionAccent.withValues(alpha: .27),
+                          blurRadius: 24,
+                          offset: const Offset(0, 7),
+                        ),
+                      ]
+                    : null,
+              ),
+              child: SizedBox.square(
+                dimension: size * .73,
+                child: Tooltip(
+                  message: action,
+                  child: FilledButton(
+                    key: const Key('connect-button'),
+                    onPressed: onPressed,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Colors.transparent,
+                      disabledBackgroundColor: Colors.transparent,
+                      foregroundColor: ink,
+                      disabledForegroundColor: ink,
+                      shape: const CircleBorder(),
+                      padding: EdgeInsets.zero,
+                      elevation: 0,
+                    ),
+                    child: Icon(PhosphorIconsRegular.power, size: size * .22),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PowerRing extends CustomPainter {
+  const _PowerRing({required this.track, required this.active});
+
+  final Color track;
+  final bool active;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+    final radius = size.shortestSide / 2 - 1;
+    final line = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5
+      ..strokeCap = StrokeCap.round
+      ..color = track;
+    canvas.drawCircle(center, radius, line);
+    if (active) {
+      line.color = connectionAccent;
+      canvas.drawArc(Rect.fromCircle(center: center, radius: radius), -math.pi / 2, math.pi * 1.5, false, line);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_PowerRing oldDelegate) => track != oldDelegate.track || active != oldDelegate.active;
+}
+
+class _ProfileButton extends StatelessWidget {
+  const _ProfileButton({required this.profile, required this.onPressed});
+
+  final Profile? profile;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final profile = this.profile;
+    return OutlinedButton(
+      key: const Key('profile-button'),
+      onPressed: onPressed,
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(0, 50),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        foregroundColor: scheme.onSurface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        side: BorderSide(color: scheme.outlineVariant),
+      ),
+      child: Row(
+        children: [
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: connectionAccent.withValues(alpha: .10),
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: const SizedBox.square(
+              dimension: 32,
+              child: Icon(PhosphorIconsRegular.hardDrives, size: 17, color: connectionAccent),
+            ),
+          ),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  profile == null ? 'Выбрать профиль' : maskServerInLabel(profile.name, profile.server),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (profile != null)
+                  Text(
+                    profile.protocolLabel,
+                    style: theme.textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          Icon(PhosphorIconsRegular.caretDown, size: 16, color: scheme.onSurfaceVariant),
+        ],
+      ),
+    );
+  }
+}
+
+class _ServerIp extends StatefulWidget {
+  const _ServerIp({super.key, required this.server, required this.resolveName});
 
   final String server;
-  final int? delayMs;
   final bool resolveName;
 
   @override
-  State<_ConnectionDetails> createState() => _ConnectionDetailsState();
+  State<_ServerIp> createState() => _ServerIpState();
 }
 
-class _ConnectionDetailsState extends State<_ConnectionDetails> {
-  late final Future<String?> _ip = maskedServerIp(widget.server, resolveName: widget.resolveName);
+class _ServerIpState extends State<_ServerIp> {
+  late final _ip = maskedServerIp(widget.server, resolveName: widget.resolveName);
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final color = theme.colorScheme.onSurfaceVariant;
-    final style = theme.textTheme.bodySmall?.copyWith(color: color);
-    final delay = widget.delayMs;
+    return FutureBuilder<String?>(
+      future: _ip,
+      builder: (context, snapshot) => Wrap(
+        spacing: 5,
+        runSpacing: 3,
+        alignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Icon(PhosphorIconsRegular.globeSimple, size: 15, color: color),
+          Text('IP ${snapshot.data ?? '***'}', style: theme.textTheme.bodySmall?.copyWith(color: color)),
+        ],
+      ),
+    );
+  }
+}
 
-    Widget metric(IconData icon, String label) => Row(
+class _TrafficSummary extends StatefulWidget {
+  const _TrafficSummary({super.key, required this.diagnostics, required this.delay});
+
+  final CoreDiagnostics? diagnostics;
+  final int? delay;
+
+  @override
+  State<_TrafficSummary> createState() => _TrafficSummaryState();
+}
+
+class _TrafficSummaryState extends State<_TrafficSummary> {
+  late final Stream<TrafficSample>? _traffic = widget.diagnostics?.traffic();
+
+  String _rate(int? bytesPerSecond) {
+    if (bytesPerSecond == null) return '—';
+    final megabits = bytesPerSecond * 8 / 1000000;
+    return '${megabits.toStringAsFixed(1).replaceAll('.', ',')} Мбит/с';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return StreamBuilder<TrafficSample>(
+      stream: _traffic,
+      builder: (context, snapshot) {
+        final sample = snapshot.data;
+        final delay = widget.delay;
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            border: Border.all(color: scheme.outlineVariant),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            child: IntrinsicHeight(
+              child: Row(
+                children: [
+                  Expanded(
+                    child: _Metric(label: 'Приём', value: _rate(sample?.download)),
+                  ),
+                  const VerticalDivider(width: 12, thickness: 1),
+                  Expanded(
+                    child: _Metric(label: 'Отдача', value: _rate(sample?.upload)),
+                  ),
+                  const VerticalDivider(width: 12, thickness: 1),
+                  Expanded(
+                    child: _Metric(
+                      key: const Key('ping-metric'),
+                      label: 'Пинг',
+                      value: delay == null ? '—' : '$delay мс',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _Metric extends StatelessWidget {
+  const _Metric({super.key, required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: 15, color: color),
-        const SizedBox(width: 4),
-        Flexible(child: Text(label, style: style)),
-      ],
-    );
-
-    return Wrap(
-      alignment: WrapAlignment.center,
-      spacing: 12,
-      runSpacing: 4,
-      children: [
-        metric(PhosphorIconsRegular.gauge, delay == null ? 'Пинг —' : 'Пинг $delay мс'),
-        FutureBuilder<String?>(
-          future: _ip,
-          builder: (context, snapshot) => metric(PhosphorIconsRegular.globeSimple, 'IP ${snapshot.data ?? '***'}'),
-        ),
+        Text(label, style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+        Text(value, style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700)),
       ],
     );
   }
