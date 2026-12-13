@@ -8,6 +8,7 @@ import 'package:yotavpn/core/fake_core_service.dart';
 import 'package:yotavpn/profiles/profile_store.dart';
 import 'package:yotavpn/profiles/secret_store.dart';
 import 'package:yotavpn/ui/app_state.dart';
+import 'package:yotavpn/ui/diagnostics_panel.dart';
 import 'package:yotavpn/ui/home_screen.dart';
 import 'package:yotavpn/ui/settings_screen.dart';
 
@@ -112,7 +113,7 @@ void main() {
     });
   });
 
-  group('home screen mode label', () {
+  group('diagnostics mode label', () {
     Widget app(AppState s, {bool withSettings = false}) => MaterialApp(
       home: ListenableBuilder(
         listenable: s,
@@ -122,6 +123,7 @@ void main() {
               Expanded(
                 child: HomeScreen(state: s, onOpenProfiles: () {}),
               ),
+              Expanded(child: DiagnosticsScreen(state: s)),
               if (withSettings) Expanded(child: SettingsScreen(state: s)),
             ],
           ),
@@ -131,7 +133,7 @@ void main() {
 
     String modeText(WidgetTester t) => t.widget<Text>(find.byKey(const Key('mode-label'))).data!;
 
-    testWidgets('toggling TUN in settings while connected keeps the home screen on the active mode', (tester) async {
+    testWidgets('toggling TUN in settings while connected keeps diagnostics on the active mode', (tester) async {
       final s = await tester.runAsync(() => _ready()) as AppState;
       await tester.runAsync(s.connect);
       await tester.pumpWidget(app(s));
@@ -146,7 +148,7 @@ void main() {
       expect(find.textContaining('TUN) применятся после переподключения'), findsOneWidget);
     });
 
-    testWidgets('after reconnecting the home screen shows the new mode and the note disappears', (tester) async {
+    testWidgets('after reconnecting diagnostics show the new mode and the note disappears', (tester) async {
       final s = await tester.runAsync(() => _ready()) as AppState;
       await tester.runAsync(s.connect);
       await tester.runAsync(() => s.updateSettings((c) => c.copyWith(mode: ConnectionMode.tun)));
@@ -164,7 +166,7 @@ void main() {
       expect(find.byKey(const Key('reconnect-note')), findsNothing);
     });
 
-    testWidgets('selecting TUN in the real settings screen while connected does not flip the home label', (
+    testWidgets('selecting TUN in the real settings screen while connected does not flip the diagnostics label', (
       tester,
     ) async {
       tester.view.physicalSize = const Size(900, 2400);

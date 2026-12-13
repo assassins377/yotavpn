@@ -62,12 +62,6 @@ flutter:
   uses-material-design: true
   assets:
     - assets/brand/yotavpn.png
-    - assets/fonts/lora/OFL.txt
-
-  fonts:
-    - family: Lora
-      fonts:
-        - asset: assets/fonts/lora/Lora-Regular.ttf
 
   # To add assets to your application, add an assets section, like this:
   # assets:

@@ -19,7 +19,7 @@ void main() {
     await tester.pumpWidget(YotaApp(state: state));
     expect(find.text('Отключено'), findsOneWidget);
     expect(find.text('Профиль не выбран'), findsOneWidget);
-    await tester.tap(find.text('Настройки'));
+    await tester.tap(find.byTooltip('Настройки'));
     await tester.pumpAndSettle();
     expect(find.text('Российские сайты напрямую'), findsOneWidget);
   });

@@ -7,8 +7,9 @@ import 'app_state.dart';
 import 'running_apps_dialog.dart';
 
 class SettingsScreen extends StatelessWidget {
-  const SettingsScreen({super.key, required this.state});
+  const SettingsScreen({super.key, required this.state, this.shortcuts = const []});
   final AppState state;
+  final List<Widget> shortcuts;
 
   static const _windows = MethodChannel('io.yotavpn/windows');
 
@@ -51,6 +52,7 @@ class SettingsScreen extends StatelessWidget {
     final busy = state.isActive || locked;
     return ListView(
       children: [
+        if (shortcuts.isNotEmpty) ...[...shortcuts, const Divider()],
         const ListTile(title: Text('Режим подключения')),
         RadioGroup<ConnectionMode>(
           groupValue: s.mode,

@@ -8,6 +8,7 @@ import 'core/core_factory.dart';
 import 'core/core_service.dart';
 import 'ui/app_state.dart';
 import 'ui/app_theme.dart';
+import 'ui/diagnostics_panel.dart';
 import 'ui/home_screen.dart';
 import 'ui/logs_screen.dart';
 import 'ui/profiles_screen.dart';
@@ -89,115 +90,101 @@ class YotaApp extends StatelessWidget {
   }
 }
 
-class RootScreen extends StatefulWidget {
+class RootScreen extends StatelessWidget {
   const RootScreen({super.key, required this.state});
   final AppState state;
-  @override
-  State<RootScreen> createState() => _RootScreenState();
-}
 
-class _RootScreenState extends State<RootScreen> {
-  int _tab = 0;
+  AppBar _header(Widget title, {Widget? leading, List<Widget>? actions}) => AppBar(
+    toolbarHeight: 56,
+    centerTitle: false,
+    title: title,
+    leading: leading,
+    actions: actions,
+    bottom: const PreferredSize(preferredSize: Size.fromHeight(1), child: Divider(height: 1, thickness: 1)),
+  );
 
-  static const _destinations = [
-    NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Главная'),
-    NavigationDestination(icon: Icon(Icons.dns_outlined), selectedIcon: Icon(Icons.dns), label: 'Профили'),
-    NavigationDestination(icon: Icon(Icons.article_outlined), selectedIcon: Icon(Icons.article), label: 'Логи'),
-    NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: 'Настройки'),
-    NavigationDestination(icon: Icon(Icons.alt_route), label: 'Маршруты'),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: widget.state,
-      builder: (context, _) {
-        final s = widget.state;
-        final diagnostics = s.status == CoreStatus.running && s.effectiveSettings.mode == ConnectionMode.tun
-            ? s.diagnostics
-            : null;
-        final pages = [
-          HomeScreen(state: s, onOpenProfiles: () => setState(() => _tab = 1)),
-          ProfilesScreen(state: s),
-          LogsScreen(state: s),
-          SettingsScreen(state: s),
-          if (s.isWindows) RoutesScreen(key: ObjectKey(diagnostics), diagnostics: diagnostics),
-        ];
-        final destinations = _destinations.take(pages.length).toList();
-        final title = destinations[_tab].label;
-        final wide = !s.isAndroid && MediaQuery.sizeOf(context).width >= 900;
-        final connected = s.status == CoreStatus.running && _tab != 0;
-        final statusIcon = Icon(
-          Icons.verified_user_outlined,
-          color: StatusColors.of(context).connected,
-          semanticLabel: 'Подключено',
-          size: 20,
-        );
-        return Scaffold(
-          appBar: wide
-              ? null
-              : AppBar(
-                  centerTitle: false,
-                  title: _tab == 0 ? const _BrandTitle() : Text(title),
-                  actions: [if (connected) Padding(padding: const EdgeInsets.only(right: 16), child: statusIcon)],
-                ),
-          body: SafeArea(
-            top: wide,
-            bottom: wide,
-            child: Row(
-              children: [
-                if (wide) ...[
-                  _DesktopSidebar(
-                    destinations: destinations,
-                    selectedIndex: _tab,
-                    onSelect: (i) => setState(() => _tab = i),
-                  ),
-                  const VerticalDivider(width: 1),
-                ],
-                Expanded(
-                  key: const ValueKey('active-page'),
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 1056),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (wide && _tab != 0)
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(26, 24, 26, 16),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      title,
-                                      style: Theme.of(context).textTheme.headlineSmall
-                                          ?.copyWith(fontFamily: displayFont),
-                                    ),
-                                  ),
-                                  if (connected) statusIcon,
-                                ],
-                              ),
-                            ),
-                          Expanded(key: const ValueKey('page-content'), child: pages[_tab]),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ],
+  void _open(BuildContext context, String title, WidgetBuilder page) {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (context) => Scaffold(
+          appBar: _header(
+            Text(title),
+            leading: IconButton(
+              tooltip: 'Назад',
+              onPressed: () => Navigator.of(context).pop(),
+              icon: const BackButtonIcon(),
             ),
           ),
-          bottomNavigationBar: wide
-              ? null
-              : NavigationBar(
-                  selectedIndex: _tab,
-                  onDestinationSelected: (i) => setState(() => _tab = i),
-                  destinations: destinations,
-                ),
-        );
-      },
+          body: SafeArea(
+            top: false,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 680),
+                child: ListenableBuilder(listenable: state, builder: (context, _) => page(context)),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
+
+  Widget _settings(BuildContext context) => SettingsScreen(
+    state: state,
+    shortcuts: [
+      ListTile(
+        leading: const Icon(Icons.speed_outlined),
+        title: const Text('Диагностика'),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => _open(context, 'Диагностика', (_) => DiagnosticsScreen(state: state)),
+      ),
+      if (state.isWindows)
+        ListTile(
+          leading: const Icon(Icons.alt_route),
+          title: const Text('Маршруты'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => _open(context, 'Маршруты', (_) {
+            final diagnostics = state.status == CoreStatus.running && state.effectiveSettings.mode == ConnectionMode.tun
+                ? state.diagnostics
+                : null;
+            return RoutesScreen(key: ObjectKey(diagnostics), diagnostics: diagnostics);
+          }),
+        ),
+      ListTile(
+        leading: const Icon(Icons.article_outlined),
+        title: const Text('Логи'),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => _open(context, 'Логи', (_) => LogsScreen(state: state)),
+      ),
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: _header(
+      const _BrandTitle(),
+      actions: [
+        Padding(
+          padding: const EdgeInsets.only(right: 8),
+          child: IconButton(
+            tooltip: 'Настройки',
+            onPressed: () => _open(context, 'Настройки', _settings),
+            icon: const Icon(Icons.settings_outlined, size: 21),
+          ),
+        ),
+      ],
+    ),
+    body: SafeArea(
+      top: false,
+      child: ListenableBuilder(
+        listenable: state,
+        builder: (context, _) => HomeScreen(
+          state: state,
+          onOpenProfiles: () => _open(context, 'Профили', (_) => ProfilesScreen(state: state)),
+        ),
+      ),
+    ),
+  );
 }
 
 class _BrandTitle extends StatelessWidget {
@@ -207,94 +194,15 @@ class _BrandTitle extends StatelessWidget {
   Widget build(BuildContext context) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
-      Image.asset('assets/brand/yotavpn.png', width: 29, height: 29, excludeFromSemantics: true),
+      Image.asset('assets/brand/yotavpn.png', width: 25, height: 25, excludeFromSemantics: true),
       const SizedBox(width: 9),
       Flexible(
         child: Text(
           'YotaVPN',
           overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+          style: Theme.of(context).textTheme.titleSmall?.copyWith(fontSize: 15, fontWeight: FontWeight.w700),
         ),
       ),
     ],
   );
-}
-
-class _DesktopSidebar extends StatelessWidget {
-  const _DesktopSidebar({required this.destinations, required this.selectedIndex, required this.onSelect});
-
-  static const _settingsIndex = 3;
-  final List<NavigationDestination> destinations;
-  final int selectedIndex;
-  final ValueChanged<int> onSelect;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return SizedBox(
-      width: 216,
-      child: Material(
-        key: const Key('desktop-sidebar'),
-        color: scheme.surfaceContainer,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: CustomScrollView(
-            slivers: [
-              const SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(9, 22, 9, 28),
-                  child: Align(alignment: Alignment.centerLeft, child: _BrandTitle()),
-                ),
-              ),
-              SliverList.list(
-                children: [
-                  for (final i in Iterable<int>.generate(destinations.length))
-                    if (i != _settingsIndex) _destination(context, i),
-                ],
-              ),
-              SliverFillRemaining(
-                hasScrollBody: false,
-                child: Align(
-                  alignment: Alignment.bottomCenter,
-                  child: Padding(
-                    padding: const EdgeInsets.only(top: 16, bottom: 14),
-                    child: _destination(context, _settingsIndex),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _destination(BuildContext context, int index) {
-    final destination = destinations[index];
-    final selected = index == selectedIndex;
-    final scheme = Theme.of(context).colorScheme;
-    final foreground = selected ? scheme.onSurface : scheme.onSurfaceVariant;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 2),
-      child: ListTile(
-        dense: true,
-        minTileHeight: 42,
-        minLeadingWidth: 20,
-        horizontalTitleGap: 10,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        selected: selected,
-        selectedTileColor: scheme.surfaceContainerHigh,
-        iconColor: foreground,
-        textColor: foreground,
-        selectedColor: foreground,
-        leading: IconTheme(
-          data: IconThemeData(color: foreground, size: 19),
-          child: selected ? destination.selectedIcon ?? destination.icon : destination.icon,
-        ),
-        title: Text(destination.label, style: TextStyle(fontWeight: selected ? FontWeight.w600 : FontWeight.w400)),
-        onTap: () => onSelect(index),
-      ),
-    );
-  }
 }

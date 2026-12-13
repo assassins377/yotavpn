@@ -6,13 +6,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:yotavpn/config/app_settings.dart';
 import 'package:yotavpn/config/config_generator.dart';
 import 'package:yotavpn/core/fake_core_service.dart';
+import 'package:yotavpn/main.dart';
 import 'package:yotavpn/platform/system_proxy.dart';
 import 'package:yotavpn/profiles/link_parser.dart';
 import 'package:yotavpn/profiles/profile_store.dart';
 import 'package:yotavpn/profiles/secret_store.dart';
 import 'package:yotavpn/ui/app_state.dart';
-import 'package:yotavpn/ui/home_screen.dart';
-import 'package:yotavpn/ui/settings_screen.dart';
 
 import 'support.dart';
 
@@ -134,21 +133,17 @@ void main() {
   });
 
   group('screens', () {
-    Widget app(AppState s) => MaterialApp(
-      home: ListenableBuilder(
-        listenable: s,
-        builder: (_, _) => Scaffold(
-          body: Column(
-            children: [
-              Expanded(
-                child: HomeScreen(state: s, onOpenProfiles: () {}),
-              ),
-              Expanded(child: SettingsScreen(state: s)),
-            ],
-          ),
-        ),
-      ),
-    );
+    Future<void> openSettings(WidgetTester tester, AppState state) async {
+      await tester.pumpWidget(YotaApp(state: state));
+      expect(find.byKey(const Key('reconnect-note')), findsNothing);
+      await tester.tap(find.byTooltip('Настройки'));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> openDiagnostics(WidgetTester tester) async {
+      await tester.tap(find.text('Диагностика'));
+      await tester.pumpAndSettle();
+    }
 
     String modeText(WidgetTester t) => t.widget<Text>(find.byKey(const Key('mode-label'))).data!;
 
@@ -158,25 +153,25 @@ void main() {
       addTearDown(tester.view.reset);
     }
 
-    testWidgets('android: settings offer only TUN, with a note, and home shows TUN', (tester) async {
+    testWidgets('android: settings offer only TUN, with a note, and diagnostics show TUN', (tester) async {
       bigScreen(tester);
       _savedSystemProxy();
       final s = _state(android: true);
       await tester.runAsync(s.init);
-      await tester.pumpWidget(app(s));
+      await openSettings(tester, s);
       expect(find.text('Системный прокси'), findsNothing);
       expect(find.text('TUN (весь трафик)'), findsOneWidget);
       expect(find.textContaining('всегда идёт через VPN-туннель (TUN)'), findsOneWidget);
+      await openDiagnostics(tester);
       expect(modeText(tester), contains('TUN'));
       expect(modeText(tester), isNot(contains('системный прокси')));
-      expect(find.byKey(const Key('reconnect-note')), findsNothing);
     });
 
     testWidgets('android: tapping TUN keeps tun and never produces a systemProxy mode', (tester) async {
       bigScreen(tester);
       final s = _state(android: true);
       await tester.runAsync(s.init);
-      await tester.pumpWidget(app(s));
+      await openSettings(tester, s);
       await tester.tap(find.text('TUN (весь трафик)'));
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
       await tester.pump();
@@ -187,7 +182,7 @@ void main() {
       bigScreen(tester);
       final s = _state(android: false);
       await tester.runAsync(s.init);
-      await tester.pumpWidget(app(s));
+      await openSettings(tester, s);
       expect(find.text('TUN (весь трафик)'), findsOneWidget);
       expect(find.text('Системный прокси'), findsOneWidget);
       expect(find.textContaining('всегда идёт через VPN-туннель'), findsNothing);
@@ -195,6 +190,7 @@ void main() {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
       await tester.pump();
       expect(s.settings.mode, ConnectionMode.systemProxy);
+      await openDiagnostics(tester);
       expect(modeText(tester), contains('системный прокси'));
     });
   });

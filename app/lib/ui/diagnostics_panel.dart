@@ -1,6 +1,42 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../config/app_settings.dart';
 import '../core/core_diagnostics.dart';
+import '../core/core_service.dart';
+import 'app_state.dart';
+
+class DiagnosticsScreen extends StatelessWidget {
+  const DiagnosticsScreen({super.key, required this.state});
+
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = state.effectiveSettings;
+    final mode = settings.mode == ConnectionMode.tun ? 'TUN' : 'системный прокси';
+    final profile = state.effectiveProfile;
+    final detour = profile == null ? null : state.effectiveDetourOf(profile);
+    final connected = state.status == CoreStatus.running;
+    final diagnostics = connected ? state.diagnostics : null;
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Text('Режим: $mode${settings.ruDirect ? ' · РФ напрямую' : ''}', key: const Key('mode-label')),
+        if (profile != null) Text('${profile.protocolLabel} · ${profile.displayAddress}'),
+        if (detour != null) Text('Через ${detour.name}'),
+        const SizedBox(height: 16),
+        if (diagnostics != null)
+          DiagnosticsPanel(key: ObjectKey(diagnostics), diagnostics: diagnostics)
+        else
+          Text(
+            connected
+                ? 'Измерения недоступны для текущего подключения.'
+                : 'Подключите VPN, чтобы измерить скорость и задержку.',
+          ),
+      ],
+    );
+  }
+}
 
 class DiagnosticsPanel extends StatefulWidget {
   const DiagnosticsPanel({super.key, required this.diagnostics});
@@ -43,8 +79,6 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Text('Диагностика', style: Theme.of(context).textTheme.titleSmall),
-      const SizedBox(height: 12),
       StreamBuilder<TrafficSample>(
         stream: _traffic,
         builder: (_, snapshot) {

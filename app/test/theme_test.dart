@@ -49,7 +49,7 @@ void main() {
     expect(broken.theme, ThemePreference.system);
   });
 
-  test('light and dark themes carry the warm palette and status colours', () {
+  test('light and dark themes carry the neutral palette and status colours', () {
     final light = buildTheme(Brightness.light);
     final dark = buildTheme(Brightness.dark);
     expect(light.colorScheme.brightness, Brightness.light);
@@ -88,20 +88,29 @@ void main() {
   });
 
   for (final (pref, expected) in [(ThemePreference.light, Brightness.light), (ThemePreference.dark, Brightness.dark)]) {
-    testWidgets('app builds in ${pref.name} theme and shows all tabs', (tester) async {
+    testWidgets('app builds in ${pref.name} theme and opens the compact navigation', (tester) async {
       final state = _state();
       await state.load();
       await state.updateSettings((s) => s.copyWith(theme: pref));
       await tester.pumpWidget(YotaApp(state: state));
       expect(_appBrightness(tester), expected);
       expect(find.text('Отключено'), findsOneWidget);
-      await tester.tap(find.text('Профили'));
+      await tester.tap(find.byKey(const Key('profile-button')));
       await tester.pumpAndSettle();
       expect(find.text('Вставить'), findsOneWidget);
+      await tester.tap(find.byTooltip('Назад'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Настройки'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Диагностика'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('mode-label')), findsOneWidget);
+      await tester.tap(find.byTooltip('Назад'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Логи'));
       await tester.pumpAndSettle();
       expect(find.text('Логов пока нет'), findsOneWidget);
-      await tester.tap(find.text('Настройки'));
+      await tester.tap(find.byTooltip('Назад'));
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(find.text('Тема оформления'), 300, scrollable: find.byType(Scrollable).last);
       expect(find.text('Тема оформления'), findsOneWidget);
@@ -132,11 +141,11 @@ void main() {
     await state.load();
     await tester.pumpWidget(YotaApp(state: state));
     await tester.pumpAndSettle();
-    expect(find.byType(NavigationBar), findsOneWidget);
-    expect(find.byKey(const Key('desktop-sidebar')), findsNothing);
+    expect(find.byType(NavigationBar), findsNothing);
     final action = find.byKey(const Key('connect-button'));
     expect(action.hitTestable(), findsOneWidget);
-    expect(tester.getBottomRight(action).dy, lessThan(tester.getTopLeft(find.byType(NavigationBar)).dy));
+    expect(tester.getSize(action), const Size(274, 44));
+    expect(tester.getBottomRight(action).dy, lessThan(640));
     expect(tester.takeException(), isNull);
   });
 
@@ -149,23 +158,22 @@ void main() {
     await state.load();
     await tester.pumpWidget(YotaApp(state: state));
     await tester.pumpAndSettle();
-    final sidebar = find.byKey(const Key('desktop-sidebar'));
-    expect(sidebar, findsOneWidget);
     expect(find.byType(NavigationBar), findsNothing);
     final panel = find.byKey(const Key('connection-panel'));
-    final status = find.text('Отключено');
-    expect(tester.widget<Text>(status).style?.fontFamily, displayFont);
-    expect(tester.getBottomRight(status).dy, lessThan(tester.getTopLeft(panel).dy));
-    expect(tester.getCenter(panel).dx, closeTo((tester.getBottomRight(sidebar).dx + 1200) / 2, 2));
+    final profile = find.byKey(const Key('profile-button'));
+    final action = find.byKey(const Key('connect-button'));
+    expect(tester.getSize(profile), const Size(300, 42));
+    expect(tester.getSize(action), const Size(300, 42));
+    expect(tester.getBottomRight(find.text('Отключено')).dy, lessThan(tester.getTopLeft(profile).dy));
+    expect(tester.getCenter(panel).dx, closeTo(600, 2));
 
-    await tester.tap(find.descendant(of: sidebar, matching: find.text('Профили')));
+    await tester.tap(profile);
     await tester.pumpAndSettle();
     expect(find.text('Вставить'), findsOneWidget);
 
     tester.view.physicalSize = const Size(720, 620);
     await tester.pumpAndSettle();
-    expect(sidebar, findsNothing);
-    expect(tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex, 1);
+    expect(find.byTooltip('Назад'), findsOneWidget);
     expect(find.text('Вставить'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -175,7 +183,7 @@ void main() {
     await state.load();
     await state.updateSettings((s) => s.copyWith(theme: ThemePreference.light));
     await tester.pumpWidget(YotaApp(state: state));
-    await tester.tap(find.text('Настройки'));
+    await tester.tap(find.byTooltip('Настройки'));
     await tester.pumpAndSettle();
     expect(_appBrightness(tester), Brightness.light);
     await tester.scrollUntilVisible(find.text('Тёмная'), 300, scrollable: find.byType(Scrollable).last);
