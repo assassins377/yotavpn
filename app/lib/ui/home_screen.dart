@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../config/app_settings.dart';
 import '../core/core_service.dart';
+import '../core/masked_server_ip.dart';
 import 'app_state.dart';
 import 'app_theme.dart';
 
@@ -61,6 +62,7 @@ class _ConnectionControls extends StatelessWidget {
     final status = state.status;
     final reconnecting = state.reconnecting;
     final profile = state.effectiveProfile;
+    final active = state.activeProfile;
     final running = status == CoreStatus.running;
     final busy = status == CoreStatus.starting || status == CoreStatus.stopping;
     final minSize = Size(0, wide ? 42 : 44);
@@ -106,6 +108,15 @@ class _ConnectionControls extends StatelessWidget {
             ],
           ),
         ),
+        if (running && !reconnecting && active != null) ...[
+          const SizedBox(height: 8),
+          _ConnectionDetails(
+            key: ValueKey((active.server, state.diagnostics)),
+            server: active.server,
+            delayMs: state.connectionDelayMs,
+            resolveName: state.diagnostics != null,
+          ),
+        ],
         SizedBox(height: wide ? 21 : 18),
         OutlinedButton(
           key: const Key('profile-button'),
@@ -122,7 +133,13 @@ class _ConnectionControls extends StatelessWidget {
             children: [
               Icon(Icons.dns_outlined, size: 17, color: scheme.onSurfaceVariant),
               const SizedBox(width: 9),
-              Expanded(child: Text(profile?.name ?? 'Профиль не выбран', maxLines: 1, overflow: TextOverflow.ellipsis)),
+              Expanded(
+                child: Text(
+                  profile == null ? 'Профиль не выбран' : maskServerInLabel(profile.name, profile.server),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
               if (profile != null) ...[
                 const SizedBox(width: 6),
                 ConstrainedBox(
@@ -188,6 +205,40 @@ class _ConnectionControls extends StatelessWidget {
                   },
             child: const Text('Перезапустить от имени администратора', textAlign: TextAlign.center),
           ),
+      ],
+    );
+  }
+}
+
+class _ConnectionDetails extends StatefulWidget {
+  const _ConnectionDetails({super.key, required this.server, required this.delayMs, required this.resolveName});
+
+  final String server;
+  final int? delayMs;
+  final bool resolveName;
+
+  @override
+  State<_ConnectionDetails> createState() => _ConnectionDetailsState();
+}
+
+class _ConnectionDetailsState extends State<_ConnectionDetails> {
+  late final Future<String?> _ip = maskedServerIp(widget.server, resolveName: widget.resolveName);
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final style = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    final delay = widget.delayMs;
+    return Wrap(
+      alignment: WrapAlignment.center,
+      spacing: 12,
+      runSpacing: 4,
+      children: [
+        Text(delay == null ? 'Пинг —' : 'Пинг $delay мс', style: style),
+        FutureBuilder<String?>(
+          future: _ip,
+          builder: (context, snapshot) => Text('IP ${snapshot.data ?? '***'}', style: style),
+        ),
       ],
     );
   }
