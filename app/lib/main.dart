@@ -78,7 +78,7 @@ class YotaApp extends StatelessWidget {
       listenable: state,
       // Theme changes apply immediately, without restarting the app.
       builder: (context, _) => MaterialApp(
-        title: 'Yotavpn',
+        title: 'YotaVPN',
         debugShowCheckedModeBanner: false,
         themeMode: themeModeOf(state.settings.theme),
         theme: buildTheme(Brightness.light),
@@ -98,7 +98,14 @@ class RootScreen extends StatefulWidget {
 
 class _RootScreenState extends State<RootScreen> {
   int _tab = 0;
-  static const _titles = ['Yotavpn', 'Профили', 'Логи', 'Настройки', 'Маршруты'];
+
+  static const _destinations = [
+    NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Главная'),
+    NavigationDestination(icon: Icon(Icons.dns_outlined), selectedIcon: Icon(Icons.dns), label: 'Профили'),
+    NavigationDestination(icon: Icon(Icons.article_outlined), selectedIcon: Icon(Icons.article), label: 'Логи'),
+    NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: 'Настройки'),
+    NavigationDestination(icon: Icon(Icons.alt_route), label: 'Маршруты'),
+  ];
 
   @override
   Widget build(BuildContext context) {
@@ -116,29 +123,72 @@ class _RootScreenState extends State<RootScreen> {
           SettingsScreen(state: s),
           if (s.isWindows) RoutesScreen(key: ObjectKey(diagnostics), diagnostics: diagnostics),
         ];
+        final destinations = _destinations.take(pages.length).toList();
+        final wide = !s.isAndroid && MediaQuery.sizeOf(context).width >= 900;
+        final scheme = Theme.of(context).colorScheme;
         return Scaffold(
           appBar: AppBar(
-            title: Text(_titles[_tab]),
+            title: Row(
+              children: [
+                Image.asset('assets/brand/yotavpn.png', width: 32, height: 32, excludeFromSemantics: true),
+                const SizedBox(width: 10),
+                Flexible(
+                  child: Text(_tab == 0 ? 'YotaVPN' : destinations[_tab].label, overflow: TextOverflow.ellipsis),
+                ),
+              ],
+            ),
             actions: [
-              if (s.status == CoreStatus.running)
+              if (s.status == CoreStatus.running && _tab != 0)
                 Padding(
                   padding: const EdgeInsets.only(right: 16),
                   child: Icon(Icons.shield, color: StatusColors.of(context).connected, semanticLabel: 'Подключено'),
                 ),
             ],
           ),
-          body: pages[_tab],
-          bottomNavigationBar: NavigationBar(
-            selectedIndex: _tab,
-            onDestinationSelected: (i) => setState(() => _tab = i),
-            destinations: [
-              const NavigationDestination(icon: Icon(Icons.power_settings_new), label: 'Главная'),
-              const NavigationDestination(icon: Icon(Icons.list), label: 'Профили'),
-              const NavigationDestination(icon: Icon(Icons.article), label: 'Логи'),
-              const NavigationDestination(icon: Icon(Icons.settings), label: 'Настройки'),
-              if (s.isWindows) const NavigationDestination(icon: Icon(Icons.alt_route), label: 'Маршруты'),
-            ],
+          body: SafeArea(
+            top: false,
+            bottom: wide,
+            child: Row(
+              children: [
+                if (wide) ...[
+                  NavigationRail(
+                    backgroundColor: scheme.surface,
+                    extended: true,
+                    scrollable: true,
+                    minExtendedWidth: 188,
+                    selectedIndex: _tab,
+                    indicatorColor: scheme.primaryContainer,
+                    onDestinationSelected: (i) => setState(() => _tab = i),
+                    destinations: [
+                      for (final destination in destinations)
+                        NavigationRailDestination(
+                          icon: destination.icon,
+                          selectedIcon: destination.selectedIcon,
+                          label: Text(destination.label),
+                        ),
+                    ],
+                  ),
+                  const VerticalDivider(width: 1),
+                ],
+                Expanded(
+                  key: const ValueKey('active-page'),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1136),
+                      child: SizedBox.expand(child: pages[_tab]),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
+          bottomNavigationBar: wide
+              ? null
+              : NavigationBar(
+                  selectedIndex: _tab,
+                  onDestinationSelected: (i) => setState(() => _tab = i),
+                  destinations: destinations,
+                ),
         );
       },
     );

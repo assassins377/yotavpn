@@ -10,10 +10,11 @@ import 'package:yotavpn/profiles/secret_store.dart';
 import 'package:yotavpn/ui/app_state.dart';
 import 'package:yotavpn/ui/app_theme.dart';
 
-AppState _state() => AppState(
+AppState _state({bool? isAndroid}) => AppState(
   store: ProfileStore(secrets: MemorySecretStore()),
   core: FakeCoreService(delay: Duration.zero),
   systemProxy: NoopSystemProxy(),
+  isAndroid: isAndroid,
 );
 
 Brightness _appBrightness(WidgetTester tester) => Theme.of(tester.element(find.byType(Scaffold).first)).brightness;
@@ -48,7 +49,7 @@ void main() {
     expect(broken.theme, ThemePreference.system);
   });
 
-  test('light and dark themes share the teal seed and carry status colours', () {
+  test('light and dark themes share the brand seed and carry status colours', () {
     final light = buildTheme(Brightness.light);
     final dark = buildTheme(Brightness.dark);
     expect(light.colorScheme.brightness, Brightness.light);
@@ -112,6 +113,52 @@ void main() {
     tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
     await tester.pumpAndSettle();
     expect(_appBrightness(tester), Brightness.dark);
+  });
+
+  testWidgets('Android keeps the connect action visible on a narrow screen with larger text', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.25;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final state = _state(isAndroid: true);
+    await state.load();
+    await tester.pumpWidget(YotaApp(state: state));
+    await tester.pumpAndSettle();
+    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(find.byType(NavigationRail), findsNothing);
+    final action = find.byKey(const Key('connect-button'));
+    expect(action.hitTestable(), findsOneWidget);
+    expect(tester.getBottomRight(action).dy, lessThan(tester.getTopLeft(find.byType(NavigationBar)).dy));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('desktop uses two columns and retains the current page when resized', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1200, 760);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final state = _state(isAndroid: false);
+    await state.load();
+    await tester.pumpWidget(YotaApp(state: state));
+    await tester.pumpAndSettle();
+    final rail = find.byType(NavigationRail);
+    expect(rail, findsOneWidget);
+    expect(find.byType(NavigationBar), findsNothing);
+    final button = find.byKey(const Key('connect-button'));
+    expect(tester.getTopLeft(find.text('Профиль подключения')).dx, greaterThan(tester.getBottomRight(button).dx));
+
+    await tester.tap(find.descendant(of: rail, matching: find.text('Профили')));
+    await tester.pumpAndSettle();
+    expect(find.text('Вставить'), findsOneWidget);
+
+    tester.view.physicalSize = const Size(720, 620);
+    await tester.pumpAndSettle();
+    expect(rail, findsNothing);
+    expect(tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex, 1);
+    expect(find.text('Вставить'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('switching theme in settings applies instantly and is saved', (tester) async {

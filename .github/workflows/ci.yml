@@ -175,7 +175,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev \
-            liblzma-dev libsecret-1-dev libjsoncpp-dev desktop-file-utils xvfb xauth xdotool libgl1-mesa-dri
+            liblzma-dev libsecret-1-dev libjsoncpp-dev desktop-file-utils xvfb xauth xdotool libgl1-mesa-dri imagemagick
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -189,6 +189,8 @@ jobs:
         run: flutter build linux --release
       - name: Check libraries and launch the Linux app
         working-directory: app/build/linux/x64/release/bundle
+        env:
+          CAPTURE_INTERFACE: ${{ github.event_name == 'pull_request' }}
         run: |
           set -euo pipefail
           test -x ./yotavpn
@@ -203,9 +205,25 @@ jobs:
             ./yotavpn > /tmp/yotavpn-launch.log 2>&1 &
             pid=$!
             trap "kill $pid 2>/dev/null || true; cat /tmp/yotavpn-launch.log" EXIT
-            timeout 30s xdotool search --sync --all --onlyvisible --pid "$pid" --name "^yotavpn$"
+            window="$(timeout 30s xdotool search --sync --all --onlyvisible --pid "$pid" --name "^yotavpn$")"
             kill -0 "$pid"
+            if [[ "$CAPTURE_INTERFACE" == true ]]; then
+              previews="$RUNNER_TEMP/yotavpn-interface"
+              mkdir -p "$previews"
+              timeout 8s xdotool windowsize --sync "$window" 1200 760
+              sleep 0.5
+              import -window "$window" "$previews/desktop.png"
+              timeout 8s xdotool windowsize --sync "$window" 390 780
+              sleep 0.5
+              import -window "$window" "$previews/phone-width.png"
+            fi
           '
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request'
+        with:
+          name: yotavpn-interface
+          path: ${{ runner.temp }}/yotavpn-interface
+          if-no-files-found: error
       - name: Package Linux artifacts
         working-directory: app
         run: bash tool/package_linux.sh

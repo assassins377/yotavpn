@@ -3,8 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../config/app_settings.dart';
 
-/// Same teal seed for both themes; the dark theme keeps the look of v0.1.0.
-const themeSeed = Colors.teal;
+const themeSeed = Color(0xFF2E70C4);
 
 ThemeMode themeModeOf(ThemePreference p) => switch (p) {
   ThemePreference.system => ThemeMode.system,
@@ -82,12 +81,13 @@ ThemeData buildTheme(Brightness brightness) {
     colorScheme: scheme,
     useMaterial3: true,
     extensions: [status],
-    scaffoldBackgroundColor: scheme.surface,
+    scaffoldBackgroundColor: scheme.surfaceContainerLow,
     appBarTheme: AppBarTheme(
       backgroundColor: scheme.surface,
       foregroundColor: scheme.onSurface,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
+      titleTextStyle: TextStyle(color: scheme.onSurface, fontSize: 21, fontWeight: FontWeight.w700),
       systemOverlayStyle: SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
         statusBarIconBrightness: dark ? Brightness.light : Brightness.dark, // Android
@@ -99,11 +99,11 @@ ThemeData buildTheme(Brightness brightness) {
       ),
     ),
     cardTheme: CardThemeData(
-      elevation: dark ? 1 : 0,
-      color: scheme.surfaceContainerLow,
+      elevation: 0,
+      color: scheme.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: dark ? BorderSide.none : BorderSide(color: scheme.outlineVariant),
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: scheme.outlineVariant),
       ),
     ),
     snackBarTheme: SnackBarThemeData(
@@ -112,13 +112,21 @@ ThemeData buildTheme(Brightness brightness) {
       contentTextStyle: TextStyle(color: scheme.onInverseSurface),
       actionTextColor: scheme.inversePrimary,
     ),
-    dialogTheme: DialogThemeData(backgroundColor: scheme.surfaceContainerHigh),
+    dialogTheme: DialogThemeData(
+      backgroundColor: scheme.surfaceContainerHigh,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+    ),
+    inputDecorationTheme: InputDecorationThemeData(
+      filled: true,
+      fillColor: scheme.surface,
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+    ),
     navigationBarTheme: NavigationBarThemeData(
-      backgroundColor: scheme.surfaceContainer,
-      indicatorColor: scheme.secondaryContainer,
+      backgroundColor: scheme.surface,
+      indicatorColor: scheme.primaryContainer,
       iconTheme: WidgetStateProperty.resolveWith(
         (states) => IconThemeData(
-          color: states.contains(WidgetState.selected) ? scheme.onSecondaryContainer : scheme.onSurfaceVariant,
+          color: states.contains(WidgetState.selected) ? scheme.onPrimaryContainer : scheme.onSurfaceVariant,
         ),
       ),
       labelTextStyle: WidgetStateProperty.resolveWith(

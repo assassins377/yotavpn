@@ -41,7 +41,10 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
 
   @override
   Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
     children: [
+      Text('Диагностика', style: Theme.of(context).textTheme.titleSmall),
+      const SizedBox(height: 12),
       StreamBuilder<TrafficSample>(
         stream: _traffic,
         builder: (_, snapshot) {
@@ -53,9 +56,21 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
           }
           final rate = snapshot.data;
           if (rate == null) return const Text('Измеряем скорость…');
-          return Text('↓ ${_rate(rate.download)}   ↑ ${_rate(rate.upload)}');
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _TrafficRate(label: '↓ Приём', value: _rate(rate.download)),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _TrafficRate(label: '↑ Передача', value: _rate(rate.upload)),
+              ),
+            ],
+          );
         },
       ),
+      const SizedBox(height: 8),
       TextButton.icon(
         onPressed: _checkingDelay ? null : _checkDelay,
         icon: const Icon(Icons.timer_outlined),
@@ -64,4 +79,23 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
       if (_delay case final delay?) Text(delay),
     ],
   );
+}
+
+class _TrafficRate extends StatelessWidget {
+  const _TrafficRate({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+        Text(value, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
+      ],
+    );
+  }
 }
