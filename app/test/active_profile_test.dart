@@ -51,7 +51,7 @@ void main() {
       expect(s.effectiveProfile!.name, 'A');
       expect(s.profileChangeRequiresReconnect, isTrue);
       expect(s.reconnectNeeded, isTrue);
-      expect(s.reconnectNote, 'Выбран профиль «B» — применится после переподключения');
+      expect(s.reconnectNote, 'Выбран профиль «B» — применится после ручного переподключения');
       expect(_coreServer(core), 'a.example.com');
 
       await s.select(idOf(s, 'A')); // back to the running profile
@@ -90,7 +90,7 @@ void main() {
       }
       expect(s.selected, isNull);
       expect(s.effectiveProfile!.name, 'A');
-      expect(s.reconnectNote, 'Активный профиль удалён — применится после переподключения');
+      expect(s.reconnectNote, 'Активный профиль удалён — применится после ручного переподключения');
     });
 
     test('changing the detour of the active profile requires reconnect', () async {
@@ -101,7 +101,7 @@ void main() {
       expect(s.effectiveProfile!.detourId, isNull); // snapshot: runs without cascade
       expect(s.effectiveDetourOf(s.effectiveProfile!), isNull);
       expect(s.profileChangeRequiresReconnect, isTrue);
-      expect(s.reconnectNote, 'Профиль изменён — применится после переподключения');
+      expect(s.reconnectNote, 'Профиль изменён — применится после ручного переподключения');
       await s.setDetour(idOf(s, 'A'), null);
       expect(s.reconnectNeeded, isFalse);
     });
@@ -192,7 +192,7 @@ void main() {
       final home = find.byType(HomeScreen);
       expect(find.descendant(of: home, matching: find.text('A')), findsOneWidget);
       expect(find.descendant(of: home, matching: find.text('B')), findsNothing);
-      expect(find.text('Выбран профиль «B» — применится после переподключения'), findsOneWidget);
+      expect(find.text('Выбран профиль «B» — применится после ручного переподключения'), findsOneWidget);
       expect(find.text('Подключено'), findsOneWidget); // marked on A in the list
 
       await tester.runAsync(s.disconnect);

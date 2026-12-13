@@ -32,15 +32,24 @@ class AndroidCoreService extends CoreServiceBase {
   }
 
   @override
-  Future<void> start(String configJson) async {
+  Future<void> start(String configJson) => _start(configJson, automatic: false);
+
+  @override
+  Future<void> reconnect(String configJson) => _start(configJson, automatic: true);
+
+  Future<void> _start(String configJson, {required bool automatic}) async {
     setStatus(CoreStatus.starting);
     try {
-      // Shows the system VPN consent dialog on first use.
-      final granted = await _method.invokeMethod<bool>('prepare') ?? false;
-      if (!granted) throw StateError('Разрешение на VPN не выдано');
-      await _method.invokeMethod<void>('start', {'config': configJson});
+      if (!automatic) {
+        final granted = await _method.invokeMethod<bool>('prepare') ?? false;
+        if (!granted) throw StateError('Разрешение на VPN не выдано');
+      }
+      await _method.invokeMethod<void>('start', {'config': configJson, if (automatic) 'automatic': true});
     } catch (e) {
       setStatus(CoreStatus.error);
+      if (e is PlatformException && e.code == 'VPN_PERMISSION_REQUIRED') {
+        throw const VpnPermissionRequired();
+      }
       addLog('error', '$e');
       rethrow;
     }

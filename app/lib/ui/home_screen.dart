@@ -59,6 +59,7 @@ class _ConnectionControls extends StatelessWidget {
     final scheme = theme.colorScheme;
     final statusColors = StatusColors.of(context);
     final status = state.status;
+    final reconnecting = state.reconnecting;
     final profile = state.effectiveProfile;
     final running = status == CoreStatus.running;
     final busy = status == CoreStatus.starting || status == CoreStatus.stopping;
@@ -86,11 +87,14 @@ class _ConnectionControls extends StatelessWidget {
             alignment: WrapAlignment.center,
             children: [
               DecoratedBox(
-                decoration: BoxDecoration(color: indicator, shape: BoxShape.circle),
+                decoration: BoxDecoration(
+                  color: reconnecting ? statusColors.connecting : indicator,
+                  shape: BoxShape.circle,
+                ),
                 child: const SizedBox.square(dimension: 9),
               ),
               Text(
-                statusLabel(status),
+                reconnecting ? 'Переподключение…' : statusLabel(status),
                 textAlign: TextAlign.center,
                 style: theme.textTheme.headlineMedium?.copyWith(
                   fontSize: wide ? 31 : 28,
@@ -139,7 +143,7 @@ class _ConnectionControls extends StatelessWidget {
         const SizedBox(height: 8),
         FilledButton(
           key: const Key('connect-button'),
-          onPressed: busy || state.restartingElevated ? null : state.toggle,
+          onPressed: (busy && !reconnecting) || state.restartingElevated ? null : state.toggle,
           style: FilledButton.styleFrom(
             minimumSize: minSize,
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -149,12 +153,17 @@ class _ConnectionControls extends StatelessWidget {
             backgroundColor: running ? scheme.surface : scheme.primary,
             foregroundColor: running ? scheme.onSurface : scheme.onPrimary,
           ),
-          child: Text(switch (status) {
-            CoreStatus.running => 'Отключить',
-            CoreStatus.starting => 'Подключаем…',
-            CoreStatus.stopping => 'Отключаем…',
-            CoreStatus.stopped || CoreStatus.error => 'Подключить',
-          }, textAlign: TextAlign.center),
+          child: Text(
+            reconnecting
+                ? 'Отменить'
+                : switch (status) {
+                    CoreStatus.running => 'Отключить',
+                    CoreStatus.starting => 'Подключаем…',
+                    CoreStatus.stopping => 'Отключаем…',
+                    CoreStatus.stopped || CoreStatus.error => 'Подключить',
+                  },
+            textAlign: TextAlign.center,
+          ),
         ),
         if (state.reconnectNote case final note?) ...[
           const SizedBox(height: 8),
@@ -164,7 +173,7 @@ class _ConnectionControls extends StatelessWidget {
             style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
           ),
         ],
-        if (state.lastError case final error?) ...[
+        if (state.lastError case final error? when !reconnecting) ...[
           const SizedBox(height: 10),
           Text(error, style: theme.textTheme.bodySmall?.copyWith(color: scheme.error)),
         ],

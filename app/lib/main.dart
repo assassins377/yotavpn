@@ -45,7 +45,10 @@ class _YotaHostState extends State<YotaHost> {
   void initState() {
     super.initState();
     _state.init();
-    _lifecycle = AppLifecycleListener(onExitRequested: _onExitRequested);
+    _lifecycle = AppLifecycleListener(
+      onExitRequested: _onExitRequested,
+      onResume: () => unawaited(_state.checkConnection()),
+    );
   }
 
   Future<AppExitResponse> _onExitRequested() async {

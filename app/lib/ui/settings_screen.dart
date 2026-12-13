@@ -53,6 +53,14 @@ class SettingsScreen extends StatelessWidget {
     return ListView(
       children: [
         if (shortcuts.isNotEmpty) ...[...shortcuts, const Divider()],
+        SwitchListTile(
+          title: const Text('Автопереподключение'),
+          subtitle: const Text('Восстановить соединение после обрыва, пока приложение запущено'),
+          value: s.autoReconnect,
+          onChanged: locked
+              ? null
+              : (value) => state.updateSettings((current) => current.copyWith(autoReconnect: value)),
+        ),
         const ListTile(title: Text('Режим подключения')),
         RadioGroup<ConnectionMode>(
           groupValue: s.mode,
@@ -86,7 +94,7 @@ class SettingsScreen extends StatelessWidget {
           ListTile(
             title: const Text('Приложения напрямую'),
             subtitle: const Text(
-              'Соединения выбранных программ идут напрямую. Изменения применятся после переподключения.',
+              'Соединения выбранных программ идут напрямую. Изменения применятся после ручного переподключения.',
             ),
             trailing: IconButton(
               tooltip: 'Добавить .exe',
@@ -199,7 +207,10 @@ class SettingsScreen extends StatelessWidget {
         ),
         const ListTile(title: Text('Ядро'), subtitle: Text('sing-box $singBoxVersion')),
         if (state.isActive)
-          const Padding(padding: EdgeInsets.all(16), child: Text('Изменения применятся после переподключения.')),
+          const Padding(
+            padding: EdgeInsets.all(16),
+            child: Text('Изменения применятся после ручного переподключения.'),
+          ),
       ],
     );
   }

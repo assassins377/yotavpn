@@ -103,9 +103,10 @@ void main() {
       expect(s.activeSettings, isNull);
     });
 
-    test('sameConnectionAs ignores only the theme', () {
+    test('sameConnectionAs ignores settings that apply immediately', () {
       const a = AppSettings();
       expect(a.sameConnectionAs(a.copyWith(theme: ThemePreference.dark)), isTrue);
+      expect(a.sameConnectionAs(a.copyWith(autoReconnect: false)), isTrue);
       expect(a.sameConnectionAs(a.copyWith(mode: ConnectionMode.systemProxy)), isFalse);
       expect(a.sameConnectionAs(a.copyWith(ruDirect: true)), isFalse);
       expect(a.sameConnectionAs(a.copyWith(blockQuic: true)), isFalse);
@@ -145,7 +146,7 @@ void main() {
       expect(modeText(tester), contains('системный прокси'));
       expect(modeText(tester), isNot(contains('TUN')));
       expect(find.byKey(const Key('reconnect-note')), findsOneWidget);
-      expect(find.textContaining('TUN) применятся после переподключения'), findsOneWidget);
+      expect(find.textContaining('TUN) применятся после ручного переподключения'), findsOneWidget);
     });
 
     testWidgets('after reconnecting diagnostics show the new mode and the note disappears', (tester) async {

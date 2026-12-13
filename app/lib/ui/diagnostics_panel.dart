@@ -1,8 +1,10 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../config/app_settings.dart';
 import '../core/core_diagnostics.dart';
 import '../core/core_service.dart';
+import '../core/profile_check.dart';
 import 'app_state.dart';
 
 class DiagnosticsScreen extends StatelessWidget {
@@ -27,15 +29,75 @@ class DiagnosticsScreen extends StatelessWidget {
         const SizedBox(height: 16),
         if (diagnostics != null)
           DiagnosticsPanel(key: ObjectKey(diagnostics), diagnostics: diagnostics)
+        else if (state.canCheckProfile)
+          _ProfileCheckPanel(key: ObjectKey(state.selected), state: state)
         else
           Text(
             connected
                 ? 'Измерения недоступны для текущего подключения.'
-                : 'Подключите VPN, чтобы измерить скорость и задержку.',
+                : 'Выберите профиль и отключите VPN для проверки сервера.',
           ),
       ],
     );
   }
+}
+
+class _ProfileCheckPanel extends StatefulWidget {
+  const _ProfileCheckPanel({super.key, required this.state});
+  final AppState state;
+
+  @override
+  State<_ProfileCheckPanel> createState() => _ProfileCheckPanelState();
+}
+
+class _ProfileCheckPanelState extends State<_ProfileCheckPanel> {
+  ProfileCheckResult? _result;
+  bool _checking = false;
+  bool _failed = false;
+
+  Future<void> _check() async {
+    if (!widget.state.canCheckProfile || _checking) return;
+    setState(() {
+      _checking = true;
+      _result = null;
+      _failed = false;
+    });
+    try {
+      final result = await widget.state.checkSelectedProfile();
+      if (mounted) setState(() => _result = result);
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
+  }
+
+  Future<void> _copy(ProfileCheckResult result) async {
+    var message = 'Отчёт скопирован';
+    try {
+      await Clipboard.setData(ClipboardData(text: result.report));
+    } catch (_) {
+      message = 'Не удалось скопировать отчёт';
+    }
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      FilledButton(
+        onPressed: _checking ? null : _check,
+        child: Text(_checking ? 'Проверяем профиль…' : 'Проверить профиль'),
+      ),
+      if (_result case final result?) ...[
+        const SizedBox(height: 8),
+        Text(result.status.label),
+        TextButton(onPressed: () => _copy(result), child: const Text('Скопировать отчёт')),
+      ],
+      if (_failed) const Text('Не удалось проверить профиль.'),
+    ],
+  );
 }
 
 class DiagnosticsPanel extends StatefulWidget {
