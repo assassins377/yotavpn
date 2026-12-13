@@ -124,49 +124,33 @@ class _RootScreenState extends State<RootScreen> {
           if (s.isWindows) RoutesScreen(key: ObjectKey(diagnostics), diagnostics: diagnostics),
         ];
         final destinations = _destinations.take(pages.length).toList();
+        final title = destinations[_tab].label;
         final wide = !s.isAndroid && MediaQuery.sizeOf(context).width >= 900;
-        final scheme = Theme.of(context).colorScheme;
+        final connected = s.status == CoreStatus.running && _tab != 0;
+        final statusIcon = Icon(
+          Icons.verified_user_outlined,
+          color: StatusColors.of(context).connected,
+          semanticLabel: 'Подключено',
+          size: 20,
+        );
         return Scaffold(
-          appBar: AppBar(
-            title: Row(
-              children: [
-                Image.asset('assets/brand/yotavpn.png', width: 32, height: 32, excludeFromSemantics: true),
-                const SizedBox(width: 10),
-                Flexible(
-                  child: Text(_tab == 0 ? 'YotaVPN' : destinations[_tab].label, overflow: TextOverflow.ellipsis),
+          appBar: wide
+              ? null
+              : AppBar(
+                  centerTitle: false,
+                  title: _tab == 0 ? const _BrandTitle() : Text(title),
+                  actions: [if (connected) Padding(padding: const EdgeInsets.only(right: 16), child: statusIcon)],
                 ),
-              ],
-            ),
-            actions: [
-              if (s.status == CoreStatus.running && _tab != 0)
-                Padding(
-                  padding: const EdgeInsets.only(right: 16),
-                  child: Icon(Icons.shield, color: StatusColors.of(context).connected, semanticLabel: 'Подключено'),
-                ),
-            ],
-          ),
           body: SafeArea(
-            top: false,
+            top: wide,
             bottom: wide,
             child: Row(
               children: [
                 if (wide) ...[
-                  NavigationRail(
-                    backgroundColor: scheme.surface,
-                    extended: true,
-                    scrollable: true,
-                    minExtendedWidth: 188,
+                  _DesktopSidebar(
+                    destinations: destinations,
                     selectedIndex: _tab,
-                    indicatorColor: scheme.primaryContainer,
-                    onDestinationSelected: (i) => setState(() => _tab = i),
-                    destinations: [
-                      for (final destination in destinations)
-                        NavigationRailDestination(
-                          icon: destination.icon,
-                          selectedIcon: destination.selectedIcon,
-                          label: Text(destination.label),
-                        ),
-                    ],
+                    onSelect: (i) => setState(() => _tab = i),
                   ),
                   const VerticalDivider(width: 1),
                 ],
@@ -174,8 +158,29 @@ class _RootScreenState extends State<RootScreen> {
                   key: const ValueKey('active-page'),
                   child: Center(
                     child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 1136),
-                      child: SizedBox.expand(child: pages[_tab]),
+                      constraints: const BoxConstraints(maxWidth: 1056),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (wide && _tab != 0)
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(26, 24, 26, 16),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      title,
+                                      style: Theme.of(context).textTheme.headlineSmall
+                                          ?.copyWith(fontFamily: displayFont),
+                                    ),
+                                  ),
+                                  if (connected) statusIcon,
+                                ],
+                              ),
+                            ),
+                          Expanded(key: const ValueKey('page-content'), child: pages[_tab]),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -191,6 +196,105 @@ class _RootScreenState extends State<RootScreen> {
                 ),
         );
       },
+    );
+  }
+}
+
+class _BrandTitle extends StatelessWidget {
+  const _BrandTitle();
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Image.asset('assets/brand/yotavpn.png', width: 29, height: 29, excludeFromSemantics: true),
+      const SizedBox(width: 9),
+      Flexible(
+        child: Text(
+          'YotaVPN',
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+        ),
+      ),
+    ],
+  );
+}
+
+class _DesktopSidebar extends StatelessWidget {
+  const _DesktopSidebar({required this.destinations, required this.selectedIndex, required this.onSelect});
+
+  static const _settingsIndex = 3;
+  final List<NavigationDestination> destinations;
+  final int selectedIndex;
+  final ValueChanged<int> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return SizedBox(
+      width: 216,
+      child: Material(
+        key: const Key('desktop-sidebar'),
+        color: scheme.surfaceContainer,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: CustomScrollView(
+            slivers: [
+              const SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(9, 22, 9, 28),
+                  child: Align(alignment: Alignment.centerLeft, child: _BrandTitle()),
+                ),
+              ),
+              SliverList.list(
+                children: [
+                  for (final i in Iterable<int>.generate(destinations.length))
+                    if (i != _settingsIndex) _destination(context, i),
+                ],
+              ),
+              SliverFillRemaining(
+                hasScrollBody: false,
+                child: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 16, bottom: 14),
+                    child: _destination(context, _settingsIndex),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _destination(BuildContext context, int index) {
+    final destination = destinations[index];
+    final selected = index == selectedIndex;
+    final scheme = Theme.of(context).colorScheme;
+    final foreground = selected ? scheme.onSurface : scheme.onSurfaceVariant;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: ListTile(
+        dense: true,
+        minTileHeight: 42,
+        minLeadingWidth: 20,
+        horizontalTitleGap: 10,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        selected: selected,
+        selectedTileColor: scheme.surfaceContainerHigh,
+        iconColor: foreground,
+        textColor: foreground,
+        selectedColor: foreground,
+        leading: IconTheme(
+          data: IconThemeData(color: foreground, size: 19),
+          child: selected ? destination.selectedIcon ?? destination.icon : destination.icon,
+        ),
+        title: Text(destination.label, style: TextStyle(fontWeight: selected ? FontWeight.w600 : FontWeight.w400)),
+        onTap: () => onSelect(index),
+      ),
     );
   }
 }

@@ -49,15 +49,16 @@ void main() {
     expect(broken.theme, ThemePreference.system);
   });
 
-  test('light and dark themes share the brand seed and carry status colours', () {
+  test('light and dark themes carry the warm palette and status colours', () {
     final light = buildTheme(Brightness.light);
     final dark = buildTheme(Brightness.dark);
     expect(light.colorScheme.brightness, Brightness.light);
     expect(dark.colorScheme.brightness, Brightness.dark);
     expect(light.extension<StatusColors>(), isNotNull);
     expect(dark.extension<StatusColors>(), isNotNull);
-    final seeded = ColorScheme.fromSeed(seedColor: themeSeed, brightness: Brightness.light);
-    expect(light.colorScheme.primary, seeded.primary);
+    expect(light.colorScheme.primary, themeSeed);
+    expect(light.colorScheme.surfaceContainer, isNot(light.colorScheme.surface));
+    expect(dark.colorScheme.surfaceContainer, isNot(dark.colorScheme.surface));
   });
 
   double contrast(Color a, Color b) {
@@ -79,6 +80,11 @@ void main() {
     final light = buildTheme(Brightness.light).colorScheme;
     expect(contrast(StatusColors.light.connected, light.surface), greaterThanOrEqualTo(4.5));
     expect(contrast(StatusColors.light.connecting, light.surface), greaterThanOrEqualTo(4.5));
+
+    for (final scheme in [light, buildTheme(Brightness.dark).colorScheme]) {
+      expect(contrast(scheme.primary, scheme.onPrimary), greaterThanOrEqualTo(4.5));
+      expect(contrast(scheme.onSurfaceVariant, scheme.surface), greaterThanOrEqualTo(4.5));
+    }
   });
 
   for (final (pref, expected) in [(ThemePreference.light, Brightness.light), (ThemePreference.dark, Brightness.dark)]) {
@@ -127,14 +133,14 @@ void main() {
     await tester.pumpWidget(YotaApp(state: state));
     await tester.pumpAndSettle();
     expect(find.byType(NavigationBar), findsOneWidget);
-    expect(find.byType(NavigationRail), findsNothing);
+    expect(find.byKey(const Key('desktop-sidebar')), findsNothing);
     final action = find.byKey(const Key('connect-button'));
     expect(action.hitTestable(), findsOneWidget);
     expect(tester.getBottomRight(action).dy, lessThan(tester.getTopLeft(find.byType(NavigationBar)).dy));
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('desktop uses two columns and retains the current page when resized', (tester) async {
+  testWidgets('desktop centers the connection panel and retains the current page when resized', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1200, 760);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -143,19 +149,22 @@ void main() {
     await state.load();
     await tester.pumpWidget(YotaApp(state: state));
     await tester.pumpAndSettle();
-    final rail = find.byType(NavigationRail);
-    expect(rail, findsOneWidget);
+    final sidebar = find.byKey(const Key('desktop-sidebar'));
+    expect(sidebar, findsOneWidget);
     expect(find.byType(NavigationBar), findsNothing);
-    final button = find.byKey(const Key('connect-button'));
-    expect(tester.getTopLeft(find.text('Профиль подключения')).dx, greaterThan(tester.getBottomRight(button).dx));
+    final panel = find.byKey(const Key('connection-panel'));
+    final status = find.text('Отключено');
+    expect(tester.widget<Text>(status).style?.fontFamily, displayFont);
+    expect(tester.getBottomRight(status).dy, lessThan(tester.getTopLeft(panel).dy));
+    expect(tester.getCenter(panel).dx, closeTo((tester.getBottomRight(sidebar).dx + 1200) / 2, 2));
 
-    await tester.tap(find.descendant(of: rail, matching: find.text('Профили')));
+    await tester.tap(find.descendant(of: sidebar, matching: find.text('Профили')));
     await tester.pumpAndSettle();
     expect(find.text('Вставить'), findsOneWidget);
 
     tester.view.physicalSize = const Size(720, 620);
     await tester.pumpAndSettle();
-    expect(rail, findsNothing);
+    expect(sidebar, findsNothing);
     expect(tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex, 1);
     expect(find.text('Вставить'), findsOneWidget);
     expect(tester.takeException(), isNull);
