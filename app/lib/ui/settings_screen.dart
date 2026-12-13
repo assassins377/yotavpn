@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:phosphor_icons/phosphor_icons.dart' show PhosphorIconsRegular;
 
 import '../config/app_settings.dart';
 import '../config/config_generator.dart';
@@ -99,7 +100,7 @@ class SettingsScreen extends StatelessWidget {
             trailing: IconButton(
               tooltip: 'Добавить .exe',
               onPressed: locked ? null : () => _pickExecutable(context),
-              icon: const Icon(Icons.add),
+              icon: const Icon(PhosphorIconsRegular.plus),
             ),
           ),
           Padding(
@@ -108,7 +109,7 @@ class SettingsScreen extends StatelessWidget {
               alignment: Alignment.centerLeft,
               child: OutlinedButton.icon(
                 onPressed: locked ? null : () => _pickExecutable(context, running: true),
-                icon: const Icon(Icons.apps),
+                icon: const Icon(PhosphorIconsRegular.squaresFour),
                 label: const Text('Выбрать запущенное приложение'),
               ),
             ),
@@ -126,7 +127,7 @@ class SettingsScreen extends StatelessWidget {
                           directAppPaths: current.directAppPaths.where((value) => value != path).toList(),
                         ),
                       ),
-                icon: const Icon(Icons.remove_circle_outline),
+                icon: const Icon(PhosphorIconsRegular.minusCircle),
               ),
             ),
         ],
@@ -189,9 +190,13 @@ class SettingsScreen extends StatelessWidget {
           child: SegmentedButton<ThemePreference>(
             key: const Key('theme-selector'),
             segments: const [
-              ButtonSegment(value: ThemePreference.system, label: Text('Системная'), icon: Icon(Icons.brightness_auto)),
-              ButtonSegment(value: ThemePreference.light, label: Text('Светлая'), icon: Icon(Icons.light_mode)),
-              ButtonSegment(value: ThemePreference.dark, label: Text('Тёмная'), icon: Icon(Icons.dark_mode)),
+              ButtonSegment(
+                value: ThemePreference.system,
+                label: Text('Системная'),
+                icon: Icon(PhosphorIconsRegular.monitor),
+              ),
+              ButtonSegment(value: ThemePreference.light, label: Text('Светлая'), icon: Icon(PhosphorIconsRegular.sun)),
+              ButtonSegment(value: ThemePreference.dark, label: Text('Тёмная'), icon: Icon(PhosphorIconsRegular.moon)),
             ],
             selected: {s.theme},
             showSelectedIcon: false,

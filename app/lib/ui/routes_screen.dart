@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:phosphor_icons/phosphor_icons.dart' show PhosphorIconsRegular;
 
 import '../core/core_diagnostics.dart';
 import '../core/routed_connection.dart';
@@ -92,7 +93,7 @@ class _RoutesScreenState extends State<RoutesScreen> {
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
           child: TextField(
             decoration: const InputDecoration(
-              prefixIcon: Icon(Icons.search),
+              prefixIcon: Icon(PhosphorIconsRegular.magnifyingGlass),
               labelText: 'Поиск по приложению или адресу',
             ),
             onChanged: (value) => setState(() => _filter = value.trim().toLowerCase()),
@@ -105,7 +106,10 @@ class _RoutesScreenState extends State<RoutesScreen> {
           ),
         ),
         if (_unavailable)
-          const ListTile(leading: Icon(Icons.sync_problem), title: Text('Маршруты не обновляются. Повторяем запрос…')),
+          const ListTile(
+            leading: Icon(PhosphorIconsRegular.arrowsClockwise),
+            title: Text('Маршруты не обновляются. Повторяем запрос…'),
+          ),
         if (_loading)
           const LinearProgressIndicator()
         else if (visible.isEmpty && !_unavailable)
@@ -128,6 +132,20 @@ class _RoutesScreenState extends State<RoutesScreen> {
                   key: ValueKey(connection.id),
                   title: Text(process),
                   subtitle: Text('${connection.network} · $route · $destination'),
+                  trailing: Builder(
+                    builder: (context) {
+                      final controller = ExpansibleController.of(context);
+                      return ListenableBuilder(
+                        listenable: controller,
+                        child: const Icon(PhosphorIconsRegular.caretDown),
+                        builder: (_, icon) => AnimatedRotation(
+                          turns: controller.isExpanded ? .5 : 0,
+                          duration: const Duration(milliseconds: 200),
+                          child: icon,
+                        ),
+                      );
+                    },
+                  ),
                   childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                   expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [

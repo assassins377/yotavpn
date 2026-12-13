@@ -8,6 +8,7 @@ import '../config/app_settings.dart';
 import '../config/config_generator.dart';
 import '../core/core_diagnostics.dart';
 import '../core/core_service.dart';
+import '../core/masked_server_ip.dart';
 import '../core/profile_check.dart';
 import '../platform/system_proxy.dart';
 import '../platform/windows_tun.dart';
@@ -45,6 +46,10 @@ class AppState extends ChangeNotifier {
   final CoreService core;
   final bool diagnosticsEnabled;
   CoreDiagnostics? diagnostics;
+  int? _connectionDelayMs;
+
+  /// The most recent delay measured through the active profile.
+  int? get connectionDelayMs => _connectionDelayMs;
 
   /// Android: always TUN (no system proxy mode).
   final bool isAndroid;
@@ -159,6 +164,7 @@ class AppState extends ChangeNotifier {
     _healthTimer?.cancel();
     _healthTimer = null;
     diagnostics = null;
+    _connectionDelayMs = null;
     _active = null;
   }
 
@@ -190,7 +196,7 @@ class AppState extends ChangeNotifier {
     final active = activeProfile;
     final String what;
     if (sel != null && active != null && sel.id != active.id) {
-      what = 'Выбран профиль «${sel.name}»';
+      what = 'Выбран профиль «${maskServerInLabel(sel.name, sel.server)}»';
     } else if (sel == null) {
       what = 'Активный профиль удалён';
     } else {
@@ -505,11 +511,8 @@ class AppState extends ChangeNotifier {
     final wasEnabled = settings.autoReconnect;
     settings = update(settings).normalizedFor(android: isAndroid);
     if (wasEnabled != settings.autoReconnect) {
-      if (settings.autoReconnect) {
-        _watchConnection();
-      } else {
-        _resetRecovery();
-      }
+      if (!settings.autoReconnect) _resetRecovery();
+      _watchConnection();
     }
     await store.saveSettings(settings);
     notifyListeners();
@@ -552,6 +555,14 @@ class AppState extends ChangeNotifier {
   bool get reconnecting => _recovery != null;
   bool get _mayRecover =>
       !_disposed && !_closing && settings.autoReconnect && settingsLoadError == null && _pendingDisconnects == 0;
+
+  bool get _mayMeasureConnection =>
+      !_disposed &&
+      !_closing &&
+      _pendingDisconnects == 0 &&
+      _pendingConnects == 0 &&
+      core.currentStatus == CoreStatus.running &&
+      _active != null;
 
   static Future<int> _measureDelay(CoreDiagnostics session) => session.measureDelay();
 
@@ -596,7 +607,7 @@ class AppState extends ChangeNotifier {
   }
 
   void _watchConnection() {
-    if (!_mayRecover || _pendingConnects > 0 || core.currentStatus != CoreStatus.running || _active == null) return;
+    if (!_mayMeasureConnection) return;
     _retryTimer?.cancel();
     _retryTimer = null;
     _recovery = null;
@@ -619,14 +630,7 @@ class AppState extends ChangeNotifier {
   Future<void> checkConnection() async {
     final session = diagnostics;
     final active = _active;
-    if (!_mayRecover ||
-        _pendingConnects > 0 ||
-        reconnecting ||
-        session == null ||
-        active == null ||
-        core.currentStatus != CoreStatus.running) {
-      return;
-    }
+    if (!_mayMeasureConnection || reconnecting || session == null || active == null) return;
     if (_checkingConnection) {
       _scheduleHealthCheck(const Duration(seconds: 5));
       return;
@@ -634,27 +638,32 @@ class AppState extends ChangeNotifier {
     _healthTimer?.cancel();
     _healthTimer = null;
     _checkingConnection = true;
-    var reachable = false;
+    int? delay;
     try {
-      await _measureConnection(session).timeout(const Duration(seconds: 18));
-      reachable = true;
+      final measured = await _measureConnection(session).timeout(const Duration(seconds: 18));
+      if (measured >= 0) delay = measured;
     } catch (_) {
       // A probe failure is only evidence of a lost connection after a success.
     } finally {
       _checkingConnection = false;
     }
-    if (!_mayRecover || diagnostics != session || core.currentStatus != CoreStatus.running || reconnecting) return;
+    if (!_mayMeasureConnection || diagnostics != session || reconnecting) return;
 
-    if (reachable) {
-      _hasSuccessfulProbe = true;
-      _healthFailures = 0;
-      _retryCount = 0;
-    } else if (_hasSuccessfulProbe && ++_healthFailures >= 2) {
-      _beginRecovery(active);
-      notifyListeners();
-      return;
+    final delayChanged = _connectionDelayMs != delay;
+    _connectionDelayMs = delay;
+    if (_mayRecover) {
+      if (delay != null) {
+        _hasSuccessfulProbe = true;
+        _healthFailures = 0;
+        _retryCount = 0;
+      } else if (_hasSuccessfulProbe && ++_healthFailures >= 2) {
+        _beginRecovery(active);
+        notifyListeners();
+        return;
+      }
     }
     _scheduleHealthCheck(Duration(seconds: _healthFailures > 0 ? 5 : 45));
+    if (delayChanged) notifyListeners();
   }
 
   void _beginRecovery(_ConnectionSnapshot lost) {
@@ -784,6 +793,7 @@ class AppState extends ChangeNotifier {
           restoring?.config ??
           ConfigGenerator(android: isAndroid, windows: isWindows).generateJson(p, started, all: all);
       _active = (profile: p, settings: started, profiles: all, config: json);
+      _connectionDelayMs = null;
       var runtimeConfig = json;
       if (diagnosticsEnabled) {
         final session = CoreDiagnostics();

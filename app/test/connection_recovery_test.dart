@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:phosphor_icons/phosphor_icons.dart' show PhosphorIconsRegular;
 import 'package:yotavpn/config/app_settings.dart';
 import 'package:yotavpn/core/core_diagnostics.dart';
 import 'package:yotavpn/core/core_service.dart';
@@ -11,6 +13,7 @@ import 'package:yotavpn/profiles/profile_store.dart';
 import 'package:yotavpn/profiles/secret_store.dart';
 import 'package:yotavpn/profiles/subscription.dart';
 import 'package:yotavpn/ui/app_state.dart';
+import 'package:yotavpn/ui/home_screen.dart';
 
 import 'support.dart';
 
@@ -165,6 +168,71 @@ void main() {
     await tester.pump(const Duration(minutes: 1));
     expect(core.retries, 1);
     expect(state.status, CoreStatus.stopped);
+  });
+
+  testWidgets('connected home shows ping and a masked active server with recovery disabled', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.4;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+    final core = _Core();
+    int? delay = 37;
+    final state = await _ready(
+      core,
+      android: true,
+      measure: (_) async {
+        if (delay case final value?) return value;
+        throw const SocketException('measurement failed');
+      },
+    );
+    state.profiles[0] = parseLink('hy2://test@203.0.113.25:443');
+    await state.updateSettings((current) => current.copyWith(autoReconnect: false));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ListenableBuilder(
+            listenable: state,
+            builder: (_, _) => HomeScreen(state: state, onOpenProfiles: () {}),
+          ),
+        ),
+      ),
+    );
+    expect(find.textContaining('Пинг'), findsNothing);
+    expect(find.text('IP 203.0.***.***'), findsNothing);
+
+    await state.connect();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump();
+    final status = find.text('Подключено');
+    final ping = find.text('Пинг 37 мс');
+    expect(status, findsOneWidget);
+    expect(ping, findsOneWidget);
+    expect(find.byIcon(PhosphorIconsRegular.gauge), findsOneWidget);
+    expect(find.byIcon(PhosphorIconsRegular.globeSimple), findsOneWidget);
+    expect(tester.getTopLeft(ping).dy, greaterThan(tester.getBottomLeft(status).dy));
+    expect(find.text('IP 203.0.***.***'), findsOneWidget);
+    expect(find.textContaining('203.0.113.25'), findsNothing);
+
+    await state.select(state.profiles[1].id);
+    delay = 59;
+    await tester.pump(const Duration(seconds: 45));
+    await tester.pump();
+    expect(find.text('Пинг 59 мс'), findsOneWidget);
+    expect(find.text('IP 203.0.***.***'), findsOneWidget);
+
+    delay = null;
+    await tester.pump(const Duration(seconds: 45));
+    await tester.pump();
+    expect(find.text('Пинг —'), findsOneWidget);
+    expect(core.retries, 0);
+    expect(tester.takeException(), isNull);
+    await state.disconnect();
+    await tester.pump();
+    expect(find.textContaining('Пинг'), findsNothing);
+    expect(state.connectionDelayMs, isNull);
   });
 
   testWidgets('an Android user stop is respected and missing permission ends recovery', (tester) async {

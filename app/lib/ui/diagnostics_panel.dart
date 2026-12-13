@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:phosphor_icons/phosphor_icons.dart' show PhosphorIconsRegular;
 
 import '../config/app_settings.dart';
 import '../core/core_diagnostics.dart';
@@ -169,7 +170,7 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
       const SizedBox(height: 8),
       TextButton.icon(
         onPressed: _checkingDelay ? null : _checkDelay,
-        icon: const Icon(Icons.timer_outlined),
+        icon: const Icon(PhosphorIconsRegular.timer),
         label: Text(_checkingDelay ? 'Проверяем задержку…' : 'Проверить задержку'),
       ),
       if (_delay case final delay?) Text(delay),

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' show AppExitResponse;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:phosphor_icons/phosphor_icons.dart' show PhosphorIconsRegular;
 
 import 'config/app_settings.dart';
 import 'core/core_factory.dart';
@@ -136,16 +137,16 @@ class RootScreen extends StatelessWidget {
     state: state,
     shortcuts: [
       ListTile(
-        leading: const Icon(Icons.speed_outlined),
+        leading: const Icon(PhosphorIconsRegular.gauge),
         title: const Text('Диагностика'),
-        trailing: const Icon(Icons.chevron_right),
+        trailing: const Icon(PhosphorIconsRegular.caretRight),
         onTap: () => _open(context, 'Диагностика', (_) => DiagnosticsScreen(state: state)),
       ),
       if (state.isWindows)
         ListTile(
-          leading: const Icon(Icons.alt_route),
+          leading: const Icon(PhosphorIconsRegular.path),
           title: const Text('Маршруты'),
-          trailing: const Icon(Icons.chevron_right),
+          trailing: const Icon(PhosphorIconsRegular.caretRight),
           onTap: () => _open(context, 'Маршруты', (_) {
             final diagnostics = state.status == CoreStatus.running && state.effectiveSettings.mode == ConnectionMode.tun
                 ? state.diagnostics
@@ -154,9 +155,9 @@ class RootScreen extends StatelessWidget {
           }),
         ),
       ListTile(
-        leading: const Icon(Icons.article_outlined),
+        leading: const Icon(PhosphorIconsRegular.article),
         title: const Text('Логи'),
-        trailing: const Icon(Icons.chevron_right),
+        trailing: const Icon(PhosphorIconsRegular.caretRight),
         onTap: () => _open(context, 'Логи', (_) => LogsScreen(state: state)),
       ),
     ],
@@ -172,7 +173,7 @@ class RootScreen extends StatelessWidget {
           child: IconButton(
             tooltip: 'Настройки',
             onPressed: () => _open(context, 'Настройки', _settings),
-            icon: const Icon(Icons.settings_outlined, size: 21),
+            icon: const Icon(PhosphorIconsRegular.gear, size: 21),
           ),
         ),
       ],
