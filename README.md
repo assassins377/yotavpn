@@ -89,6 +89,21 @@ flutter build windows     # yotacore.dll кладётся рядом с exe
 
 Запуск UI без ядра: `flutter run --dart-define=YOTAVPN_FAKE_CORE=true` (прежнее имя `YOTA_FAKE_CORE` тоже работает).
 
+### Установка на Linux x64
+
+| Система | Пакет и запуск |
+|---|---|
+| Ubuntu 24.04 | `.deb` через `sudo apt install ./yotavpn-*.deb` |
+| Arch Linux | `.pkg.tar.zst` через `sudo pacman -U ./yotavpn-*.pkg.tar.zst` |
+| Fedora 44 | `.rpm` через `sudo dnf install ./yotavpn-*.rpm` |
+| Linux с glibc 2.39 или новее | `.AppImage` либо переносимый `.tar.gz` |
+
+В Ubuntu, Arch и Fedora пакет добавляет YotaVPN в меню приложений. Для AppImage
+дайте файлу право на запуск командой `chmod +x ./yotavpn-*.AppImage` и откройте его.
+Если FUSE недоступен, передайте при запуске `--appimage-extract-and-run`.
+Переносимые сборки используют системные GTK 3 и libsecret. Для защищённого
+хранилища подходит GNOME Keyring или другая служба Secret Service.
+
 ### Windows TUN и исключения приложений
 
 Выберите TUN в настройках. При первой попытке подключения Windows может потребовать перезапуск приложения с правами администратора. После перезапуска нажмите «Подключить». Драйвер Wintun встроен в используемую сборку sing-tun.

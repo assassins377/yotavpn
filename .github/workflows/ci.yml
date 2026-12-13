@@ -175,7 +175,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev \
-            liblzma-dev libsecret-1-dev libjsoncpp-dev desktop-file-utils xvfb xauth xdotool libgl1-mesa-dri imagemagick
+            liblzma-dev libsecret-1-dev libjsoncpp-dev desktop-file-utils xvfb xauth xdotool libgl1-mesa-dri imagemagick squashfs-tools
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -190,7 +190,7 @@ jobs:
       - name: Check libraries and launch the Linux app
         working-directory: app/build/linux/x64/release/bundle
         env:
-          CAPTURE_INTERFACE: ${{ github.event_name == 'pull_request' }}
+          YOTAVPN_PREVIEW_DIR: ${{ github.event_name == 'pull_request' && format('{0}/yotavpn-interface', runner.temp) || '' }}
         run: |
           set -euo pipefail
           test -x ./yotavpn
@@ -199,25 +199,7 @@ jobs:
           dependencies="$(ldd ./yotavpn; ldd lib/libyotacore.so)"
           printf '%s\n' "$dependencies"
           if grep -q 'not found' <<< "$dependencies"; then exit 1; fi
-          xvfb-run -a dbus-run-session -- bash -eu -c '
-            export XDG_CONFIG_HOME="$(mktemp -d)"
-            export LIBGL_ALWAYS_SOFTWARE=1
-            ./yotavpn > /tmp/yotavpn-launch.log 2>&1 &
-            pid=$!
-            trap "kill $pid 2>/dev/null || true; cat /tmp/yotavpn-launch.log" EXIT
-            window="$(timeout 30s xdotool search --sync --all --onlyvisible --pid "$pid" --name "^yotavpn$")"
-            kill -0 "$pid"
-            if [[ "$CAPTURE_INTERFACE" == true ]]; then
-              previews="$RUNNER_TEMP/yotavpn-interface"
-              mkdir -p "$previews"
-              timeout 8s xdotool windowsize --sync "$window" 1200 760
-              sleep 0.5
-              import -window "$window" "$previews/desktop.png"
-              timeout 8s xdotool windowsize --sync "$window" 390 780
-              sleep 0.5
-              import -window "$window" "$previews/phone-width.png"
-            fi
-          '
+          bash "$GITHUB_WORKSPACE/app/tool/check_linux_window.sh" ./yotavpn
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'pull_request'
         with:
@@ -230,13 +212,129 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: yotavpn-linux-release
-          path: app/dist/*
+          path: |
+            app/dist/*.deb
+            app/dist/*.tar.gz
+          if-no-files-found: error
+      - name: Build and launch AppImage
+        working-directory: app
+        run: |
+          set -euo pipefail
+          bash tool/package_appimage.sh dist/yotavpn-*-linux-x64.tar.gz
+          image=(dist/*.AppImage)
+          [[ "${#image[@]}" == 1 ]]
+          bash tool/check_linux_window.sh "./${image[0]}" --appimage-extract-and-run
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yotavpn-linux-appimage
+          path: app/dist/*.AppImage
+          if-no-files-found: error
+
+  linux-arch:
+    name: Arch Linux pacman package
+    runs-on: ubuntu-latest
+    needs: linux
+    container: archlinux:base-devel
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install Arch packaging and test tools
+        run: |
+          pacman -Syu --noconfirm --needed git dbus desktop-file-utils mesa \
+            xorg-server-xvfb xorg-xauth xdotool ttf-dejavu
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: yotavpn-linux-release
+          path: linux
+      - name: Package and install with pacman
+        run: |
+          set -euo pipefail
+          version="$(sed -nE 's/^version: ([0-9]+\.[0-9]+\.[0-9]+)\+[0-9]+$/\1/p' app/pubspec.yaml)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          archive="yotavpn-$version-linux-x64.tar.gz"
+          app_id=io.yotavpn.yotavpn
+          useradd -m yotabuild
+          build_dir="$(mktemp -d)"
+          trap 'rm -rf "$build_dir"' EXIT
+          cp "linux/$archive" LICENSE "app/linux/$app_id.desktop.in" \
+            app/tool/packaging/arch/PKGBUILD "$build_dir/"
+          chown -R yotabuild:yotabuild "$build_dir"
+          mkdir -p dist
+
+          (
+            cd "$build_dir"
+            export YOTAVPN_VERSION="$version"
+            export YOTAVPN_BUNDLE_SHA256="$(sha256sum "$archive" | cut -d ' ' -f 1)"
+            export YOTAVPN_DESKTOP_SHA256="$(sha256sum "$app_id.desktop.in" | cut -d ' ' -f 1)"
+            export YOTAVPN_LICENSE_SHA256="$(sha256sum LICENSE | cut -d ' ' -f 1)"
+            runuser -u yotabuild -- makepkg --nodeps --noconfirm
+          )
+          package="yotavpn-$version-1-x86_64.pkg.tar.zst"
+          cp "$build_dir/$package" "dist/$package"
+          pacman -U --noconfirm "dist/$package"
+          pacman -Q yotavpn
+          test -s /usr/lib/yotavpn/lib/libyotacore.so
+          desktop-file-validate "/usr/share/applications/$app_id.desktop"
+          gsettings list-schemas | grep -Fx org.gnome.system.proxy
+          runuser -u yotabuild -- bash app/tool/check_linux_window.sh /usr/bin/yotavpn
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yotavpn-linux-arch
+          path: dist/*.pkg.tar.zst
+          if-no-files-found: error
+
+  linux-rpm:
+    name: Fedora 44 RPM package
+    runs-on: ubuntu-latest
+    needs: linux
+    container: registry.fedoraproject.org/fedora:44
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install Fedora packaging and test tools
+        run: |
+          dnf -y --setopt=install_weak_deps=False install git rpm-build tar gzip shadow-utils \
+            dbus-daemon desktop-file-utils mesa-dri-drivers xorg-x11-server-Xvfb xdotool dejavu-sans-fonts
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: yotavpn-linux-release
+          path: linux
+      - name: Package and install with dnf
+        run: |
+          set -euo pipefail
+          version="$(sed -nE 's/^version: ([0-9]+\.[0-9]+\.[0-9]+)\+[0-9]+$/\1/p' app/pubspec.yaml)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          app_id=io.yotavpn.yotavpn
+          build_dir="$(mktemp -d)"
+          trap 'rm -rf "$build_dir"' EXIT
+          mkdir -p "$build_dir/SOURCES" dist
+          cp "linux/yotavpn-$version-linux-x64.tar.gz" LICENSE "app/linux/$app_id.desktop.in" \
+            "$build_dir/SOURCES/"
+          rpmbuild -bb --define "_topdir $build_dir" --define "yotavpn_version $version" \
+            app/tool/packaging/fedora/yotavpn.spec
+          package="dist/yotavpn-$version-linux-x64.rpm"
+          cp "$build_dir"/RPMS/x86_64/yotavpn-*.rpm "$package"
+          dnf -y --setopt=install_weak_deps=False install "./$package"
+          rpm -q yotavpn
+          test -s /usr/lib64/yotavpn/lib/libyotacore.so
+          desktop-file-validate "/usr/share/applications/$app_id.desktop"
+          gsettings list-schemas | grep -Fx org.gnome.system.proxy
+          useradd -m yotatest
+          runuser -u yotatest -- bash app/tool/check_linux_window.sh /usr/bin/yotavpn
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yotavpn-linux-rpm
+          path: dist/*.rpm
           if-no-files-found: error
 
   publish-release:
     name: Publish Windows, Android and Linux preview
     runs-on: ubuntu-latest
-    needs: [android, windows, linux]
+    needs: [android, windows, linux, linux-arch, linux-rpm]
     if: >-
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' ||
@@ -260,7 +358,8 @@ jobs:
           path: android
       - uses: actions/download-artifact@v4
         with:
-          name: yotavpn-linux-release
+          pattern: yotavpn-linux-*
+          merge-multiple: true
           path: dist
       - name: Verify and publish assets
         env:
@@ -279,10 +378,15 @@ jobs:
           android_asset="yotavpn-$version-arm64-v8a.apk"
           linux_tar="yotavpn-$version-linux-x64.tar.gz"
           linux_deb="yotavpn-$version-linux-x64.deb"
-          test -s "dist/$linux_tar"
-          test -s "dist/$linux_deb"
+          linux_appimage="yotavpn-$version-linux-x64.AppImage"
+          linux_arch="yotavpn-$version-1-x86_64.pkg.tar.zst"
+          linux_rpm="yotavpn-$version-linux-x64.rpm"
+          for asset in "$linux_tar" "$linux_deb" "$linux_appimage" "$linux_arch" "$linux_rpm"; do
+            test -s "dist/$asset"
+          done
           (cd windows && zip -qr "../dist/$windows_asset" .)
           cp android/app-arm64-v8a-release.apk "dist/$android_asset"
           gh release create "$tag" "dist/$windows_asset" "dist/$android_asset" \
-            "dist/$linux_tar" "dist/$linux_deb" --target "$GITHUB_SHA" \
+            "dist/$linux_tar" "dist/$linux_deb" "dist/$linux_appimage" "dist/$linux_arch" "dist/$linux_rpm" \
+            --target "$GITHUB_SHA" \
             --title "YotaVPN $tag" --notes-file "$notes" --prerelease --latest=false
