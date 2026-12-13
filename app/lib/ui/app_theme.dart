@@ -3,8 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../config/app_settings.dart';
 
-/// Same teal seed for both themes; the dark theme keeps the look of v0.1.0.
-const themeSeed = Colors.teal;
+const themeSeed = Color(0xFF222A34);
 
 ThemeMode themeModeOf(ThemePreference p) => switch (p) {
   ThemePreference.system => ThemeMode.system,
@@ -34,34 +33,34 @@ class StatusColors extends ThemeExtension<StatusColors> {
 
   /// Light: saturated fills with white icons (>= 3:1 for graphics, text >= 4.5:1).
   static const light = StatusColors(
-    connected: Color(0xFF00695C), // teal 800, white 6.6:1
+    connected: Color(0xFF28794F),
     onConnected: Colors.white,
     connecting: Color(0xFF8A5A00), // amber-brown, white ~5.9:1
     onConnecting: Colors.white,
     error: Color(0xFFB3261E), // M3 light error, white 6.5:1
     onError: Colors.white,
-    idle: Color(0xFFD9E5E2), // tonal surface, icon dark
-    onIdle: Color(0xFF1A2E2A),
-    logText: Color(0xFF1B1F1E),
+    idle: Color(0xFFE9ECEF),
+    onIdle: Color(0xFF414750),
+    logText: Color(0xFF252A31),
     logWarn: Color(0xFF7A4F00),
     logError: Color(0xFFB00020),
-    logBackground: Color(0xFFF3F6F5),
+    logBackground: Color(0xFFF4F5F6),
   );
 
   /// Dark: same hues, lighter tones, dark icons on the coloured fills.
   static const dark = StatusColors(
-    connected: Color(0xFF4DB6AC),
-    onConnected: Color(0xFF00302A),
+    connected: Color(0xFF82CEA4),
+    onConnected: Color(0xFF0F3021),
     connecting: Color(0xFFFFCC80),
     onConnecting: Color(0xFF3E2700),
     error: Color(0xFFFFB4AB),
     onError: Color(0xFF690005),
-    idle: Color(0xFF2B3533),
-    onIdle: Color(0xFFDDE4E1),
-    logText: Color(0xFFE0E3E1),
+    idle: Color(0xFF343B45),
+    onIdle: Color(0xFFDBE0E6),
+    logText: Color(0xFFEBEEF1),
     logWarn: Color(0xFFFFD180),
     logError: Color(0xFFFFB4AB),
-    logBackground: Color(0xFF141817),
+    logBackground: Color(0xFF191D23),
   );
 
   static StatusColors of(BuildContext context) =>
@@ -76,7 +75,40 @@ class StatusColors extends ThemeExtension<StatusColors> {
 
 ThemeData buildTheme(Brightness brightness) {
   final dark = brightness == Brightness.dark;
-  final scheme = ColorScheme.fromSeed(seedColor: themeSeed, brightness: brightness);
+  final seed = ColorScheme.fromSeed(seedColor: themeSeed, brightness: brightness);
+  final scheme = dark
+      ? seed.copyWith(
+          primary: const Color(0xFFD4DEEB),
+          onPrimary: const Color(0xFF1B2533),
+          primaryContainer: const Color(0xFF384656),
+          onPrimaryContainer: const Color(0xFFDFEAF8),
+          surface: const Color(0xFF191D23),
+          surfaceContainerLowest: const Color(0xFF15181D),
+          surfaceContainerLow: const Color(0xFF20252C),
+          surfaceContainer: const Color(0xFF252B33),
+          surfaceContainerHigh: const Color(0xFF303842),
+          surfaceContainerHighest: const Color(0xFF3A434F),
+          onSurface: const Color(0xFFEDF0F2),
+          onSurfaceVariant: const Color(0xFFBEC7D0),
+          outline: const Color(0xFF9BA7B4),
+          outlineVariant: const Color(0xFF3B444E),
+        )
+      : seed.copyWith(
+          primary: themeSeed,
+          onPrimary: Colors.white,
+          primaryContainer: const Color(0xFFE9EEF5),
+          onPrimaryContainer: const Color(0xFF26374D),
+          surface: const Color(0xFFFFFFFF),
+          surfaceContainerLowest: Colors.white,
+          surfaceContainerLow: const Color(0xFFF7F8FA),
+          surfaceContainer: const Color(0xFFF3F5F7),
+          surfaceContainerHigh: const Color(0xFFE9ECEF),
+          surfaceContainerHighest: const Color(0xFFE0E4E9),
+          onSurface: const Color(0xFF1B1F24),
+          onSurfaceVariant: const Color(0xFF60666E),
+          outline: const Color(0xFF747A82),
+          outlineVariant: const Color(0xFFE2E5E8),
+        );
   final status = dark ? StatusColors.dark : StatusColors.light;
   return ThemeData(
     colorScheme: scheme,
@@ -88,22 +120,24 @@ ThemeData buildTheme(Brightness brightness) {
       foregroundColor: scheme.onSurface,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
+      titleTextStyle: TextStyle(color: scheme.onSurface, fontSize: 16, fontWeight: FontWeight.w600),
       systemOverlayStyle: SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
         statusBarIconBrightness: dark ? Brightness.light : Brightness.dark, // Android
         statusBarBrightness: dark ? Brightness.dark : Brightness.light, // iOS
-        systemNavigationBarColor: scheme.surfaceContainer,
+        systemNavigationBarColor: scheme.surfaceContainerLow,
         systemNavigationBarDividerColor: Colors.transparent,
         systemNavigationBarIconBrightness: dark ? Brightness.light : Brightness.dark,
         systemNavigationBarContrastEnforced: false,
       ),
     ),
     cardTheme: CardThemeData(
-      elevation: dark ? 1 : 0,
-      color: scheme.surfaceContainerLow,
+      elevation: 0,
+      surfaceTintColor: Colors.transparent,
+      color: dark ? scheme.surfaceContainerLow : scheme.surfaceContainerLowest,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: dark ? BorderSide.none : BorderSide(color: scheme.outlineVariant),
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(color: scheme.outlineVariant),
       ),
     ),
     snackBarTheme: SnackBarThemeData(
@@ -112,22 +146,14 @@ ThemeData buildTheme(Brightness brightness) {
       contentTextStyle: TextStyle(color: scheme.onInverseSurface),
       actionTextColor: scheme.inversePrimary,
     ),
-    dialogTheme: DialogThemeData(backgroundColor: scheme.surfaceContainerHigh),
-    navigationBarTheme: NavigationBarThemeData(
-      backgroundColor: scheme.surfaceContainer,
-      indicatorColor: scheme.secondaryContainer,
-      iconTheme: WidgetStateProperty.resolveWith(
-        (states) => IconThemeData(
-          color: states.contains(WidgetState.selected) ? scheme.onSecondaryContainer : scheme.onSurfaceVariant,
-        ),
-      ),
-      labelTextStyle: WidgetStateProperty.resolveWith(
-        (states) => TextStyle(
-          fontSize: 12,
-          fontWeight: states.contains(WidgetState.selected) ? FontWeight.w600 : FontWeight.w500,
-          color: states.contains(WidgetState.selected) ? scheme.onSurface : scheme.onSurfaceVariant,
-        ),
-      ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: scheme.surfaceContainerHigh,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+    ),
+    inputDecorationTheme: InputDecorationThemeData(
+      filled: true,
+      fillColor: scheme.surfaceContainerLowest,
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
     ),
     dividerTheme: DividerThemeData(color: scheme.outlineVariant),
   );

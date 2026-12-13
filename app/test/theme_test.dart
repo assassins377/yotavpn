@@ -10,10 +10,11 @@ import 'package:yotavpn/profiles/secret_store.dart';
 import 'package:yotavpn/ui/app_state.dart';
 import 'package:yotavpn/ui/app_theme.dart';
 
-AppState _state() => AppState(
+AppState _state({bool? isAndroid}) => AppState(
   store: ProfileStore(secrets: MemorySecretStore()),
   core: FakeCoreService(delay: Duration.zero),
   systemProxy: NoopSystemProxy(),
+  isAndroid: isAndroid,
 );
 
 Brightness _appBrightness(WidgetTester tester) => Theme.of(tester.element(find.byType(Scaffold).first)).brightness;
@@ -48,15 +49,16 @@ void main() {
     expect(broken.theme, ThemePreference.system);
   });
 
-  test('light and dark themes share the teal seed and carry status colours', () {
+  test('light and dark themes carry the neutral palette and status colours', () {
     final light = buildTheme(Brightness.light);
     final dark = buildTheme(Brightness.dark);
     expect(light.colorScheme.brightness, Brightness.light);
     expect(dark.colorScheme.brightness, Brightness.dark);
     expect(light.extension<StatusColors>(), isNotNull);
     expect(dark.extension<StatusColors>(), isNotNull);
-    final seeded = ColorScheme.fromSeed(seedColor: themeSeed, brightness: Brightness.light);
-    expect(light.colorScheme.primary, seeded.primary);
+    expect(light.colorScheme.primary, themeSeed);
+    expect(light.colorScheme.surfaceContainer, isNot(light.colorScheme.surface));
+    expect(dark.colorScheme.surfaceContainer, isNot(dark.colorScheme.surface));
   });
 
   double contrast(Color a, Color b) {
@@ -78,23 +80,37 @@ void main() {
     final light = buildTheme(Brightness.light).colorScheme;
     expect(contrast(StatusColors.light.connected, light.surface), greaterThanOrEqualTo(4.5));
     expect(contrast(StatusColors.light.connecting, light.surface), greaterThanOrEqualTo(4.5));
+
+    for (final scheme in [light, buildTheme(Brightness.dark).colorScheme]) {
+      expect(contrast(scheme.primary, scheme.onPrimary), greaterThanOrEqualTo(4.5));
+      expect(contrast(scheme.onSurfaceVariant, scheme.surface), greaterThanOrEqualTo(4.5));
+    }
   });
 
   for (final (pref, expected) in [(ThemePreference.light, Brightness.light), (ThemePreference.dark, Brightness.dark)]) {
-    testWidgets('app builds in ${pref.name} theme and shows all tabs', (tester) async {
+    testWidgets('app builds in ${pref.name} theme and opens the compact navigation', (tester) async {
       final state = _state();
       await state.load();
       await state.updateSettings((s) => s.copyWith(theme: pref));
       await tester.pumpWidget(YotaApp(state: state));
       expect(_appBrightness(tester), expected);
       expect(find.text('Отключено'), findsOneWidget);
-      await tester.tap(find.text('Профили'));
+      await tester.tap(find.byKey(const Key('profile-button')));
       await tester.pumpAndSettle();
       expect(find.text('Вставить'), findsOneWidget);
+      await tester.tap(find.byTooltip('Назад'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Настройки'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Диагностика'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('mode-label')), findsOneWidget);
+      await tester.tap(find.byTooltip('Назад'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Логи'));
       await tester.pumpAndSettle();
       expect(find.text('Логов пока нет'), findsOneWidget);
-      await tester.tap(find.text('Настройки'));
+      await tester.tap(find.byTooltip('Назад'));
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(find.text('Тема оформления'), 300, scrollable: find.byType(Scrollable).last);
       expect(find.text('Тема оформления'), findsOneWidget);
@@ -114,12 +130,60 @@ void main() {
     expect(_appBrightness(tester), Brightness.dark);
   });
 
+  testWidgets('Android keeps the connect action visible on a narrow screen with larger text', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.25;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final state = _state(isAndroid: true);
+    await state.load();
+    await tester.pumpWidget(YotaApp(state: state));
+    await tester.pumpAndSettle();
+    expect(find.byType(NavigationBar), findsNothing);
+    final action = find.byKey(const Key('connect-button'));
+    expect(action.hitTestable(), findsOneWidget);
+    expect(tester.getSize(action), const Size(274, 44));
+    expect(tester.getBottomRight(action).dy, lessThan(640));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('desktop centers the connection panel and retains the current page when resized', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1200, 760);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final state = _state(isAndroid: false);
+    await state.load();
+    await tester.pumpWidget(YotaApp(state: state));
+    await tester.pumpAndSettle();
+    expect(find.byType(NavigationBar), findsNothing);
+    final panel = find.byKey(const Key('connection-panel'));
+    final profile = find.byKey(const Key('profile-button'));
+    final action = find.byKey(const Key('connect-button'));
+    expect(tester.getSize(profile), const Size(300, 42));
+    expect(tester.getSize(action), const Size(300, 42));
+    expect(tester.getBottomRight(find.text('Отключено')).dy, lessThan(tester.getTopLeft(profile).dy));
+    expect(tester.getCenter(panel).dx, closeTo(600, 2));
+
+    await tester.tap(profile);
+    await tester.pumpAndSettle();
+    expect(find.text('Вставить'), findsOneWidget);
+
+    tester.view.physicalSize = const Size(720, 620);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Назад'), findsOneWidget);
+    expect(find.text('Вставить'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('switching theme in settings applies instantly and is saved', (tester) async {
     final state = _state();
     await state.load();
     await state.updateSettings((s) => s.copyWith(theme: ThemePreference.light));
     await tester.pumpWidget(YotaApp(state: state));
-    await tester.tap(find.text('Настройки'));
+    await tester.tap(find.byTooltip('Настройки'));
     await tester.pumpAndSettle();
     expect(_appBrightness(tester), Brightness.light);
     await tester.scrollUntilVisible(find.text('Тёмная'), 300, scrollable: find.byType(Scrollable).last);

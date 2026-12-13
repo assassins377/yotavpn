@@ -25,6 +25,8 @@ class MainActivity : FlutterActivity() {
                     val config = call.argument<String>("config")
                     if (config == null) {
                         result.error("ARG", "config is required", null)
+                    } else if (call.argument<Boolean>("automatic") == true && VpnService.prepare(this) != null) {
+                        result.error("VPN_PERMISSION_REQUIRED", "VPN permission is required", null)
                     } else {
                         YotaVpnService.start(this, config)
                         result.success(null)

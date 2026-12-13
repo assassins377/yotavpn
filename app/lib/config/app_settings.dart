@@ -22,6 +22,7 @@ class AppSettings {
     this.theme = ThemePreference.system,
     this.enableIpv6 = false,
     this.blockQuic = false,
+    this.autoReconnect = true,
     this.hy2UpMbps = 0,
     this.hy2DownMbps = 0,
     this.directAppPaths = const [],
@@ -34,6 +35,9 @@ class AppSettings {
   /// Reject QUIC (UDP/443) so browsers and YouTube fall back to TCP, which is
   /// often faster on top of Hysteria2 / cellular networks.
   final bool blockQuic;
+
+  /// Restore an established connection while the app is running.
+  final bool autoReconnect;
 
   /// Default Hysteria2 bandwidth in Mbit/s (0 = auto/BBR) for profiles whose
   /// link has no upmbps/downmbps.
@@ -57,7 +61,7 @@ class AppSettings {
   final List<String> directAppPaths;
 
   /// True when both would produce the same connection (everything except the
-  /// theme, which applies immediately without reconnecting).
+  /// theme and automatic reconnect, which apply immediately).
   bool sameConnectionAs(AppSettings o) =>
       mode == o.mode &&
       ruDirect == o.ruDirect &&
@@ -86,12 +90,14 @@ class AppSettings {
     ThemePreference? theme,
     bool? enableIpv6,
     bool? blockQuic,
+    bool? autoReconnect,
     int? hy2UpMbps,
     int? hy2DownMbps,
     List<String>? directAppPaths,
   }) => AppSettings(
     enableIpv6: enableIpv6 ?? this.enableIpv6,
     blockQuic: blockQuic ?? this.blockQuic,
+    autoReconnect: autoReconnect ?? this.autoReconnect,
     hy2UpMbps: hy2UpMbps ?? this.hy2UpMbps,
     hy2DownMbps: hy2DownMbps ?? this.hy2DownMbps,
     theme: theme ?? this.theme,
@@ -112,6 +118,7 @@ class AppSettings {
     'theme': theme.name,
     'enableIpv6': enableIpv6,
     'blockQuic': blockQuic,
+    'autoReconnect': autoReconnect,
     'hy2UpMbps': hy2UpMbps,
     'hy2DownMbps': hy2DownMbps,
     if (directAppPaths.isNotEmpty) 'directAppPaths': directAppPaths,
@@ -126,6 +133,7 @@ class AppSettings {
     theme: ThemePreference.values.asNameMap()[j['theme']] ?? ThemePreference.system,
     enableIpv6: j['enableIpv6'] as bool? ?? false,
     blockQuic: j['blockQuic'] as bool? ?? false,
+    autoReconnect: j['autoReconnect'] as bool? ?? true,
     hy2UpMbps: _nonNegative(j['hy2UpMbps']),
     hy2DownMbps: _nonNegative(j['hy2DownMbps']),
     directAppPaths: switch (j['directAppPaths']) {

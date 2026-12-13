@@ -24,10 +24,20 @@ class CoreLogLine {
   }
 }
 
+class VpnPermissionRequired implements Exception {
+  const VpnPermissionRequired();
+
+  @override
+  String toString() => 'Разрешение на VPN отозвано. Подключите VPN вручную.';
+}
+
 /// Platform-independent interface to the sing-box core.
 abstract class CoreService {
   /// Starts the core with a full sing-box JSON config.
   Future<void> start(String configJson);
+
+  /// Restarts an existing session without prompting for system permission.
+  Future<void> reconnect(String configJson) => start(configJson);
   Future<void> stop();
   Stream<CoreStatus> get status;
   Stream<CoreLogLine> get logs;
@@ -50,7 +60,7 @@ CoreStatus parseCoreStatus(String s) {
 }
 
 /// Shared stream plumbing for implementations.
-abstract class CoreServiceBase implements CoreService {
+abstract class CoreServiceBase extends CoreService {
   final _status = StreamController<CoreStatus>.broadcast();
   final _logs = StreamController<CoreLogLine>.broadcast();
   CoreStatus _current = CoreStatus.stopped;

@@ -8,6 +8,7 @@ import 'core/core_factory.dart';
 import 'core/core_service.dart';
 import 'ui/app_state.dart';
 import 'ui/app_theme.dart';
+import 'ui/diagnostics_panel.dart';
 import 'ui/home_screen.dart';
 import 'ui/logs_screen.dart';
 import 'ui/profiles_screen.dart';
@@ -44,7 +45,10 @@ class _YotaHostState extends State<YotaHost> {
   void initState() {
     super.initState();
     _state.init();
-    _lifecycle = AppLifecycleListener(onExitRequested: _onExitRequested);
+    _lifecycle = AppLifecycleListener(
+      onExitRequested: _onExitRequested,
+      onResume: () => unawaited(_state.checkConnection()),
+    );
   }
 
   Future<AppExitResponse> _onExitRequested() async {
@@ -78,7 +82,7 @@ class YotaApp extends StatelessWidget {
       listenable: state,
       // Theme changes apply immediately, without restarting the app.
       builder: (context, _) => MaterialApp(
-        title: 'Yotavpn',
+        title: 'YotaVPN',
         debugShowCheckedModeBanner: false,
         themeMode: themeModeOf(state.settings.theme),
         theme: buildTheme(Brightness.light),
@@ -89,58 +93,119 @@ class YotaApp extends StatelessWidget {
   }
 }
 
-class RootScreen extends StatefulWidget {
+class RootScreen extends StatelessWidget {
   const RootScreen({super.key, required this.state});
   final AppState state;
-  @override
-  State<RootScreen> createState() => _RootScreenState();
-}
 
-class _RootScreenState extends State<RootScreen> {
-  int _tab = 0;
-  static const _titles = ['Yotavpn', 'Профили', 'Логи', 'Настройки', 'Маршруты'];
+  AppBar _header(Widget title, {Widget? leading, List<Widget>? actions}) => AppBar(
+    toolbarHeight: 56,
+    centerTitle: false,
+    title: title,
+    leading: leading,
+    actions: actions,
+    bottom: const PreferredSize(preferredSize: Size.fromHeight(1), child: Divider(height: 1, thickness: 1)),
+  );
 
-  @override
-  Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: widget.state,
-      builder: (context, _) {
-        final s = widget.state;
-        final diagnostics = s.status == CoreStatus.running && s.effectiveSettings.mode == ConnectionMode.tun
-            ? s.diagnostics
-            : null;
-        final pages = [
-          HomeScreen(state: s, onOpenProfiles: () => setState(() => _tab = 1)),
-          ProfilesScreen(state: s),
-          LogsScreen(state: s),
-          SettingsScreen(state: s),
-          if (s.isWindows) RoutesScreen(key: ObjectKey(diagnostics), diagnostics: diagnostics),
-        ];
-        return Scaffold(
-          appBar: AppBar(
-            title: Text(_titles[_tab]),
-            actions: [
-              if (s.status == CoreStatus.running)
-                Padding(
-                  padding: const EdgeInsets.only(right: 16),
-                  child: Icon(Icons.shield, color: StatusColors.of(context).connected, semanticLabel: 'Подключено'),
-                ),
-            ],
+  void _open(BuildContext context, String title, WidgetBuilder page) {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (context) => Scaffold(
+          appBar: _header(
+            Text(title),
+            leading: IconButton(
+              tooltip: 'Назад',
+              onPressed: () => Navigator.of(context).pop(),
+              icon: const BackButtonIcon(),
+            ),
           ),
-          body: pages[_tab],
-          bottomNavigationBar: NavigationBar(
-            selectedIndex: _tab,
-            onDestinationSelected: (i) => setState(() => _tab = i),
-            destinations: [
-              const NavigationDestination(icon: Icon(Icons.power_settings_new), label: 'Главная'),
-              const NavigationDestination(icon: Icon(Icons.list), label: 'Профили'),
-              const NavigationDestination(icon: Icon(Icons.article), label: 'Логи'),
-              const NavigationDestination(icon: Icon(Icons.settings), label: 'Настройки'),
-              if (s.isWindows) const NavigationDestination(icon: Icon(Icons.alt_route), label: 'Маршруты'),
-            ],
+          body: SafeArea(
+            top: false,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 680),
+                child: ListenableBuilder(listenable: state, builder: (context, _) => page(context)),
+              ),
+            ),
           ),
-        );
-      },
+        ),
+      ),
     );
   }
+
+  Widget _settings(BuildContext context) => SettingsScreen(
+    state: state,
+    shortcuts: [
+      ListTile(
+        leading: const Icon(Icons.speed_outlined),
+        title: const Text('Диагностика'),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => _open(context, 'Диагностика', (_) => DiagnosticsScreen(state: state)),
+      ),
+      if (state.isWindows)
+        ListTile(
+          leading: const Icon(Icons.alt_route),
+          title: const Text('Маршруты'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => _open(context, 'Маршруты', (_) {
+            final diagnostics = state.status == CoreStatus.running && state.effectiveSettings.mode == ConnectionMode.tun
+                ? state.diagnostics
+                : null;
+            return RoutesScreen(key: ObjectKey(diagnostics), diagnostics: diagnostics);
+          }),
+        ),
+      ListTile(
+        leading: const Icon(Icons.article_outlined),
+        title: const Text('Логи'),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => _open(context, 'Логи', (_) => LogsScreen(state: state)),
+      ),
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: _header(
+      const _BrandTitle(),
+      actions: [
+        Padding(
+          padding: const EdgeInsets.only(right: 8),
+          child: IconButton(
+            tooltip: 'Настройки',
+            onPressed: () => _open(context, 'Настройки', _settings),
+            icon: const Icon(Icons.settings_outlined, size: 21),
+          ),
+        ),
+      ],
+    ),
+    body: SafeArea(
+      top: false,
+      child: ListenableBuilder(
+        listenable: state,
+        builder: (context, _) => HomeScreen(
+          state: state,
+          onOpenProfiles: () => _open(context, 'Профили', (_) => ProfilesScreen(state: state)),
+        ),
+      ),
+    ),
+  );
+}
+
+class _BrandTitle extends StatelessWidget {
+  const _BrandTitle();
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Image.asset('assets/brand/yotavpn.png', width: 25, height: 25, excludeFromSemantics: true),
+      const SizedBox(width: 9),
+      Flexible(
+        child: Text(
+          'YotaVPN',
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.titleSmall?.copyWith(fontSize: 15, fontWeight: FontWeight.w700),
+        ),
+      ),
+    ],
+  );
 }

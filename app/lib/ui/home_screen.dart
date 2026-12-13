@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' show AppExitType;
 
 import 'package:flutter/services.dart';
@@ -7,7 +8,6 @@ import '../config/app_settings.dart';
 import '../core/core_service.dart';
 import 'app_state.dart';
 import 'app_theme.dart';
-import 'diagnostics_panel.dart';
 
 String statusLabel(CoreStatus s) => switch (s) {
   CoreStatus.stopped => 'Отключено',
@@ -17,128 +17,178 @@ String statusLabel(CoreStatus s) => switch (s) {
   CoreStatus.error => 'Ошибка',
 };
 
-String modeLabel(ConnectionMode m) => m == ConnectionMode.tun ? 'TUN' : 'системный прокси';
-
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key, required this.state, required this.onOpenProfiles});
+
   final AppState state;
   final VoidCallback onOpenProfiles;
 
   @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final wide = !state.isAndroid && constraints.maxWidth >= 600;
+      final top = wide ? 16.0 : (constraints.maxHeight * .19).clamp(24.0, 112.0);
+      final bottom = wide ? 44.0 : 28.0;
+      return SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(18, top, 18, bottom),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: math.max(0, constraints.maxHeight - top - bottom)),
+          child: Align(
+            alignment: wide ? Alignment.center : Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: wide ? 300 : 274),
+              child: _ConnectionControls(state: state, wide: wide, onOpenProfiles: onOpenProfiles),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
+
+class _ConnectionControls extends StatelessWidget {
+  const _ConnectionControls({required this.state, required this.wide, required this.onOpenProfiles});
+
+  final AppState state;
+  final bool wide;
+  final VoidCallback onOpenProfiles;
+
+  @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    // While connected this is the profile the connection was STARTED with.
-    final p = state.effectiveProfile;
-    final detour = p == null ? null : state.effectiveDetourOf(p);
-    final running = state.status == CoreStatus.running;
-    final diagnostics = state.diagnostics;
-    final busy = state.status == CoreStatus.starting || state.status == CoreStatus.stopping;
-    final st = StatusColors.of(context);
-    final (color, onColor) = running
-        ? (st.connected, st.onConnected)
-        : state.status == CoreStatus.error
-        ? (st.error, st.onError)
-        : busy
-        ? (st.connecting, st.onConnecting)
-        : (st.idle, st.onIdle);
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox(
-              width: 180,
-              height: 180,
-              child: FilledButton(
-                key: const Key('connect-button'),
-                style: FilledButton.styleFrom(
-                  shape: const CircleBorder(),
-                  backgroundColor: color,
-                  foregroundColor: onColor,
-                  disabledBackgroundColor: color,
-                  disabledForegroundColor: onColor,
-                  elevation: 2,
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final statusColors = StatusColors.of(context);
+    final status = state.status;
+    final reconnecting = state.reconnecting;
+    final profile = state.effectiveProfile;
+    final running = status == CoreStatus.running;
+    final busy = status == CoreStatus.starting || status == CoreStatus.stopping;
+    final minSize = Size(0, wide ? 42 : 44);
+    final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(9));
+    final indicator = switch (status) {
+      CoreStatus.running => statusColors.connected,
+      CoreStatus.starting || CoreStatus.stopping => statusColors.connecting,
+      CoreStatus.error => statusColors.error,
+      CoreStatus.stopped => scheme.outline,
+    };
+
+    return Column(
+      key: const Key('connection-panel'),
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          header: true,
+          liveRegion: true,
+          child: Wrap(
+            spacing: 9,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            alignment: WrapAlignment.center,
+            children: [
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: reconnecting ? statusColors.connecting : indicator,
+                  shape: BoxShape.circle,
                 ),
-                onPressed: busy || state.restartingElevated ? null : state.toggle,
-                child: busy
-                    ? const CircularProgressIndicator()
-                    : Icon(Icons.power_settings_new, size: 72, color: onColor),
+                child: const SizedBox.square(dimension: 9),
               ),
-            ),
-            const SizedBox(height: 24),
-            Text(
-              statusLabel(state.status),
-              style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                color: running
-                    ? st.connected
-                    : state.status == CoreStatus.error
-                    ? scheme.error
-                    : busy
-                    ? st.connecting
-                    : scheme.onSurface,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            if (state.lastError != null) ...[
-              const SizedBox(height: 8),
               Text(
-                state.lastError!,
-                style: TextStyle(color: scheme.error),
+                reconnecting ? 'Переподключение…' : statusLabel(status),
                 textAlign: TextAlign.center,
+                style: theme.textTheme.headlineMedium?.copyWith(
+                  fontSize: wide ? 31 : 28,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -1,
+                  height: 1.17,
+                ),
               ),
             ],
-            if (state.needsWindowsElevation && state.settings.mode == ConnectionMode.tun)
-              TextButton(
-                onPressed: state.restartingElevated
-                    ? null
-                    : () async {
-                        if (await state.restartAsAdministrator()) {
-                          await ServicesBinding.instance.exitApplication(AppExitType.cancelable);
-                        }
-                      },
-                child: const Text('Перезапустить от имени администратора'),
-              ),
-            const SizedBox(height: 24),
-            Card(
-              child: ListTile(
-                leading: const Icon(Icons.dns),
-                title: Text(p?.name ?? 'Профиль не выбран'),
-                subtitle: Text(
-                  p == null
-                      ? 'Добавьте ссылку vless:// или hy2://'
-                      : [
-                          '${p.protocolLabel} • ${p.displayAddress}',
-                          if (detour != null) 'через ${detour.name}',
-                        ].join(' • '),
-                ),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: onOpenProfiles,
-              ),
-            ),
-            const SizedBox(height: 8),
-            // While connected this shows what the connection was STARTED with, not
-            // the (possibly already changed) setting.
-            Text(
-              'Режим: ${modeLabel(state.effectiveSettings.mode)}'
-              '${state.effectiveSettings.ruDirect ? ' • РФ напрямую' : ''}',
-              key: const Key('mode-label'),
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            if (state.reconnectNote != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(
-                  state.reconnectNote!,
-                  key: const Key('reconnect-note'),
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.tertiary),
-                  textAlign: TextAlign.center,
-                ),
-              ),
-            if (running && diagnostics != null) DiagnosticsPanel(key: ObjectKey(diagnostics), diagnostics: diagnostics),
-          ],
+          ),
         ),
-      ),
+        SizedBox(height: wide ? 21 : 18),
+        OutlinedButton(
+          key: const Key('profile-button'),
+          onPressed: onOpenProfiles,
+          style: OutlinedButton.styleFrom(
+            minimumSize: minSize,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+            shape: shape,
+            side: BorderSide(color: scheme.outlineVariant),
+            foregroundColor: scheme.onSurface,
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.dns_outlined, size: 17, color: scheme.onSurfaceVariant),
+              const SizedBox(width: 9),
+              Expanded(child: Text(profile?.name ?? 'Профиль не выбран', maxLines: 1, overflow: TextOverflow.ellipsis)),
+              if (profile != null) ...[
+                const SizedBox(width: 6),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 86),
+                  child: Text(
+                    profile.protocolLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                ),
+              ],
+              const SizedBox(width: 6),
+              Icon(Icons.chevron_right, size: 16, color: scheme.onSurfaceVariant),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        FilledButton(
+          key: const Key('connect-button'),
+          onPressed: (busy && !reconnecting) || state.restartingElevated ? null : state.toggle,
+          style: FilledButton.styleFrom(
+            minimumSize: minSize,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            shape: shape,
+            side: running ? BorderSide(color: scheme.outlineVariant) : null,
+            backgroundColor: running ? scheme.surface : scheme.primary,
+            foregroundColor: running ? scheme.onSurface : scheme.onPrimary,
+          ),
+          child: Text(
+            reconnecting
+                ? 'Отменить'
+                : switch (status) {
+                    CoreStatus.running => 'Отключить',
+                    CoreStatus.starting => 'Подключаем…',
+                    CoreStatus.stopping => 'Отключаем…',
+                    CoreStatus.stopped || CoreStatus.error => 'Подключить',
+                  },
+            textAlign: TextAlign.center,
+          ),
+        ),
+        if (state.reconnectNote case final note?) ...[
+          const SizedBox(height: 8),
+          Text(
+            note,
+            key: const Key('reconnect-note'),
+            style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+          ),
+        ],
+        if (state.lastError case final error? when !reconnecting) ...[
+          const SizedBox(height: 10),
+          Text(error, style: theme.textTheme.bodySmall?.copyWith(color: scheme.error)),
+        ],
+        if (state.needsWindowsElevation && state.settings.mode == ConnectionMode.tun)
+          TextButton(
+            onPressed: state.restartingElevated
+                ? null
+                : () async {
+                    if (await state.restartAsAdministrator()) {
+                      await ServicesBinding.instance.exitApplication(AppExitType.cancelable);
+                    }
+                  },
+            child: const Text('Перезапустить от имени администратора', textAlign: TextAlign.center),
+          ),
+      ],
     );
   }
 }
