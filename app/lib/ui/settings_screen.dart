@@ -4,14 +4,25 @@ import 'package:material_ui/material_ui.dart';
 import '../config/app_settings.dart';
 import '../config/config_generator.dart';
 import 'app_state.dart';
+import 'running_apps_dialog.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key, required this.state});
   final AppState state;
 
-  Future<void> _pickExecutable(BuildContext context) async {
+  static const _windows = MethodChannel('io.yotavpn/windows');
+
+  Future<void> _pickExecutable(BuildContext context, {bool running = false}) async {
     try {
-      final path = await const MethodChannel('io.yotavpn/windows').invokeMethod<String>('pickExecutable');
+      final path = await (running
+          ? showDialog<String>(
+              context: context,
+              builder: (context) => RunningAppsDialog(
+                selected: state.settings.directAppPaths,
+                loadPaths: () async => await _windows.invokeListMethod<String>('listRunningExecutables') ?? [],
+              ),
+            )
+          : _windows.invokeMethod<String>('pickExecutable'));
       if (path == null || !context.mounted) return;
       if (!isWindowsExecutablePath(path)) {
         throw const FormatException('Требуется файл .exe');
@@ -79,6 +90,17 @@ class SettingsScreen extends StatelessWidget {
               tooltip: 'Добавить .exe',
               onPressed: locked ? null : () => _pickExecutable(context),
               icon: const Icon(Icons.add),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                onPressed: locked ? null : () => _pickExecutable(context, running: true),
+                icon: const Icon(Icons.apps),
+                label: const Text('Выбрать запущенное приложение'),
+              ),
             ),
           ),
           for (final path in s.directAppPaths)

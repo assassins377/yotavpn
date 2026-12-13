@@ -72,6 +72,7 @@ class ConfigGenerator {
     final route = <String, dynamic>{
       'rules': routeRules,
       'final': 'proxy',
+      if (windows && !android && settings.mode == ConnectionMode.tun) 'find_process': true,
       'auto_detect_interface': true,
       'default_domain_resolver': 'dns-local',
     };

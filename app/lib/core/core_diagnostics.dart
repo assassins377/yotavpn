@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'routed_connection.dart';
+
 typedef TrafficSample = ({int upload, int download});
 
 /// The API belongs to one running core. A new token is used for every start.
@@ -50,6 +52,17 @@ class CoreDiagnostics {
       final response = await _get(client, '/proxies/proxy/delay', {'url': probeUrl, 'timeout': '8000'});
       final body = await utf8.decoder.bind(response).join().timeout(const Duration(seconds: 3));
       return (jsonDecode(body) as Map<String, dynamic>)['delay'] as int;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<List<RoutedConnection>> connections() async {
+    final client = _client();
+    try {
+      final response = await _get(client, '/connections');
+      final body = await utf8.decoder.bind(response).join().timeout(const Duration(seconds: 3));
+      return RoutedConnection.decodeSnapshot(body);
     } finally {
       client.close(force: true);
     }

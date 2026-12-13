@@ -42,6 +42,9 @@ void main() {
     expect(direct['outbound'], 'direct');
     expect(rules.indexOf(direct), lessThan(rules.indexWhere((rule) => rule['protocol'] == 'quic')));
     expect(route['final'], 'proxy');
+    expect(route['find_process'], isTrue);
+    final windowsWithoutExceptions = const ConfigGenerator(windows: true).generate(profile, const AppSettings());
+    expect((windowsWithoutExceptions['route'] as Map)['find_process'], isTrue);
 
     for (final (generator, config) in [
       (const ConfigGenerator(windows: true), settings.copyWith(mode: ConnectionMode.systemProxy)),
@@ -49,6 +52,7 @@ void main() {
       (const ConfigGenerator(), settings),
     ]) {
       final routes = generator.generate(profile, config)['route'] as Map;
+      expect(routes.containsKey('find_process'), isFalse);
       expect((routes['rules'] as List).cast<Map>().any((rule) => rule.containsKey('process_path_regex')), isFalse);
     }
   });
