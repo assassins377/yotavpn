@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:phosphor_icons/phosphor_icons.dart' show PhosphorIconsRegular;
 
 import '../config/app_settings.dart';
 
@@ -43,7 +44,10 @@ class _RunningAppsDialogState extends State<RunningAppsDialog> {
           children: [
             TextField(
               autofocus: true,
-              decoration: const InputDecoration(prefixIcon: Icon(Icons.search), labelText: 'Поиск по имени или пути'),
+              decoration: const InputDecoration(
+                prefixIcon: Icon(PhosphorIconsRegular.magnifyingGlass),
+                labelText: 'Поиск по имени или пути',
+              ),
               onChanged: (value) => setState(() => _filter = value.trim().toLowerCase()),
             ),
             const SizedBox(height: 8),

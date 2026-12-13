@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:phosphor_icons/phosphor_icons.dart' show PhosphorIconsRegular;
 
 import '../core/core_service.dart';
 import 'app_state.dart';
@@ -47,14 +48,14 @@ class LogsScreen extends StatelessWidget {
             heroTag: 'copy-logs',
             onPressed: logs.isEmpty ? null : () => _copy(context),
             tooltip: 'Скопировать логи',
-            child: const Icon(Icons.copy),
+            child: const Icon(PhosphorIconsRegular.copy),
           ),
           const SizedBox(height: 8),
           FloatingActionButton.small(
             heroTag: 'clear-logs',
             onPressed: state.clearLogs,
             tooltip: 'Очистить',
-            child: const Icon(Icons.delete_sweep),
+            child: const Icon(PhosphorIconsRegular.trash),
           ),
         ],
       ),

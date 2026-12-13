@@ -3,6 +3,7 @@ import 'dart:ui' show AppExitType;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:phosphor_icons/phosphor_icons.dart' show PhosphorIconsRegular;
 
 import '../config/app_settings.dart';
 import '../core/core_service.dart';
@@ -131,7 +132,7 @@ class _ConnectionControls extends StatelessWidget {
           ),
           child: Row(
             children: [
-              Icon(Icons.dns_outlined, size: 17, color: scheme.onSurfaceVariant),
+              Icon(PhosphorIconsRegular.hardDrives, size: 17, color: scheme.onSurfaceVariant),
               const SizedBox(width: 9),
               Expanded(
                 child: Text(
@@ -153,7 +154,7 @@ class _ConnectionControls extends StatelessWidget {
                 ),
               ],
               const SizedBox(width: 6),
-              Icon(Icons.chevron_right, size: 16, color: scheme.onSurfaceVariant),
+              Icon(PhosphorIconsRegular.caretRight, size: 16, color: scheme.onSurfaceVariant),
             ],
           ),
         ),
@@ -227,17 +228,28 @@ class _ConnectionDetailsState extends State<_ConnectionDetails> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final style = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    final color = theme.colorScheme.onSurfaceVariant;
+    final style = theme.textTheme.bodySmall?.copyWith(color: color);
     final delay = widget.delayMs;
+
+    Widget metric(IconData icon, String label) => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 15, color: color),
+        const SizedBox(width: 4),
+        Flexible(child: Text(label, style: style)),
+      ],
+    );
+
     return Wrap(
       alignment: WrapAlignment.center,
       spacing: 12,
       runSpacing: 4,
       children: [
-        Text(delay == null ? 'Пинг —' : 'Пинг $delay мс', style: style),
+        metric(PhosphorIconsRegular.gauge, delay == null ? 'Пинг —' : 'Пинг $delay мс'),
         FutureBuilder<String?>(
           future: _ip,
-          builder: (context, snapshot) => Text('IP ${snapshot.data ?? '***'}', style: style),
+          builder: (context, snapshot) => metric(PhosphorIconsRegular.globeSimple, 'IP ${snapshot.data ?? '***'}'),
         ),
       ],
     );

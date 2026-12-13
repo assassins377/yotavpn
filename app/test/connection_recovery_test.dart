@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:phosphor_icons/phosphor_icons.dart' show PhosphorIconsRegular;
 import 'package:yotavpn/config/app_settings.dart';
 import 'package:yotavpn/core/core_diagnostics.dart';
 import 'package:yotavpn/core/core_service.dart';
@@ -209,6 +210,8 @@ void main() {
     final ping = find.text('Пинг 37 мс');
     expect(status, findsOneWidget);
     expect(ping, findsOneWidget);
+    expect(find.byIcon(PhosphorIconsRegular.gauge), findsOneWidget);
+    expect(find.byIcon(PhosphorIconsRegular.globeSimple), findsOneWidget);
     expect(tester.getTopLeft(ping).dy, greaterThan(tester.getBottomLeft(status).dy));
     expect(find.text('IP 203.0.***.***'), findsOneWidget);
     expect(find.textContaining('203.0.113.25'), findsNothing);

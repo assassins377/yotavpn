@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:phosphor_icons/phosphor_icons.dart' show PhosphorIconsRegular;
 
 import '../profiles/subscription.dart';
 import 'app_state.dart';
@@ -91,12 +92,12 @@ class SubscriptionsScreen extends StatelessWidget {
                                   onPressed: state.updatingSubscriptions.contains(source.id)
                                       ? null
                                       : () => state.refreshSubscription(source.id),
-                                  icon: const Icon(Icons.refresh),
+                                  icon: const Icon(PhosphorIconsRegular.arrowClockwise),
                                 ),
                                 IconButton(
                                   tooltip: 'Удалить подписку',
                                   onPressed: () => _delete(context, source),
-                                  icon: const Icon(Icons.delete_outline),
+                                  icon: const Icon(PhosphorIconsRegular.trash),
                                 ),
                               ],
                             ),
@@ -115,7 +116,7 @@ class SubscriptionsScreen extends StatelessWidget {
               ),
         floatingActionButton: FloatingActionButton.extended(
           onPressed: locked ? null : () => _add(context),
-          icon: const Icon(Icons.add),
+          icon: const Icon(PhosphorIconsRegular.plus),
           label: const Text('Подписка'),
         ),
       );

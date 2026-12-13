@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:phosphor_icons/phosphor_icons.dart' show PhosphorIconsRegular;
 
 import '../config/app_settings.dart';
 
@@ -113,6 +114,14 @@ ThemeData buildTheme(Brightness brightness) {
   return ThemeData(
     colorScheme: scheme,
     useMaterial3: true,
+    actionIconTheme: ActionIconThemeData(
+      backButtonIconBuilder: (context) => Icon(
+        Directionality.of(context) == TextDirection.rtl
+            ? PhosphorIconsRegular.arrowRight
+            : PhosphorIconsRegular.arrowLeft,
+      ),
+      closeButtonIconBuilder: (_) => const Icon(PhosphorIconsRegular.x),
+    ),
     extensions: [status],
     scaffoldBackgroundColor: scheme.surface,
     appBarTheme: AppBarTheme(

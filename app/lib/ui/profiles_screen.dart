@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:phosphor_icons/phosphor_icons.dart' show PhosphorIconsRegular;
 import 'package:flutter/services.dart';
 
 import '../profiles/link_parser.dart';
@@ -134,7 +135,7 @@ class ProfilesScreen extends StatelessWidget {
           Align(
             alignment: Alignment.centerLeft,
             child: TextButton.icon(
-              icon: const Icon(Icons.rss_feed),
+              icon: const Icon(PhosphorIconsRegular.rssSimple),
               label: const Text('Подписки'),
               onPressed: () =>
                   Navigator.of(context)
@@ -152,13 +153,13 @@ class ProfilesScreen extends StatelessWidget {
             heroTag: 'manual',
             onPressed: loading ? null : () => _manual(context),
             tooltip: 'Ввести вручную',
-            child: const Icon(Icons.edit),
+            child: const Icon(PhosphorIconsRegular.pencilSimple),
           ),
           const SizedBox(height: 12),
           FloatingActionButton.extended(
             heroTag: 'paste',
             onPressed: loading ? null : () => _paste(context),
-            icon: const Icon(Icons.content_paste),
+            icon: const Icon(PhosphorIconsRegular.clipboardText),
             label: const Text('Вставить'),
           ),
         ],
@@ -180,7 +181,7 @@ class ProfilesScreen extends StatelessWidget {
       children: [
         for (final p in state.profiles)
           ListTile(
-            leading: Icon(p.id == state.selected?.id ? Icons.radio_button_checked : Icons.radio_button_off),
+            leading: Icon(p.id == state.selected?.id ? PhosphorIconsRegular.radioButton : PhosphorIconsRegular.circle),
             title: Text(p.name),
             subtitle: Text(
               [
@@ -193,6 +194,7 @@ class ProfilesScreen extends StatelessWidget {
             ),
             onTap: () => _guarded(context, state.select(p.id)),
             trailing: PopupMenuButton<String>(
+              icon: const Icon(PhosphorIconsRegular.dotsThreeVertical),
               onSelected: (v) {
                 if (v == 'delete') _guarded(context, state.deleteProfile(p.id));
                 if (v == 'detour') _chooseDetour(context, p.id);
@@ -225,7 +227,7 @@ class _LoadErrorBanner extends StatelessWidget {
         padding: const EdgeInsets.all(12),
         child: Row(
           children: [
-            Icon(Icons.error_outline, color: scheme.onErrorContainer),
+            Icon(PhosphorIconsRegular.warningCircle, color: scheme.onErrorContainer),
             const SizedBox(width: 12),
             Expanded(
               child: Text(
@@ -256,7 +258,7 @@ class _StorageWarningBanner extends StatelessWidget {
         padding: const EdgeInsets.all(12),
         child: Row(
           children: [
-            Icon(Icons.warning_amber, color: scheme.onErrorContainer),
+            Icon(PhosphorIconsRegular.warning, color: scheme.onErrorContainer),
             const SizedBox(width: 12),
             Expanded(
               child: Text(
