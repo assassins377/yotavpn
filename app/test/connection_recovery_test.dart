@@ -49,6 +49,11 @@ class _Core extends CoreServiceBase {
   Future<String> version() async => 'test';
 }
 
+class _DashboardDiagnostics extends CoreDiagnostics {
+  @override
+  Stream<TrafficSample> traffic() => Stream.value((upload: 1000000, download: 4000000));
+}
+
 class _Store extends ProfileStore {
   _Store({required bool android})
     : settings = AppSettings(mode: android ? ConnectionMode.tun : ConnectionMode.systemProxy),
@@ -199,19 +204,21 @@ void main() {
         ),
       ),
     );
-    expect(find.textContaining('Пинг'), findsNothing);
+    expect(find.text('37 мс'), findsNothing);
     expect(find.text('IP 203.0.***.***'), findsNothing);
 
     await state.connect();
+    state.diagnostics = _DashboardDiagnostics();
     await tester.pump();
     await tester.pump(const Duration(seconds: 5));
     await tester.pump();
     final status = find.text('Подключено');
-    final ping = find.text('Пинг 37 мс');
+    final ping = find.text('37 мс');
     expect(status, findsOneWidget);
     expect(ping, findsOneWidget);
-    expect(find.byIcon(PhosphorIconsRegular.gauge), findsOneWidget);
     expect(find.byIcon(PhosphorIconsRegular.globeSimple), findsOneWidget);
+    expect(find.text('32,0 Мбит/с'), findsOneWidget);
+    expect(find.text('8,0 Мбит/с'), findsOneWidget);
     expect(tester.getTopLeft(ping).dy, greaterThan(tester.getBottomLeft(status).dy));
     expect(find.text('IP 203.0.***.***'), findsOneWidget);
     expect(find.textContaining('203.0.113.25'), findsNothing);
@@ -220,18 +227,21 @@ void main() {
     delay = 59;
     await tester.pump(const Duration(seconds: 45));
     await tester.pump();
-    expect(find.text('Пинг 59 мс'), findsOneWidget);
+    expect(find.text('59 мс'), findsOneWidget);
     expect(find.text('IP 203.0.***.***'), findsOneWidget);
 
     delay = null;
     await tester.pump(const Duration(seconds: 45));
     await tester.pump();
-    expect(find.text('Пинг —'), findsOneWidget);
+    final emptyPing = find.descendant(of: find.byKey(const Key('ping-metric')), matching: find.text('—'));
+    expect(emptyPing, findsOneWidget);
     expect(core.retries, 0);
     expect(tester.takeException(), isNull);
     await state.disconnect();
     await tester.pump();
-    expect(find.textContaining('Пинг'), findsNothing);
+    expect(emptyPing, findsOneWidget);
+    expect(find.text('32,0 Мбит/с'), findsNothing);
+    expect(find.text('IP 203.0.***.***'), findsNothing);
     expect(state.connectionDelayMs, isNull);
   });
 

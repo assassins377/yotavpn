@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show Key;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:yotavpn/core/fake_core_service.dart';
@@ -18,8 +19,8 @@ void main() {
     await state.load();
     await tester.pumpWidget(YotaApp(state: state));
     expect(find.text('Отключено'), findsOneWidget);
-    expect(find.text('Профиль не выбран'), findsOneWidget);
-    await tester.tap(find.byTooltip('Настройки'));
+    expect(find.text('Выбрать профиль'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('nav-settings')));
     await tester.pumpAndSettle();
     expect(find.text('Российские сайты напрямую'), findsOneWidget);
   });

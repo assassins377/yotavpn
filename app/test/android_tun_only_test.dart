@@ -136,7 +136,7 @@ void main() {
     Future<void> openSettings(WidgetTester tester, AppState state) async {
       await tester.pumpWidget(YotaApp(state: state));
       expect(find.byKey(const Key('reconnect-note')), findsNothing);
-      await tester.tap(find.byTooltip('Настройки'));
+      await tester.tap(find.byKey(const Key('nav-settings')));
       await tester.pumpAndSettle();
     }
 

@@ -121,7 +121,7 @@ void main() {
     );
     await state.load();
     await tester.pumpWidget(YotaApp(state: state));
-    await tester.tap(find.byTooltip('Настройки'));
+    await tester.tap(find.byKey(const Key('nav-settings')));
     await tester.pumpAndSettle();
     final scroll = find.byType(Scrollable).last;
     final ipv6 = find.byKey(const Key('ipv6-switch'));

@@ -7,11 +7,13 @@ import 'package:phosphor_icons/phosphor_icons.dart' show PhosphorIconsRegular;
 import 'config/app_settings.dart';
 import 'core/core_factory.dart';
 import 'core/core_service.dart';
+import 'profiles/profile.dart';
 import 'ui/app_state.dart';
 import 'ui/app_theme.dart';
 import 'ui/diagnostics_panel.dart';
 import 'ui/home_screen.dart';
 import 'ui/logs_screen.dart';
+import 'ui/profile_picker_sheet.dart';
 import 'ui/profiles_screen.dart';
 import 'ui/routes_screen.dart';
 import 'ui/settings_screen.dart';
@@ -94,16 +96,68 @@ class YotaApp extends StatelessWidget {
   }
 }
 
-class RootScreen extends StatelessWidget {
+enum _Section {
+  protection('Защита', 'YotaVPN', PhosphorIconsRegular.shield),
+  profiles('Серверы', 'Профили', PhosphorIconsRegular.globeSimple),
+  traffic('Трафик', 'Диагностика', PhosphorIconsRegular.chartBar),
+  settings('Настройки', 'Настройки', PhosphorIconsRegular.slidersHorizontal);
+
+  const _Section(this.label, this.title, this.icon);
+
+  final String label;
+  final String title;
+  final IconData icon;
+}
+
+class RootScreen extends StatefulWidget {
   const RootScreen({super.key, required this.state});
   final AppState state;
 
-  AppBar _header(Widget title, {Widget? leading, List<Widget>? actions}) => AppBar(
+  @override
+  State<RootScreen> createState() => _RootScreenState();
+}
+
+class _RootScreenState extends State<RootScreen> {
+  AppState get state => widget.state;
+  _Section _section = _Section.protection;
+
+  void _selectSection(_Section section) {
+    if (_section != section) setState(() => _section = section);
+  }
+
+  Future<void> _pickProfile() async {
+    if (state.profiles.isEmpty || state.hasProfilesLoadError) {
+      _selectSection(_Section.profiles);
+      return;
+    }
+    final profile = await showModalBottomSheet<Profile>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      useSafeArea: true,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      constraints: const BoxConstraints(maxWidth: 460),
+      builder: (context) => ProfilePickerSheet(
+        state: state,
+        onManage: () {
+          Navigator.of(context).pop();
+          _selectSection(_Section.profiles);
+        },
+      ),
+    );
+    if (!mounted || profile == null) return;
+    try {
+      await state.select(profile.id);
+    } on ProfilesUnavailableException catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
+    }
+  }
+
+  AppBar _header(Widget title, {Widget? leading}) => AppBar(
     toolbarHeight: 56,
     centerTitle: false,
     title: title,
     leading: leading,
-    actions: actions,
     bottom: const PreferredSize(preferredSize: Size.fromHeight(1), child: Divider(height: 1, thickness: 1)),
   );
 
@@ -164,31 +218,74 @@ class RootScreen extends StatelessWidget {
   );
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: _header(
-      const _BrandTitle(),
-      actions: [
-        Padding(
-          padding: const EdgeInsets.only(right: 8),
-          child: IconButton(
-            tooltip: 'Настройки',
-            onPressed: () => _open(context, 'Настройки', _settings),
-            icon: const Icon(PhosphorIconsRegular.gear, size: 21),
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final home = _section == _Section.protection;
+    return PopScope(
+      canPop: home,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _selectSection(_Section.protection);
+      },
+      child: Scaffold(
+        appBar: _header(
+          home ? const _BrandTitle() : Text(_section.title),
+          leading: home
+              ? null
+              : IconButton(
+                  tooltip: 'Назад',
+                  onPressed: () => _selectSection(_Section.protection),
+                  icon: const BackButtonIcon(),
+                ),
+        ),
+        body: SafeArea(
+          top: false,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 680),
+              child: ListenableBuilder(
+                listenable: state,
+                builder: (context, _) => switch (_section) {
+                  _Section.protection => HomeScreen(state: state, onOpenProfiles: _pickProfile),
+                  _Section.profiles => ProfilesScreen(state: state),
+                  _Section.traffic => DiagnosticsScreen(state: state),
+                  _Section.settings => _settings(context),
+                },
+              ),
+            ),
           ),
         ),
-      ],
-    ),
-    body: SafeArea(
-      top: false,
-      child: ListenableBuilder(
-        listenable: state,
-        builder: (context, _) => HomeScreen(
-          state: state,
-          onOpenProfiles: () => _open(context, 'Профили', (_) => ProfilesScreen(state: state)),
+        bottomNavigationBar: Material(
+          color: scheme.surface,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Divider(height: 1, thickness: 1),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 600),
+                child: NavigationBar(
+                  height: 60,
+                  backgroundColor: scheme.surface,
+                  indicatorColor: connectionAccent.withValues(alpha: .12),
+                  selectedIndex: _section.index,
+                  onDestinationSelected: (index) => _selectSection(_Section.values[index]),
+                  destinations: [
+                    for (final section in _Section.values)
+                      NavigationDestination(
+                        key: ValueKey('nav-${section.name}'),
+                        label: section.label,
+                        tooltip: section.label,
+                        icon: Icon(section.icon, size: 20),
+                        selectedIcon: Icon(section.icon, size: 20, color: connectionAccent),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _BrandTitle extends StatelessWidget {

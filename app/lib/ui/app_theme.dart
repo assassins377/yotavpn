@@ -5,6 +5,7 @@ import 'package:phosphor_icons/phosphor_icons.dart' show PhosphorIconsRegular;
 import '../config/app_settings.dart';
 
 const themeSeed = Color(0xFF222A34);
+const connectionAccent = Color(0xFFC65A38);
 
 ThemeMode themeModeOf(ThemePreference p) => switch (p) {
   ThemePreference.system => ThemeMode.system,
@@ -124,6 +125,7 @@ ThemeData buildTheme(Brightness brightness) {
     ),
     extensions: [status],
     scaffoldBackgroundColor: scheme.surface,
+    navigationBarTheme: const NavigationBarThemeData(labelTextStyle: WidgetStatePropertyAll(TextStyle(fontSize: 11))),
     appBarTheme: AppBarTheme(
       backgroundColor: scheme.surface,
       foregroundColor: scheme.onSurface,

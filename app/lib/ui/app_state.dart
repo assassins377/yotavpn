@@ -101,8 +101,12 @@ class AppState extends ChangeNotifier {
       status != CoreStatus.stopping &&
       selected != null;
 
-  Future<ProfileCheckResult> checkSelectedProfile() {
-    final profile = selected;
+  Future<ProfileCheckResult> checkSelectedProfile() => _checkProfile(selected);
+
+  Future<ProfileCheckResult> checkProfileById(String id) =>
+      _checkProfile(profiles.where((profile) => profile.id == id).firstOrNull);
+
+  Future<ProfileCheckResult> _checkProfile(Profile? profile) {
     if (!canCheckProfile || profile == null) throw StateError('Выберите профиль и отключите VPN.');
     return checkProfile(
       profile,

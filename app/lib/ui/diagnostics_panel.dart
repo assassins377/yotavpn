@@ -7,6 +7,7 @@ import '../core/core_diagnostics.dart';
 import '../core/core_service.dart';
 import '../core/profile_check.dart';
 import 'app_state.dart';
+import 'profile_comparison_dialog.dart';
 
 class DiagnosticsScreen extends StatelessWidget {
   const DiagnosticsScreen({super.key, required this.state});
@@ -87,9 +88,29 @@ class _ProfileCheckPanelState extends State<_ProfileCheckPanel> {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      FilledButton(
-        onPressed: _checking ? null : _check,
-        child: Text(_checking ? 'Проверяем профиль…' : 'Проверить профиль'),
+      Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        children: [
+          FilledButton(
+            onPressed: _checking ? null : _check,
+            child: Text(_checking ? 'Проверяем профиль…' : 'Проверить профиль'),
+          ),
+          if (widget.state.profiles.length > 1)
+            TextButton.icon(
+              onPressed: _checking
+                  ? null
+                  : () {
+                      final state = widget.state;
+                      showDialog<void>(
+                        context: context,
+                        builder: (_) => ProfileComparisonDialog(state: state),
+                      );
+                    },
+              icon: const Icon(PhosphorIconsRegular.listChecks),
+              label: const Text('Сравнить профили'),
+            ),
+        ],
       ),
       if (_result case final result?) ...[
         const SizedBox(height: 8),
