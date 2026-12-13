@@ -1,13 +1,15 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:yotavpn/config/app_settings.dart';
 import 'package:yotavpn/core/core_diagnostics.dart';
 import 'package:yotavpn/core/core_service.dart';
 import 'package:yotavpn/platform/system_proxy.dart';
+import 'package:yotavpn/profiles/link_parser.dart';
+import 'package:yotavpn/profiles/profile.dart';
 import 'package:yotavpn/profiles/profile_store.dart';
 import 'package:yotavpn/profiles/secret_store.dart';
+import 'package:yotavpn/profiles/subscription.dart';
 import 'package:yotavpn/ui/app_state.dart';
 
 import 'support.dart';
@@ -44,15 +46,38 @@ class _Core extends CoreServiceBase {
   Future<String> version() async => 'test';
 }
 
-Future<AppState> _ready(
-  WidgetTester tester,
-  _Core core, {
-  bool android = false,
-  Future<int> Function(CoreDiagnostics)? measure,
-}) async {
+class _Store extends ProfileStore {
+  _Store({required bool android})
+    : settings = AppSettings(mode: android ? ConnectionMode.tun : ConnectionMode.systemProxy),
+      super(secrets: MemorySecretStore());
+
+  final profiles = [parseLink(linkA), parseLink(linkB)];
+  AppSettings settings;
+  String? selectedId;
+
+  @override
+  Future<List<Profile>> loadProfiles() async => profiles;
+
+  @override
+  Future<List<ProfileSubscription>> loadSubscriptions() async => [];
+
+  @override
+  Future<String?> loadSelectedId() async => selectedId;
+
+  @override
+  Future<void> saveSelectedId(String? id) async => selectedId = id;
+
+  @override
+  Future<AppSettings> loadSettings() async => settings;
+
+  @override
+  Future<void> saveSettings(AppSettings updated) async => settings = updated;
+}
+
+Future<AppState> _ready(_Core core, {bool android = false, Future<int> Function(CoreDiagnostics)? measure}) async {
   final state = AppState(
     core: core,
-    store: ProfileStore(secrets: MemorySecretStore()),
+    store: _Store(android: android),
     systemProxy: NoopSystemProxy(),
     isAndroid: android,
     diagnosticsEnabled: measure != null,
@@ -62,23 +87,18 @@ Future<AppState> _ready(
     state.dispose();
     await core.dispose();
   });
-  await tester.runAsync(() async {
-    await state.importText('$linkA\n$linkB');
-    if (!android) await state.updateSettings((settings) => settings.copyWith(mode: ConnectionMode.systemProxy));
-  });
+  await state.load();
   return state;
 }
 
 void main() {
-  setUp(() => SharedPreferences.setMockInitialValues({}));
-
   testWidgets('recovery retries with backoff and restores the connection snapshot', (tester) async {
     final core = _Core();
-    final state = await _ready(tester, core);
+    final state = await _ready(core);
     await state.connect();
     final first = core.started.single;
     final active = state.activeProfile!;
-    await tester.runAsync(() => state.select(state.profiles.firstWhere((p) => p.id != active.id).id));
+    await state.select(state.profiles.firstWhere((p) => p.id != active.id).id);
     core.failNext = true;
     core.setStatus(CoreStatus.error);
     await tester.pump();
@@ -99,7 +119,7 @@ void main() {
 
   testWidgets('the button cancels a scheduled recovery', (tester) async {
     final core = _Core();
-    final state = await _ready(tester, core);
+    final state = await _ready(core);
     await state.connect();
     core.setStatus(CoreStatus.stopped);
     await tester.pump();
@@ -113,7 +133,7 @@ void main() {
 
   testWidgets('a failed first connection is left for the user to retry', (tester) async {
     final core = _Core()..failNext = true;
-    final state = await _ready(tester, core);
+    final state = await _ready(core);
     await state.connect();
     await tester.pump(const Duration(minutes: 1));
     expect(state.status, CoreStatus.error);
@@ -125,7 +145,6 @@ void main() {
     final core = _Core();
     var reachable = true;
     final state = await _ready(
-      tester,
       core,
       measure: (_) async {
         if (!reachable) throw const SocketException('offline');
@@ -150,7 +169,7 @@ void main() {
 
   testWidgets('an Android user stop is respected and missing permission ends recovery', (tester) async {
     final core = _Core();
-    final state = await _ready(tester, core, android: true);
+    final state = await _ready(core, android: true);
     await state.connect();
     core.setStatus(CoreStatus.stopped);
     await tester.pump(const Duration(seconds: 10));
@@ -168,12 +187,12 @@ void main() {
 
   testWidgets('disabling automatic reconnect cancels its pending attempt', (tester) async {
     final core = _Core();
-    final state = await _ready(tester, core);
+    final state = await _ready(core);
     await state.connect();
     core.setStatus(CoreStatus.error);
     await tester.pump();
     expect(state.reconnecting, isTrue);
-    await tester.runAsync(() => state.updateSettings((current) => current.copyWith(autoReconnect: false)));
+    await state.updateSettings((current) => current.copyWith(autoReconnect: false));
     await tester.pump(const Duration(minutes: 1));
     expect(core.retries, 0);
     expect(state.reconnecting, isFalse);

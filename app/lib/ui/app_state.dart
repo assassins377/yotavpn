@@ -541,6 +541,7 @@ class AppState extends ChangeNotifier {
 
   _ConnectionSnapshot? _recovery;
   Timer? _retryTimer;
+  bool _retryTimerWaitsForStart = false;
   Timer? _healthTimer;
   int _retryCount = 0;
   int _healthFailures = 0;
@@ -570,9 +571,10 @@ class AppState extends ChangeNotifier {
             _beginRecovery(lost);
           }
         } else if (reconnecting) {
-          if (previous == CoreStatus.starting) {
+          if (_retryTimerWaitsForStart) {
             _retryTimer?.cancel(); // A start timeout is no longer needed.
             _retryTimer = null;
+            _retryTimerWaitsForStart = false;
           }
           _scheduleRecovery();
         }
@@ -676,8 +678,10 @@ class AppState extends ChangeNotifier {
             4 => 32,
             _ => 60,
           };
+    _retryTimerWaitsForStart = waitingForCore;
     _retryTimer = Timer(Duration(seconds: seconds), () {
       _retryTimer = null;
+      _retryTimerWaitsForStart = false;
       unawaited(_recoverConnection());
     });
   }
