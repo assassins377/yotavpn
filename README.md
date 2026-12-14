@@ -53,18 +53,21 @@ UI ничего не знает о протоколах: он хранит пр�
 
 ## Сборка
 
-Нужны: Go ≥ 1.26, Flutter stable, для Android — Android SDK + NDK, JDK 17.
+Нужны Go версии из `core/go.mod` и Flutter stable. Для Android также нужны Android SDK, NDK и JDK 17.
 
 ### Ядро
 
 ```bash
 cd core
 make vet            # go vet с тегами with_quic,with_utls,with_gvisor,with_clash_api
+make test           # тесты Go с теми же настройками проверки linkname, что и сборка
 make check          # bin/yotacheck
 make linux          # ../app/native/linux/libyotacore.so
 make windows        # ../app/native/windows/yotacore.dll (на Windows с MinGW или кросс-компиляция)
 make android        # ../app/android/app/libs/yotacore.aar (gomobile)
 ```
+
+Флаг `-checklinkname=0` совпадает с настройкой сборки закреплённой версии sing-box. Параметры `-s -w` уменьшают размер релизных файлов, убирая отладочную информацию. Команда `make test LINKNAME_FLAGS=` запускает проверку с обычными ограничениями Go и помогает при обновлении ядра выяснить, нужен ли ещё флаг совместимости. CI проверяет запуск и остановку ядра через FFI на готовых библиотеках Linux и Windows.
 
 Для `make android` один раз: `go install golang.org/x/mobile/cmd/gomobile@latest && gomobile init`.
 Эталон полноценной Android/iOS-обвязки — собственный `libbox` sing-box (`go run ./cmd/internal/build_libbox -target android` в репозитории sing-box), им пользуются официальные клиенты SFA/SFI.

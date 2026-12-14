@@ -1,4 +1,4 @@
-@TestOn('linux')
+@TestOn('linux || windows')
 library;
 
 import 'dart:io';
@@ -15,11 +15,11 @@ import 'package:yotavpn/profiles/profile_store.dart';
 import 'package:yotavpn/profiles/secret_store.dart';
 import 'package:yotavpn/ui/app_state.dart';
 
-/// Integration test against the real libyotacore.so (make -C core linux).
-/// Skipped when the library has not been built.
+/// Exercises the real library, including when CI provides a packaged binary.
 void main() {
-  final lib = Platform.environment['YOTACORE_LIB'] ?? 'native/linux/libyotacore.so';
-  final available = File(lib).existsSync();
+  final configuredLib = Platform.environment['YOTACORE_LIB'];
+  final lib = configuredLib ?? (Platform.isWindows ? 'native/windows/yotacore.dll' : 'native/linux/libyotacore.so');
+  final skip = configuredLib == null && !File(lib).existsSync() ? 'Build the native core at $lib' : false;
 
   test('start/stop real sing-box core via dart:ffi', () async {
     final core = DesktopCoreService(libraryPath: lib);
@@ -38,22 +38,23 @@ void main() {
     expect(logs.any((l) => l.message.contains('started')), isTrue);
     await sub.cancel();
     await core.dispose();
-  }, skip: available ? false : 'libyotacore.so not built');
+  }, skip: skip);
 
   test('invalid config returns an error', () async {
     final core = DesktopCoreService(libraryPath: lib);
     await expectLater(core.start('{"inbounds":[{"type":"nope"}]}'), throwsStateError);
     expect(core.currentStatus, CoreStatus.error);
     await core.dispose();
-  }, skip: available ? false : 'libyotacore.so not built');
+  }, skip: skip);
 
   test('Clash API binds a free loopback port when 9090 is occupied', () async {
     try {
       final occupied = await ServerSocket.bind(InternetAddress.loopbackIPv4, 9090);
       addTearDown(occupied.close);
     } on SocketException catch (error) {
-      // Linux EADDRINUSE means another service already holds the port.
-      if (error.osError?.errorCode != 98) rethrow;
+      // Windows may return WSAEACCES for an exclusive or excluded port.
+      final unavailable = Platform.isWindows ? {10013, 10048} : {98};
+      if (!unavailable.contains(error.osError?.errorCode)) rethrow;
     }
     SharedPreferences.setMockInitialValues({});
     final core = DesktopCoreService(libraryPath: lib);
@@ -94,5 +95,5 @@ void main() {
     await state.disconnect();
     expect(core.diagnosticsPort, isNull);
     expect(state.diagnostics, isNull);
-  }, skip: available ? false : 'libyotacore.so not built');
+  }, skip: skip);
 }

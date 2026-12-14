@@ -13,6 +13,7 @@ env:
        (github.event_name == 'push' &&
         startsWith(github.event.head_commit.message, 'Release YotaVPN v'))) }}
   GO_TAGS: with_quic,with_utls,with_gvisor,with_clash_api,badlinkname,tfogo_checklinkname0
+  GO_LINKNAME_FLAGS: -checklinkname=0
 
 jobs:
   core:
@@ -29,10 +30,10 @@ jobs:
           cache-dependency-path: core/go.sum
       - run: go build ./...
       - run: go vet -tags "$GO_TAGS" ./...
-      # sing-box needs the project build tags and -checklinkname=0 to link.
-      - run: go test -race -count=1 -tags "$GO_TAGS" -ldflags "-checklinkname=0" ./...
-      - run: go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w -checklinkname=0" -o bin/yotacheck ./cmd/yotacheck
-      - run: go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w -checklinkname=0" -buildmode=c-shared -o bin/libyotacore.so ./cshared
+      - name: Run core tests with the build's linkname settings
+        run: make test TAGS="$GO_TAGS" LINKNAME_FLAGS="$GO_LINKNAME_FLAGS" GO_TEST_FLAGS="-race -count=1"
+      - run: go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w $GO_LINKNAME_FLAGS" -o bin/yotacheck ./cmd/yotacheck
+      - run: go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w $GO_LINKNAME_FLAGS" -buildmode=c-shared -o bin/libyotacore.so ./cshared
       - uses: actions/upload-artifact@v4
         with:
           name: core-linux
@@ -103,7 +104,7 @@ jobs:
           gomobile init
           mkdir -p ../app/android/app/libs
           gomobile bind -v -target=android/arm64,android/arm,android/amd64 -androidapi 21 \
-            -javapkg=io.yotavpn.core -trimpath -tags "$GO_TAGS" -ldflags "-s -w -checklinkname=0" \
+            -javapkg=io.yotavpn.core -trimpath -tags "$GO_TAGS" -ldflags "-s -w $GO_LINKNAME_FLAGS" \
             -o ../app/android/app/libs/yotacore.aar ./mobile
       - name: Build debug APK
         if: env.PUBLISH_RELEASE != 'true'
@@ -156,9 +157,14 @@ jobs:
         shell: bash
         run: |
           mkdir -p ../app/native/windows
-          CGO_ENABLED=1 go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w -checklinkname=0" -buildmode=c-shared -o ../app/native/windows/yotacore.dll ./cshared
+          CGO_ENABLED=1 go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w $GO_LINKNAME_FLAGS" -buildmode=c-shared -o ../app/native/windows/yotacore.dll ./cshared
       - working-directory: app
         run: flutter build windows --release
+      - name: Test the packaged Windows core
+        working-directory: app
+        env:
+          YOTACORE_LIB: ${{ github.workspace }}/app/build/windows/x64/runner/Release/yotacore.dll
+        run: flutter test test/desktop_core_test.dart
       - name: Check the fixed Windows window
         shell: pwsh
         run: ./app/tool/check_windows_window.ps1 -Executable ./app/build/windows/x64/runner/Release/yotavpn.exe
