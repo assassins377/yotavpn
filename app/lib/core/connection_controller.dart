@@ -1,0 +1,342 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import '../config/app_settings.dart';
+import '../config/config_generator.dart';
+import '../platform/proxy_controller.dart';
+import '../platform/windows_tun.dart';
+import '../profiles/profile.dart';
+import 'connection_snapshot.dart';
+import 'core_diagnostics.dart';
+import 'core_service.dart';
+import 'recovery_controller.dart';
+
+typedef ConnectionConfiguration = ({
+  Profile? selected,
+  List<Profile> profiles,
+  AppSettings settings,
+  String? profilesLoadError,
+  String? settingsLoadError,
+});
+
+/// Owns the active session and serializes manual operations and recovery.
+class ConnectionController {
+  ConnectionController({
+    required CoreService core,
+    required ProxyController proxy,
+    required this.isAndroid,
+    required bool diagnosticsEnabled,
+    required Future<void> Function() ready,
+    required ConnectionConfiguration Function() readConfiguration,
+    required void Function() onChange,
+    required void Function(CoreLogLine) onLog,
+    Future<int> Function(CoreDiagnostics)? measureConnection,
+  }) : _core = core,
+       _proxy = proxy,
+       _diagnosticsEnabled = diagnosticsEnabled,
+       _ready = ready,
+       _readConfiguration = readConfiguration,
+       _onChange = onChange,
+       _onLog = onLog {
+    _recovery = RecoveryController(
+      readState: _recoveryState,
+      restore: _restoreConnection,
+      onChange: _notify,
+      measureConnection: measureConnection,
+    );
+    _statusSub = _core.status.listen(_onCoreStatus);
+  }
+
+  final CoreService _core;
+  final ProxyController _proxy;
+  final bool _diagnosticsEnabled;
+  final Future<void> Function() _ready;
+  final ConnectionConfiguration Function() _readConfiguration;
+  final void Function() _onChange;
+  final void Function(CoreLogLine) _onLog;
+  late final RecoveryController _recovery;
+  late final StreamSubscription<CoreStatus> _statusSub;
+
+  final bool isAndroid;
+  bool get isWindows => !isAndroid && Platform.isWindows;
+  bool _needsWindowsElevation = false;
+  bool get needsWindowsElevation => _needsWindowsElevation;
+  bool _restartingElevated = false;
+  bool get restartingElevated => _restartingElevated;
+
+  CoreStatus _status = CoreStatus.stopped;
+  CoreStatus get status => _status;
+  bool get isActive => _status == CoreStatus.running || _status == CoreStatus.starting;
+  String? _lastError;
+  String? get lastError => _lastError;
+  CoreDiagnostics? diagnostics;
+  int? get delayMs => _recovery.delayMs;
+  ConnectionSnapshot? _active;
+  ConnectionSnapshot? get active => _active;
+  ConnectionSnapshot? get recovering => _recovery.snapshot;
+
+  Future<void>? _lifecycle;
+  int _generation = 0;
+  bool? _requestedConnected;
+  bool _closing = false;
+  bool _disposed = false;
+
+  bool get isBusy => _lifecycle != null;
+  bool get _closed => _closing || _disposed;
+  bool get _mayRecover {
+    final configuration = _readConfiguration();
+    return !_closed && configuration.settings.autoReconnect && configuration.settingsLoadError == null;
+  }
+
+  RecoveryState _recoveryState() => (
+    active: _active,
+    diagnostics: diagnostics,
+    status: _core.currentStatus,
+    idle: !_closed && !isBusy,
+    enabled: _mayRecover,
+  );
+
+  void _onCoreStatus(CoreStatus next) {
+    final previous = _status;
+    _status = next;
+    if (next == CoreStatus.stopped || next == CoreStatus.error) {
+      final lost = _active;
+      _clearActive();
+      if (!isBusy && _mayRecover) {
+        if (lost != null && previous == CoreStatus.running) {
+          // Android publishes stopped when the OS or notification stops VPN.
+          if (isAndroid && next == CoreStatus.stopped) {
+            _recovery.reset();
+          } else {
+            _recovery.begin(lost);
+          }
+        } else if (recovering != null) {
+          _recovery.coreStopped();
+        }
+      }
+    }
+    if (next == CoreStatus.running) _recovery.watch();
+    _notify();
+  }
+
+  void _clearActive() {
+    _recovery.clearProbe();
+    diagnostics = null;
+    _active = null;
+  }
+
+  void autoReconnectChanged(bool enabled) {
+    if (!enabled) _recovery.reset();
+    _recovery.watch();
+  }
+
+  Future<void> checkConnection() => _recovery.checkConnection();
+
+  Future<void> recoverStaleProxy() => _proxy.recoverStale();
+
+  Future<bool> restartAsAdministrator() async {
+    if (_closed || !isWindows || !_needsWindowsElevation || _restartingElevated || isActive) return false;
+    _restartingElevated = true;
+    _notify();
+    try {
+      if (await launchElevated()) return true;
+      _lastError = 'Запуск с правами администратора отменён или недоступен.';
+    } catch (_) {
+      _lastError = 'Не удалось запустить приложение с правами администратора.';
+    }
+    _restartingElevated = false;
+    _notify();
+    return false;
+  }
+
+  Future<void> toggle() {
+    final connected = _requestedConnected ?? (recovering != null || isActive);
+    return connected ? disconnect() : connect();
+  }
+
+  Future<void> connect() {
+    if (_closed) return Future<void>.value();
+    if (_requestedConnected == true) return _lifecycle!;
+    _requestedConnected = true;
+    if (recovering != null) _generation++;
+    _recovery.reset();
+    return _queueConnect(_generation);
+  }
+
+  Future<void> disconnect() {
+    if (_closed) return Future<void>.value();
+    if (_requestedConnected == false) return _lifecycle!;
+    _requestedConnected = false;
+    _generation++; // Cancel starts that have not applied their proxy yet.
+    _recovery.reset();
+    return _serialize(_stop);
+  }
+
+  Future<void> _restoreConnection(ConnectionSnapshot snapshot) {
+    if (!_mayRecover || recovering != snapshot) return Future<void>.value();
+    return _queueConnect(_generation, restoring: snapshot);
+  }
+
+  Future<void> _queueConnect(int generation, {ConnectionSnapshot? restoring}) => _serialize(() async {
+    try {
+      if (_cancelled(generation)) return;
+      if (restoring != null && !await _prepareRecovery(generation, restoring)) return;
+      await _start(generation, restoring: restoring);
+    } on TimeoutException {
+      _lastError = 'Ядро не завершило предыдущее подключение.';
+    }
+  });
+
+  Future<bool> _prepareRecovery(int generation, ConnectionSnapshot snapshot) async {
+    if (recovering != snapshot || !_mayRecover) return false;
+    await _stop();
+    if (_core.currentStatus == CoreStatus.stopping) {
+      await _core.status
+          .firstWhere((status) => status == CoreStatus.stopped || status == CoreStatus.error)
+          .timeout(const Duration(seconds: 10));
+    }
+    if (_cancelled(generation) || recovering != snapshot || !_mayRecover || _lastError != null) return false;
+    // A removed profile should never be started again automatically.
+    if (!_readConfiguration().profiles.any((profile) => profile.id == snapshot.profile.id)) {
+      _recovery.reset();
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> _serialize(Future<void> Function() action) {
+    late final Future<void> run;
+    run = (_lifecycle ?? Future<void>.value())
+        .then<void>((_) => action(), onError: (Object _) => action())
+        .whenComplete(() {
+          if (!identical(_lifecycle, run)) return;
+          _lifecycle = null;
+          _requestedConnected = null;
+          _recovery.watch();
+          _recovery.scheduleRetry();
+          _notify();
+        });
+    _lifecycle = run;
+    return run;
+  }
+
+  bool _cancelled(int generation) => _closed || generation != _generation;
+
+  Future<void> _start(int generation, {ConnectionSnapshot? restoring}) async {
+    _lastError = null;
+    _needsWindowsElevation = false;
+    try {
+      await _ready();
+      if (_cancelled(generation) || (restoring != null && recovering != restoring)) return;
+      final current = _readConfiguration();
+      if (current.profilesLoadError case final error?) {
+        _lastError = 'Профили не загружены: $error';
+        _recovery.reset();
+        _clearActive();
+        return;
+      }
+      final profile = restoring?.profile ?? current.selected;
+      if (profile == null) throw StateError('Сначала добавьте профиль');
+      final settings = restoring?.settings ?? current.settings.normalizedFor(android: isAndroid);
+      if (isWindows && settings.mode == ConnectionMode.tun && !isWindowsElevated()) {
+        _needsWindowsElevation = true;
+        throw StateError('Для Windows TUN нужны права администратора.');
+      }
+      final profiles = restoring?.profiles ?? List<Profile>.unmodifiable(current.profiles);
+      final config =
+          restoring?.config ??
+          ConfigGenerator(android: isAndroid, windows: isWindows).generateJson(profile, settings, all: profiles);
+      final snapshot = (profile: profile, settings: settings, profiles: profiles, config: config);
+      _active = snapshot;
+      _recovery.clearProbe();
+      final runtimeConfig = _withDiagnostics(config);
+      if (restoring == null) {
+        await _core.start(runtimeConfig);
+      } else {
+        await _core.reconnect(runtimeConfig);
+      }
+      if (_cancelled(generation) || _active != snapshot) return;
+      await _applyProxy(settings);
+    } catch (error) {
+      _lastError = '$error';
+      if (error is VpnPermissionRequired || _needsWindowsElevation) _recovery.reset();
+      _clearActive();
+    }
+  }
+
+  String _withDiagnostics(String config) {
+    if (!_diagnosticsEnabled) return config;
+    final session = CoreDiagnostics();
+    diagnostics = session;
+    final runtime = jsonDecode(config) as Map<String, dynamic>;
+    final experimental = runtime['experimental'] as Map<String, dynamic>;
+    experimental['clash_api'] = {'external_controller': CoreDiagnostics.controller, 'secret': session.secret};
+    return jsonEncode(runtime);
+  }
+
+  Future<void> _applyProxy(AppSettings settings) async {
+    try {
+      await _proxy.apply(settings);
+    } catch (_) {
+      try {
+        await _core.stop();
+      } catch (stopError) {
+        _onLog(CoreLogLine('error', 'Остановка ядра после ошибки прокси не удалась: $stopError'));
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> _stop() async {
+    _lastError = null;
+    Object? failure;
+    try {
+      if (_core.currentStatus != CoreStatus.stopped) await _core.stop();
+    } catch (error) {
+      failure = error;
+    }
+    try {
+      await _proxy.restore();
+    } catch (error) {
+      failure ??= error;
+      _onLog(CoreLogLine('error', 'Не удалось восстановить системный прокси: $error'));
+    }
+    _clearActive();
+    _lastError = failure?.toString();
+    _notify();
+  }
+
+  /// The desktop exit path restores the proxy before stopping the core.
+  Future<void> shutdown() {
+    _closing = true;
+    _recovery.reset();
+    return _serialize(() async {
+      try {
+        await _proxy.restore();
+      } catch (error) {
+        _onLog(CoreLogLine('error', 'Не удалось восстановить системный прокси при выходе: $error'));
+      }
+      if (isActive) {
+        try {
+          await _core.stop();
+        } catch (error) {
+          _onLog(CoreLogLine('error', 'Не удалось остановить ядро при выходе: $error'));
+        }
+      }
+    });
+  }
+
+  void _notify() {
+    if (!_disposed) _onChange();
+  }
+
+  void dispose() {
+    _disposed = true;
+    _recovery.reset();
+    unawaited(_statusSub.cancel());
+    // An unmount can happen while enable is awaiting the OS. Wait for it before
+    // restoring, just as for a regular shutdown.
+    unawaited(_serialize(() => _proxy.restore()).catchError((Object _) {}));
+  }
+}

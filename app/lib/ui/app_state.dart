@@ -1,23 +1,21 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
 import '../config/app_settings.dart';
 import '../config/config_generator.dart';
+import '../core/connection_controller.dart';
 import '../core/core_diagnostics.dart';
 import '../core/core_service.dart';
 import '../core/masked_server_ip.dart';
 import '../core/profile_check.dart';
+import '../platform/proxy_controller.dart';
 import '../platform/system_proxy.dart';
-import '../platform/windows_tun.dart';
 import '../profiles/link_parser.dart';
 import '../profiles/profile.dart';
 import '../profiles/profile_store.dart';
 import '../profiles/subscription.dart';
-
-typedef _ConnectionSnapshot = ({Profile profile, List<Profile> profiles, AppSettings settings, String config});
 
 class AppState extends ChangeNotifier {
   /// [isAndroid] defaults to the running platform; tests inject it to cover both.
@@ -29,48 +27,47 @@ class AppState extends ChangeNotifier {
     this.diagnosticsEnabled = false,
     Future<String> Function(Uri)? fetchSubscription,
     Future<int> Function(CoreDiagnostics)? measureConnection,
-  }) : _measureConnection = measureConnection ?? _measureDelay,
-       _fetchSubscription = fetchSubscription ?? downloadSubscription,
+  }) : _fetchSubscription = fetchSubscription ?? downloadSubscription,
        isAndroid = isAndroid ?? (!kIsWeb && Platform.isAndroid),
        store = store ?? ProfileStore(),
        systemProxy = systemProxy ?? SystemProxy.forPlatform() {
-    _statusSub = core.status.listen(_onCoreStatus);
-    _logSub = core.logs.listen((l) {
-      logs.add(l);
-      if (logs.length > maxLogs) logs.removeRange(0, logs.length - maxLogs);
-      notifyListeners();
-    });
+    _connection = ConnectionController(
+      core: core,
+      proxy: ProxyController(this.systemProxy, isAndroid: this.isAndroid, onLog: _onConnectionLog),
+      isAndroid: this.isAndroid,
+      diagnosticsEnabled: diagnosticsEnabled,
+      ready: _ready,
+      readConfiguration: () => (
+        settings: settings,
+        selected: selected,
+        profiles: profiles,
+        profilesLoadError: profilesLoadError,
+        settingsLoadError: settingsLoadError,
+      ),
+      onChange: notifyListeners,
+      onLog: _onConnectionLog,
+      measureConnection: measureConnection,
+    );
+    _logSub = core.logs.listen(_onConnectionLog);
   }
 
   static const maxLogs = 1000;
   final CoreService core;
   final bool diagnosticsEnabled;
-  CoreDiagnostics? diagnostics;
-  int? _connectionDelayMs;
+  late final ConnectionController _connection;
+  CoreDiagnostics? get diagnostics => _connection.diagnostics;
+  set diagnostics(CoreDiagnostics? value) => _connection.diagnostics = value;
 
   /// The most recent delay measured through the active profile.
-  int? get connectionDelayMs => _connectionDelayMs;
+  int? get connectionDelayMs => _connection.delayMs;
 
   /// Android: always TUN (no system proxy mode).
   final bool isAndroid;
-  bool get isWindows => !isAndroid && Platform.isWindows;
-  bool needsWindowsElevation = false;
-  bool restartingElevated = false;
+  bool get isWindows => _connection.isWindows;
+  bool get needsWindowsElevation => _connection.needsWindowsElevation;
+  bool get restartingElevated => _connection.restartingElevated;
 
-  Future<bool> restartAsAdministrator() async {
-    if (!isWindows || !needsWindowsElevation || restartingElevated || isActive) return false;
-    restartingElevated = true;
-    notifyListeners();
-    try {
-      if (await launchElevated()) return true;
-      lastError = 'Запуск с правами администратора отменён или недоступен.';
-    } catch (_) {
-      lastError = 'Не удалось запустить приложение с правами администратора.';
-    }
-    restartingElevated = false;
-    notifyListeners();
-    return false;
-  }
+  Future<bool> restartAsAdministrator() => _connection.restartAsAdministrator();
 
   final ProfileStore store;
   final SystemProxy systemProxy;
@@ -78,9 +75,8 @@ class AppState extends ChangeNotifier {
   List<Profile> profiles = [];
   String? selectedId;
   AppSettings settings = const AppSettings();
-  CoreStatus status = CoreStatus.stopped;
-  String? lastError;
-  late final StreamSubscription<CoreStatus> _statusSub;
+  CoreStatus get status => _connection.status;
+  String? get lastError => _connection.lastError;
   late final StreamSubscription<CoreLogLine> _logSub;
 
   Profile? get selected {
@@ -95,8 +91,7 @@ class AppState extends ChangeNotifier {
       !hasProfilesLoadError &&
       settingsLoadError == null &&
       !reconnecting &&
-      _pendingConnects == 0 &&
-      _pendingDisconnects == 0 &&
+      !_connection.isBusy &&
       !isActive &&
       status != CoreStatus.stopping &&
       selected != null;
@@ -119,8 +114,7 @@ class AppState extends ChangeNotifier {
   /// Settings the CURRENT connection was started with (null when not connected).
   /// Changing settings while connected does not alter the running connection,
   /// so the UI must show these, not [settings], until the next reconnect.
-  AppSettings? get activeSettings => _active?.settings;
-  _ConnectionSnapshot? _active;
+  AppSettings? get activeSettings => _connection.active?.settings;
 
   /// What the connection really uses: the active connection's settings while
   /// connecting/connected/stopping, otherwise the configured ones.
@@ -138,7 +132,7 @@ class AppState extends ChangeNotifier {
   /// profile in its detour chain) was edited or deleted.
   bool get profileChangeRequiresReconnect {
     final a = activeProfile;
-    final cfg = _active?.config;
+    final cfg = _connection.active?.config;
     if (!isActive || a == null || cfg == null) return false;
     final sel = selected;
     if (sel == null || sel.id != a.id) return true;
@@ -162,27 +156,19 @@ class AppState extends ChangeNotifier {
   /// connection was started with; null when not connected. Selecting, editing
   /// or deleting profiles while connected does not alter the running
   /// connection, so the UI must show this snapshot until the next reconnect.
-  Profile? get activeProfile => _active?.profile;
-
-  void _clearActive() {
-    _healthTimer?.cancel();
-    _healthTimer = null;
-    diagnostics = null;
-    _connectionDelayMs = null;
-    _active = null;
-  }
+  Profile? get activeProfile => _connection.active?.profile;
 
   bool get _showsActive => isActive || status == CoreStatus.stopping;
 
   /// The active profile, the profile being restored, or the current selection.
-  Profile? get effectiveProfile => (_showsActive ? activeProfile : null) ?? _recovery?.profile ?? selected;
+  Profile? get effectiveProfile => (_showsActive ? activeProfile : null) ?? _connection.recovering?.profile ?? selected;
 
   /// The detour profile of [p] as the connection uses it (snapshot while
   /// connected), or null.
   Profile? effectiveDetourOf(Profile p) {
     final id = p.detourId;
     if (id == null) return null;
-    final all = (_showsActive ? _active?.profiles : null) ?? _recovery?.profiles ?? profiles;
+    final all = (_showsActive ? _connection.active?.profiles : null) ?? _connection.recovering?.profiles ?? profiles;
     for (final o in all) {
       if (o.id == id) return o;
     }
@@ -210,7 +196,8 @@ class AppState extends ChangeNotifier {
     return '$what — применится после ручного переподключения';
   }
 
-  bool get isActive => status == CoreStatus.running || status == CoreStatus.starting;
+  bool get isActive => _connection.isActive;
+  bool get reconnecting => _connection.recovering != null;
 
   /// True from the start of [load] until it finished. Profile mutations wait
   /// for it, and the UI disables add/delete meanwhile, so a save can never run
@@ -254,17 +241,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> _init() async {
     final loading = load();
-    try {
-      if (await systemProxy.recoverStale()) {
-        logs.add(
-          CoreLogLine('warn', 'Восстановлены настройки системного прокси, оставшиеся после некорректного завершения'),
-        );
-        notifyListeners();
-      }
-    } catch (e) {
-      logs.add(CoreLogLine('error', 'Не удалось восстановить системный прокси после некорректного завершения: $e'));
-      notifyListeners();
-    }
+    await _connection.recoverStaleProxy();
     await loading;
     unawaited(_updateDueSubscriptions());
   }
@@ -515,361 +492,23 @@ class AppState extends ChangeNotifier {
     final wasEnabled = settings.autoReconnect;
     settings = update(settings).normalizedFor(android: isAndroid);
     if (wasEnabled != settings.autoReconnect) {
-      if (!settings.autoReconnect) _resetRecovery();
-      _watchConnection();
+      _connection.autoReconnectChanged(settings.autoReconnect);
     }
     await store.saveSettings(settings);
     notifyListeners();
   });
 
-  /// Whether a connection started with [s] configures the OS system proxy
-  /// (desktop system-proxy mode only).
-  bool _usesSystemProxyFor(AppSettings s) =>
-      s.mode == ConnectionMode.systemProxy && !isAndroid && !kIsWeb && (Platform.isWindows || Platform.isLinux);
+  Future<void> toggle() => _connection.toggle();
+  Future<void> connect() => _connection.connect();
+  Future<void> disconnect() => _connection.disconnect();
+  Future<void> checkConnection() => _connection.checkConnection();
+  Future<void> shutdown() => _connection.shutdown();
 
-  /// The settings the running connection was started with, or the configured
-  /// ones when nothing is active.
-  AppSettings get _connectionSettings => activeSettings ?? settings;
-
-  /// True when the system proxy was switched on by us and not yet restored.
-  bool _systemProxyApplied = false;
-
-  // --- connection lifecycle -------------------------------------------------
-  // connect / disconnect / shutdown run strictly one after another. A
-  // disconnect or shutdown requested while a connect is in flight cancels it
-  // (generation counter) and then runs AFTER the connect settled, so the final
-  // state is always "core stopped, system proxy restored".
-
-  Future<void>? _lifecycle; // created lazily, in the caller's zone
-  int _generation = 0;
-  int _pendingConnects = 0;
-  int _pendingDisconnects = 0;
-  bool _closing = false;
-
-  _ConnectionSnapshot? _recovery;
-  Timer? _retryTimer;
-  bool _retryTimerWaitsForStart = false;
-  Timer? _healthTimer;
-  int _retryCount = 0;
-  int _healthFailures = 0;
-  bool _hasSuccessfulProbe = false;
-  bool _checkingConnection = false;
-  final Future<int> Function(CoreDiagnostics) _measureConnection;
-
-  bool get reconnecting => _recovery != null;
-  bool get _mayRecover =>
-      !_disposed && !_closing && settings.autoReconnect && settingsLoadError == null && _pendingDisconnects == 0;
-
-  bool get _mayMeasureConnection =>
-      !_disposed &&
-      !_closing &&
-      _pendingDisconnects == 0 &&
-      _pendingConnects == 0 &&
-      core.currentStatus == CoreStatus.running &&
-      _active != null;
-
-  static Future<int> _measureDelay(CoreDiagnostics session) => session.measureDelay();
-
-  void _onCoreStatus(CoreStatus next) {
-    final previous = status;
-    status = next;
-    if (next == CoreStatus.stopped || next == CoreStatus.error) {
-      final lost = _active;
-      _clearActive();
-      if (_mayRecover && _pendingConnects == 0) {
-        if (lost != null && previous == CoreStatus.running) {
-          // Android publishes stopped when the OS or notification stops VPN.
-          // Treat that as a user stop. A core error can still be recovered.
-          if (isAndroid && next == CoreStatus.stopped) {
-            _resetRecovery();
-          } else {
-            _beginRecovery(lost);
-          }
-        } else if (reconnecting) {
-          if (_retryTimerWaitsForStart) {
-            _retryTimer?.cancel(); // A start timeout is no longer needed.
-            _retryTimer = null;
-            _retryTimerWaitsForStart = false;
-          }
-          _scheduleRecovery();
-        }
-      }
-    }
-    if (next == CoreStatus.running) _watchConnection();
-    if (!_disposed) notifyListeners();
-  }
-
-  void _resetRecovery() {
-    _retryTimer?.cancel();
-    _retryTimer = null;
-    _healthTimer?.cancel();
-    _healthTimer = null;
-    _recovery = null;
-    _retryCount = 0;
-    _healthFailures = 0;
-    _hasSuccessfulProbe = false;
-  }
-
-  void _watchConnection() {
-    if (!_mayMeasureConnection) return;
-    _retryTimer?.cancel();
-    _retryTimer = null;
-    _recovery = null;
-    if (diagnostics == null) {
-      _retryCount = 0;
-    } else {
-      _scheduleHealthCheck(const Duration(seconds: 5));
-    }
-  }
-
-  void _scheduleHealthCheck(Duration delay) {
-    _healthTimer ??= Timer(delay, () {
-      _healthTimer = null;
-      unawaited(checkConnection());
-    });
-  }
-
-  /// Called periodically and when the app becomes active after sleep.
-  /// Restart only after two failed probes of a previously reachable endpoint.
-  Future<void> checkConnection() async {
-    final session = diagnostics;
-    final active = _active;
-    if (!_mayMeasureConnection || reconnecting || session == null || active == null) return;
-    if (_checkingConnection) {
-      _scheduleHealthCheck(const Duration(seconds: 5));
-      return;
-    }
-    _healthTimer?.cancel();
-    _healthTimer = null;
-    _checkingConnection = true;
-    int? delay;
-    try {
-      final measured = await _measureConnection(session).timeout(const Duration(seconds: 18));
-      if (measured >= 0) delay = measured;
-    } catch (_) {
-      // A probe failure is only evidence of a lost connection after a success.
-    } finally {
-      _checkingConnection = false;
-    }
-    if (!_mayMeasureConnection || diagnostics != session || reconnecting) return;
-
-    final delayChanged = _connectionDelayMs != delay;
-    _connectionDelayMs = delay;
-    if (_mayRecover) {
-      if (delay != null) {
-        _hasSuccessfulProbe = true;
-        _healthFailures = 0;
-        _retryCount = 0;
-      } else if (_hasSuccessfulProbe && ++_healthFailures >= 2) {
-        _beginRecovery(active);
-        notifyListeners();
-        return;
-      }
-    }
-    _scheduleHealthCheck(Duration(seconds: _healthFailures > 0 ? 5 : 45));
-    if (delayChanged) notifyListeners();
-  }
-
-  void _beginRecovery(_ConnectionSnapshot lost) {
-    _healthTimer?.cancel();
-    _healthTimer = null;
-    _healthFailures = 0;
-    _recovery = lost;
-    _scheduleRecovery();
-  }
-
-  void _scheduleRecovery() {
-    if (!_mayRecover || !reconnecting || _retryTimer != null || _pendingConnects > 0) return;
-    final waitingForCore = _active != null && core.currentStatus == CoreStatus.starting;
-    final seconds = waitingForCore
-        ? 25
-        : switch (_retryCount++) {
-            0 => 2,
-            1 => 4,
-            2 => 8,
-            3 => 16,
-            4 => 32,
-            _ => 60,
-          };
-    _retryTimerWaitsForStart = waitingForCore;
-    _retryTimer = Timer(Duration(seconds: seconds), () {
-      _retryTimer = null;
-      _retryTimerWaitsForStart = false;
-      unawaited(_recoverConnection());
-    });
-  }
-
-  Future<void> _recoverConnection() {
-    final snapshot = _recovery;
-    if (snapshot == null || !_mayRecover) return Future<void>.value();
-    final gen = _generation;
-    _pendingConnects++;
-    return _serialLifecycle(() async {
-      try {
-        if (_cancelled(gen) || _recovery != snapshot || !_mayRecover) return;
-        await _disconnect();
-        if (core.currentStatus == CoreStatus.stopping) {
-          await core.status
-              .firstWhere((s) => s == CoreStatus.stopped || s == CoreStatus.error)
-              .timeout(const Duration(seconds: 10));
-        }
-        if (_cancelled(gen) || _recovery != snapshot || !_mayRecover || lastError != null) return;
-        // A removed profile should never be started again automatically.
-        if (!profiles.any((p) => p.id == snapshot.profile.id)) {
-          _resetRecovery();
-          return;
-        }
-        await _connect(gen, restoring: snapshot);
-      } on TimeoutException {
-        lastError = 'Ядро не завершило предыдущее подключение.';
-      } finally {
-        _pendingConnects--;
-        _watchConnection();
-        _scheduleRecovery();
-        if (!_disposed) notifyListeners();
-      }
-    });
-  }
-
-  Future<T> _serialLifecycle<T>(Future<T> Function() action) {
-    final run = (_lifecycle ?? Future<void>.value()).then((_) => action());
-    _lifecycle = run.then((_) {}, onError: (Object _) {});
-    return run;
-  }
-
-  /// Flips the intended state: connects when idle (or while a disconnect is
-  /// queued), disconnects when active or while a connect is in flight.
-  Future<void> toggle() {
-    if (_pendingDisconnects > 0) return connect();
-    return (reconnecting || isActive || _pendingConnects > 0) ? disconnect() : connect();
-  }
-
-  Future<void> connect() {
-    if (reconnecting) _generation++;
-    _resetRecovery();
-    final gen = _generation;
-    _pendingConnects++;
-    return _serialLifecycle(() async {
-      try {
-        await _connect(gen);
-      } finally {
-        _pendingConnects--;
-        _watchConnection();
-      }
-    });
-  }
-
-  Future<void> disconnect() {
-    _generation++; // cancels a connect that is still in flight
-    _resetRecovery();
-    _pendingDisconnects++;
-    return _serialLifecycle(() async {
-      try {
-        await _disconnect();
-      } finally {
-        _pendingDisconnects--;
-      }
-    });
-  }
-
-  bool _cancelled(int gen) => _disposed || gen != _generation;
-
-  Future<void> _connect(int gen, {_ConnectionSnapshot? restoring}) async {
-    lastError = null;
-    needsWindowsElevation = false;
-    try {
-      await _ready(); // the selected profile is only known after loading
-      if (_cancelled(gen) || (restoring != null && restoring != _recovery)) return;
-      if (hasProfilesLoadError) throw ProfilesUnavailableException('Профили не загружены: $profilesLoadError');
-      final p = restoring?.profile ?? selected;
-      if (p == null) throw StateError('Сначала добавьте профиль');
-      // Snapshot taken once: the config, the active settings AND the system
-      // proxy decision after the core started all come from exactly these
-      // settings. Changing the mode (or port) while the core is starting only
-      // affects the NEXT connection (reconnectNeeded), never a mix of both.
-      final started = restoring?.settings ?? settings.normalizedFor(android: isAndroid);
-      if (isWindows && started.mode == ConnectionMode.tun && !isWindowsElevated()) {
-        needsWindowsElevation = true;
-        throw StateError('Для Windows TUN нужны права администратора.');
-      }
-      final all = restoring?.profiles ?? List<Profile>.of(profiles);
-      final json =
-          restoring?.config ??
-          ConfigGenerator(android: isAndroid, windows: isWindows).generateJson(p, started, all: all);
-      _active = (profile: p, settings: started, profiles: all, config: json);
-      _connectionDelayMs = null;
-      var runtimeConfig = json;
-      if (diagnosticsEnabled) {
-        final session = CoreDiagnostics();
-        diagnostics = session;
-        final config = jsonDecode(json) as Map<String, dynamic>;
-        final experimental = config['experimental'] as Map<String, dynamic>;
-        experimental['clash_api'] = {'external_controller': CoreDiagnostics.controller, 'secret': session.secret};
-        runtimeConfig = jsonEncode(config);
-      }
-      if (restoring == null) {
-        await core.start(runtimeConfig);
-      } else {
-        await core.reconnect(runtimeConfig);
-      }
-      if (_cancelled(gen)) return; // the pending disconnect stops the core
-      if (_usesSystemProxyFor(started)) {
-        try {
-          await systemProxy.enable('127.0.0.1', started.proxyPort);
-          _systemProxyApplied = true;
-        } catch (e) {
-          // The core is running but the proxy could not be applied: roll back.
-          try {
-            await systemProxy.disable();
-          } catch (rollbackError) {
-            logs.add(CoreLogLine('error', 'Откат системного прокси не удался: $rollbackError'));
-          }
-          _systemProxyApplied = false;
-          try {
-            await core.stop();
-          } catch (stopError) {
-            logs.add(CoreLogLine('error', 'Остановка ядра после ошибки прокси не удалась: $stopError'));
-          }
-          throw StateError('Не удалось включить системный прокси: $e');
-        }
-      }
-    } catch (e) {
-      lastError = '$e';
-      if (e is VpnPermissionRequired || needsWindowsElevation || hasProfilesLoadError) _resetRecovery();
-      _clearActive(); // the connection attempt failed
-    }
-    if (!_disposed) notifyListeners();
-  }
-
-  Future<void> _disconnect() async {
-    lastError = null;
-    try {
-      Object? stopError;
-      if (core.currentStatus != CoreStatus.stopped) {
-        try {
-          await core.stop();
-        } catch (e) {
-          stopError = e;
-        }
-      }
-      // Always try to restore the previous system proxy, even if stop failed.
-      // Based on the connection's own settings (not the configured ones, which
-      // may have been changed meanwhile); disable() is a no-op if nothing was applied.
-      if (_systemProxyApplied || _usesSystemProxyFor(_connectionSettings)) {
-        try {
-          await systemProxy.disable();
-          _systemProxyApplied = false;
-        } catch (e) {
-          stopError ??= e;
-          logs.add(CoreLogLine('error', 'Не удалось восстановить системный прокси: $e'));
-        }
-      }
-      _clearActive();
-      if (stopError != null) throw stopError;
-    } catch (e) {
-      lastError = '$e';
-    }
-    if (!_disposed) notifyListeners();
+  void _onConnectionLog(CoreLogLine line) {
+    if (_disposed) return;
+    logs.add(line);
+    if (logs.length > maxLogs) logs.removeRange(0, logs.length - maxLogs);
+    notifyListeners();
   }
 
   void clearLogs() {
@@ -877,46 +516,12 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Window-close path (desktop): cancels a connect in flight, waits for it to
-  /// settle, restores the system proxy FIRST and then stops the core. Failures
-  /// are logged; a failed proxy restore keeps its persisted snapshot so the
-  /// next start retries it.
-  Future<void> shutdown() {
-    _closing = true;
-    _generation++;
-    _resetRecovery();
-    return _serialLifecycle(() async {
-      if (_systemProxyApplied) {
-        try {
-          await systemProxy.disable();
-          _systemProxyApplied = false;
-        } catch (e) {
-          logs.add(CoreLogLine('error', 'Не удалось восстановить системный прокси при выходе: $e'));
-        }
-      }
-      if (isActive) {
-        try {
-          await core.stop();
-        } catch (e) {
-          logs.add(CoreLogLine('error', 'Не удалось остановить ядро при выходе: $e'));
-        }
-      }
-    });
-  }
-
   @override
   void dispose() {
     _disposed = true;
-    _resetRecovery();
+    _connection.dispose();
     _subscriptionTimer?.cancel();
-    // Last resort when the state is torn down without [shutdown] (the app is
-    // normally closed through AppLifecycleListener.onExitRequested).
-    if (_systemProxyApplied) {
-      _systemProxyApplied = false;
-      systemProxy.disable().catchError((Object _) {});
-    }
-    _statusSub.cancel();
-    _logSub.cancel();
+    unawaited(_logSub.cancel());
     super.dispose();
   }
 }
