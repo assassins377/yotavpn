@@ -17,6 +17,7 @@ namespace {
 #endif
 
 constexpr const wchar_t kWindowClassName[] = L"FLUTTER_RUNNER_WIN32_WINDOW";
+constexpr DWORD kWindowStyle = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
 
 /// Registry key for app theme preference.
 ///
@@ -30,6 +31,7 @@ constexpr const wchar_t kGetPreferredBrightnessRegValue[] = L"AppsUseLightTheme"
 static int g_active_window_count = 0;
 
 using EnableNonClientDpiScaling = BOOL __stdcall(HWND hwnd);
+using AdjustWindowRectForDpi = BOOL(WINAPI*)(LPRECT, DWORD, BOOL, DWORD, UINT);
 
 // Scale helper to convert logical scaler values to physical using passed in
 // scale factor
@@ -134,10 +136,23 @@ bool Win32Window::Create(const std::wstring& title,
   UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
   double scale_factor = dpi / 96.0;
 
+  RECT frame{0, 0, Scale(size.width, scale_factor),
+             Scale(size.height, scale_factor)};
+  const auto adjust_for_dpi = reinterpret_cast<AdjustWindowRectForDpi>(
+      GetProcAddress(GetModuleHandleW(L"user32.dll"),
+                     "AdjustWindowRectExForDpi"));
+  const BOOL adjusted =
+      adjust_for_dpi
+          ? adjust_for_dpi(&frame, kWindowStyle, FALSE, 0, dpi)
+          : AdjustWindowRectEx(&frame, kWindowStyle, FALSE, 0);
+  if (!adjusted) {
+    return false;
+  }
+
   HWND window = CreateWindow(
-      window_class, title.c_str(), WS_OVERLAPPEDWINDOW,
+      window_class, title.c_str(), kWindowStyle,
       Scale(origin.x, scale_factor), Scale(origin.y, scale_factor),
-      Scale(size.width, scale_factor), Scale(size.height, scale_factor),
+      frame.right - frame.left, frame.bottom - frame.top,
       nullptr, nullptr, GetModuleHandle(nullptr), this);
 
   if (!window) {
