@@ -64,6 +64,7 @@ class ConnectionController {
   bool get isActive => _status == CoreStatus.running || _status == CoreStatus.starting;
   String? _lastError;
   String? get lastError => _lastError;
+  String? _diagnosticsSecret;
   CoreDiagnostics? diagnostics;
   int? get delayMs => _recovery.delayMs;
   ConnectionSnapshot? _active;
@@ -110,12 +111,16 @@ class ConnectionController {
         }
       }
     }
-    if (next == CoreStatus.running) _recovery.watch();
+    if (next == CoreStatus.running) {
+      _attachDiagnostics();
+      _recovery.watch();
+    }
     _notify();
   }
 
   void _clearActive() {
     _recovery.clearProbe();
+    _diagnosticsSecret = null;
     diagnostics = null;
     _active = null;
   }
@@ -261,12 +266,23 @@ class ConnectionController {
 
   String _withDiagnostics(String config) {
     if (!_diagnosticsEnabled) return config;
-    final session = CoreDiagnostics();
-    diagnostics = session;
+    final secret = CoreDiagnostics.createSecret();
+    _diagnosticsSecret = secret;
     final runtime = jsonDecode(config) as Map<String, dynamic>;
     final experimental = runtime['experimental'] as Map<String, dynamic>;
-    experimental['clash_api'] = {'external_controller': CoreDiagnostics.controller, 'secret': session.secret};
+    experimental['clash_api'] = {'external_controller': CoreDiagnostics.listenAddress, 'secret': secret};
     return jsonEncode(runtime);
+  }
+
+  void _attachDiagnostics() {
+    final secret = _diagnosticsSecret;
+    if (secret == null) return;
+    final port = _core.diagnosticsPort;
+    if (port == null) {
+      _onLog(CoreLogLine('warn', 'Ядро не сообщило локальный порт диагностики.'));
+      return;
+    }
+    diagnostics = CoreDiagnostics(port: port, secret: secret);
   }
 
   Future<void> _applyProxy(AppSettings settings) async {

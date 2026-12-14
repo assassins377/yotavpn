@@ -86,7 +86,16 @@ class DesktopCoreService extends CoreServiceBase {
   late final _StrFn _poll;
   late final _StrFn _version;
   late final _FreeD _free;
+  late final int Function()? _readDiagnosticsPort = _lib.providesSymbol('YotaDiagnosticsPort')
+      ? _lib.lookupFunction<Int Function(), int Function()>('YotaDiagnosticsPort')
+      : null;
   Timer? _timer;
+
+  @override
+  int? get diagnosticsPort {
+    final port = _readDiagnosticsPort?.call() ?? 0;
+    return port > 0 ? port : null;
+  }
 
   static String defaultLibraryPath() {
     final dir = File(Platform.resolvedExecutable).parent.path;

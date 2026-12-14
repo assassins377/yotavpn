@@ -8,12 +8,16 @@ typedef TrafficSample = ({int upload, int download});
 
 /// The API belongs to one running core. A new token is used for every start.
 class CoreDiagnostics {
-  CoreDiagnostics() : secret = base64UrlEncode(List<int>.generate(32, (_) => _random.nextInt(256)));
+  CoreDiagnostics({required this.port, required this.secret});
 
   static final _random = Random.secure();
-  static const controller = '127.0.0.1:9090';
+  static const _loopback = '127.0.0.1';
+  static const listenAddress = '$_loopback:0';
   static const probeUrl = 'https://www.gstatic.com/generate_204';
 
+  static String createSecret() => base64UrlEncode(List<int>.generate(32, (_) => _random.nextInt(256)));
+
+  final int port;
   final String secret;
 
   HttpClient _client() => HttpClient()
@@ -21,7 +25,9 @@ class CoreDiagnostics {
     ..findProxy = (_) => 'DIRECT';
 
   Future<HttpClientResponse> _get(HttpClient client, String path, [Map<String, String>? query]) async {
-    final request = await client.getUrl(Uri.http(controller, path, query));
+    final request = await client.getUrl(
+      Uri(scheme: 'http', host: _loopback, port: port, path: path, queryParameters: query),
+    );
     request.followRedirects = false;
     request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $secret');
     final response = await request.close().timeout(const Duration(seconds: 12));

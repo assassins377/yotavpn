@@ -103,6 +103,9 @@ func Stop() error {
 // Status returns stopped | starting | running | error.
 func Status() string { return yotacore.Status() }
 
+// DiagnosticsPort returns the active loopback Clash API's port, or zero.
+func DiagnosticsPort() int32 { return yotacore.DiagnosticsPort() }
+
 // LastError returns the last start error.
 func LastError() string { return yotacore.LastError() }
 

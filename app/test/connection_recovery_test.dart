@@ -24,6 +24,9 @@ class _Core extends CoreServiceBase {
   bool permissionRevoked = false;
 
   @override
+  int get diagnosticsPort => 12345;
+
+  @override
   Future<void> start(String configJson) async {
     started.add(configJson);
     setStatus(CoreStatus.starting);
@@ -50,6 +53,8 @@ class _Core extends CoreServiceBase {
 }
 
 class _DashboardDiagnostics extends CoreDiagnostics {
+  _DashboardDiagnostics() : super(port: 12345, secret: 'test');
+
   @override
   Stream<TrafficSample> traffic() => Stream.value((upload: 1000000, download: 4000000));
 }
@@ -160,6 +165,7 @@ void main() {
       },
     );
     await state.connect();
+    final firstSecret = state.diagnostics!.secret;
     await state.checkConnection();
     reachable = false;
     await state.checkConnection();
@@ -169,6 +175,7 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
     expect(core.retries, 1);
     expect(state.reconnecting, isFalse);
+    expect(state.diagnostics!.secret, isNot(firstSecret));
     await state.shutdown();
     await tester.pump(const Duration(minutes: 1));
     expect(core.retries, 1);

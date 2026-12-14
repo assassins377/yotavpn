@@ -6,6 +6,7 @@
 //	char* YotaStart(const char* config) // NULL on success, error text otherwise
 //	char* YotaStop(void)                // NULL on success, error text otherwise
 //	char* YotaStatus(void)              // "stopped" | "starting" | "running" | "error"
+//	int   YotaDiagnosticsPort(void)     // actual loopback port, or zero
 //	char* YotaLastError(void)
 //	char* YotaPollLogs(void)            // buffered "level\tmessage\n" lines, may be ""
 //	char* YotaVersion(void)             // pinned sing-box version
@@ -67,6 +68,11 @@ func YotaStop() *C.char {
 //export YotaStatus
 func YotaStatus() *C.char {
 	return C.CString(yotacore.Status())
+}
+
+//export YotaDiagnosticsPort
+func YotaDiagnosticsPort() C.int {
+	return C.int(yotacore.DiagnosticsPort())
 }
 
 //export YotaLastError

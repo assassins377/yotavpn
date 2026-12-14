@@ -4,11 +4,16 @@ library;
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:yotavpn/config/app_settings.dart';
 import 'package:yotavpn/config/config_generator.dart';
 import 'package:yotavpn/core/core_service.dart';
 import 'package:yotavpn/core/desktop_core_service.dart';
+import 'package:yotavpn/platform/system_proxy.dart';
 import 'package:yotavpn/profiles/link_parser.dart';
+import 'package:yotavpn/profiles/profile_store.dart';
+import 'package:yotavpn/profiles/secret_store.dart';
+import 'package:yotavpn/ui/app_state.dart';
 
 /// Integration test against the real libyotacore.so (make -C core linux).
 /// Skipped when the library has not been built.
@@ -40,5 +45,54 @@ void main() {
     await expectLater(core.start('{"inbounds":[{"type":"nope"}]}'), throwsStateError);
     expect(core.currentStatus, CoreStatus.error);
     await core.dispose();
+  }, skip: available ? false : 'libyotacore.so not built');
+
+  test('Clash API binds a free loopback port when 9090 is occupied', () async {
+    try {
+      final occupied = await ServerSocket.bind(InternetAddress.loopbackIPv4, 9090);
+      addTearDown(occupied.close);
+    } on SocketException catch (error) {
+      // Linux EADDRINUSE means another service already holds the port.
+      if (error.osError?.errorCode != 98) rethrow;
+    }
+    SharedPreferences.setMockInitialValues({});
+    final core = DesktopCoreService(libraryPath: lib);
+    final state = AppState(
+      core: core,
+      store: ProfileStore(secrets: MemorySecretStore()),
+      systemProxy: NoopSystemProxy(),
+      diagnosticsEnabled: true,
+      measureConnection: (_) async => 10,
+    );
+    addTearDown(() async {
+      await state.shutdown();
+      state.dispose();
+      await core.dispose();
+    });
+    await state.importText('hy2://pw@hy.example.com:443#test');
+    await state.updateSettings(
+      (_) => const AppSettings(mode: ConnectionMode.systemProxy, proxyPort: 0, logLevel: 'error'),
+    );
+    await state.connect();
+
+    expect(state.lastError, isNull);
+    expect(core.currentStatus, CoreStatus.running);
+    expect(state.diagnostics, isNotNull);
+    final diagnostics = state.diagnostics!;
+    expect(diagnostics.port, inInclusiveRange(1, 65535));
+    expect(core.diagnosticsPort, diagnostics.port);
+    expect(diagnostics.port, isNot(9090));
+    expect(await diagnostics.connections(), isEmpty);
+
+    final client = HttpClient()..findProxy = (_) => 'DIRECT';
+    addTearDown(() => client.close(force: true));
+    final request = await client.getUrl(Uri.http('127.0.0.1:${diagnostics.port}', '/connections'));
+    final response = await request.close();
+    expect(response.statusCode, HttpStatus.unauthorized);
+    await response.drain<void>();
+
+    await state.disconnect();
+    expect(core.diagnosticsPort, isNull);
+    expect(state.diagnostics, isNull);
   }, skip: available ? false : 'libyotacore.so not built');
 }

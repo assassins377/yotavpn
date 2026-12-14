@@ -67,7 +67,7 @@ class YotaVpnService : VpnService(), CorePlatform {
             if (monitorDelegate.isInitialized()) monitor.close()
         }
 
-        override fun publishRunning() = CoreEvents.status("running")
+        override fun publishRunning() = CoreEvents.status("running", core.diagnosticsPort())
         override fun publishError(e: Throwable) {
             CoreEvents.log("error", e.message ?: e.toString())
             CoreEvents.status("error")
