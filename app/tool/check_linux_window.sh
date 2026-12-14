@@ -8,6 +8,8 @@ exec timeout --kill-after=5s 60s xvfb-run -a dbus-run-session -- bash -eu -o pip
   export XDG_CONFIG_HOME="$temp/config"
   export XDG_DATA_HOME="$temp/data"
   export LIBGL_ALWAYS_SOFTWARE=1
+  export GDK_BACKEND=x11
+  export GDK_SCALE=1
   "$@" > "$temp/yotavpn.log" 2>&1 &
   pid=$!
   cleanup() {
@@ -20,13 +22,14 @@ exec timeout --kill-after=5s 60s xvfb-run -a dbus-run-session -- bash -eu -o pip
 
   window="$(timeout 35s xdotool search --sync --onlyvisible --name "^yotavpn$")"
   kill -0 "$pid"
+  geometry="$(xdotool getwindowgeometry --shell "$window")"
+  if ! grep -qx "WIDTH=420" <<< "$geometry" || ! grep -qx "HEIGHT=620" <<< "$geometry"; then
+    printf "%s\n" "Expected a 420x620 client area:" "$geometry" >&2
+    exit 1
+  fi
   if [[ -n "${YOTAVPN_PREVIEW_DIR:-}" ]]; then
     mkdir -p "$YOTAVPN_PREVIEW_DIR"
-    timeout 8s xdotool windowsize --sync "$window" 1200 760
     sleep 0.5
     import -window "$window" "$YOTAVPN_PREVIEW_DIR/desktop.png"
-    timeout 8s xdotool windowsize --sync "$window" 390 780
-    sleep 0.5
-    import -window "$window" "$YOTAVPN_PREVIEW_DIR/phone-width.png"
   fi
 ' yotavpn-window-check "$@"

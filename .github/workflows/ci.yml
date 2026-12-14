@@ -159,6 +159,9 @@ jobs:
           CGO_ENABLED=1 go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w -checklinkname=0" -buildmode=c-shared -o ../app/native/windows/yotacore.dll ./cshared
       - working-directory: app
         run: flutter build windows --release
+      - name: Check the fixed Windows window
+        shell: pwsh
+        run: ./app/tool/check_windows_window.ps1 -Executable ./app/build/windows/x64/runner/Release/yotavpn.exe
       - uses: actions/upload-artifact@v4
         with:
           name: yotavpn-windows
