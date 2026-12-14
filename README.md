@@ -7,6 +7,18 @@
 > Предварительная версия — [v0.1.13](https://github.com/assassins377/yotavpn/releases/tag/v0.1.13).
 > Доступны Windows x64, Android arm64-v8a и Linux x64. Способы установки указаны на странице релиза.
 
+## Проверка скачанных файлов
+
+Для выпусков с `SHA256SUMS` скачайте пакет и манифест из одной версии. Для проверки происхождения манифеста используйте актуальный GitHub CLI.
+
+```sh
+gh attestation verify SHA256SUMS --repo assassins377/yotavpn --signer-workflow assassins377/yotavpn/.github/workflows/ci.yml --source-ref refs/heads/main
+```
+
+Можно подставить имя скачанного пакета вместо `SHA256SUMS`, чтобы проверить аттестацию самого файла. Чтобы сверить контрольную сумму пакета с манифестом, используйте `sha256sum --check --ignore-missing SHA256SUMS` на Linux. В PowerShell выполните `Get-FileHash -Algorithm SHA256 -LiteralPath '<имя файла>'` и сравните результат со строкой этого файла в манифесте.
+
+Аттестация подтверждает происхождение файла из GitHub Actions. Для подписи Android APK в Preview используется отладочный ключ Gradle.
+
 ## Архитектура
 
 ```
@@ -45,7 +57,7 @@ UI ничего не знает о протоколах: он хранит пр�
 * по умолчанию только IPv4 (TUN и DNS, `ipv4_only`) — IPv6 включается опцией «Поддержка IPv6»;
   опция «Блокировать QUIC (UDP 443)» переводит браузеры на TCP; скорость канала Hysteria2 up/down (Мбит/с) берётся из ссылки, иначе из настроек,
   а если не задана нигде — авто (BBR);
-* приложение использует локальный Clash API на `127.0.0.1:9090` с токеном для отображения скорости и проверки задержки через активный профиль;
+* приложение использует локальный Clash API для отображения скорости и проверки задержки через активный профиль. ОС назначает свободный порт на `127.0.0.1` при запуске ядра, а приложение создаёт отдельный токен для каждого подключения.
 * опция «Российские сайты напрямую» (по умолчанию выключена): `.ru/.su/.рф` + remote rule-set `geoip-ru` и `geosite-category-ru`, скачиваются через прокси (`http_clients`).
   Если прокси недоступен при первом запуске, rule-set не скачается и ядро не стартует; потом он берётся из `cache_file`.
 
@@ -53,18 +65,21 @@ UI ничего не знает о протоколах: он хранит пр�
 
 ## Сборка
 
-Нужны: Go ≥ 1.26, Flutter stable, для Android — Android SDK + NDK, JDK 17.
+Нужны Go версии из `core/go.mod` и Flutter stable. Для Android также нужны Android SDK, NDK и JDK 17.
 
 ### Ядро
 
 ```bash
 cd core
 make vet            # go vet с тегами with_quic,with_utls,with_gvisor,with_clash_api
+make test           # тесты Go с теми же настройками проверки linkname, что и сборка
 make check          # bin/yotacheck
 make linux          # ../app/native/linux/libyotacore.so
 make windows        # ../app/native/windows/yotacore.dll (на Windows с MinGW или кросс-компиляция)
 make android        # ../app/android/app/libs/yotacore.aar (gomobile)
 ```
+
+Флаг `-checklinkname=0` совпадает с настройкой сборки закреплённой версии sing-box. Параметры `-s -w` уменьшают размер релизных файлов, убирая отладочную информацию. Команда `make test LINKNAME_FLAGS=` запускает проверку с обычными ограничениями Go и помогает при обновлении ядра выяснить, нужен ли ещё флаг совместимости. CI проверяет запуск и остановку ядра через FFI на готовых библиотеках Linux и Windows.
 
 Для `make android` один раз: `go install golang.org/x/mobile/cmd/gomobile@latest && gomobile init`.
 Эталон полноценной Android/iOS-обвязки — собственный `libbox` sing-box (`go run ./cmd/internal/build_libbox -target android` в репозитории sing-box), им пользуются официальные клиенты SFA/SFI.

@@ -42,6 +42,10 @@ abstract class CoreService {
   Stream<CoreStatus> get status;
   Stream<CoreLogLine> get logs;
   CoreStatus get currentStatus;
+
+  /// The OS-assigned Clash API port of a running session, when available.
+  int? get diagnosticsPort => null;
+
   Future<String> version();
   Future<void> dispose();
 }

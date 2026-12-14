@@ -6,24 +6,32 @@ import io.flutter.plugin.common.EventChannel
 
 /** Delivers status/log events to Dart on the main thread. */
 object CoreEvents : EventChannel.StreamHandler {
+    private data class Status(val value: String, val diagnosticsPort: Int = 0)
+
     private val main = Handler(Looper.getMainLooper())
     private var sink: EventChannel.EventSink? = null
-    @Volatile var lastStatus: String = "stopped"
-        private set
+    @Volatile private var lastStatus = Status("stopped")
 
     override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
         sink = events
-        status(lastStatus)
+        publishStatus(lastStatus)
     }
 
     override fun onCancel(arguments: Any?) {
         sink = null
     }
 
-    fun status(value: String) {
-        lastStatus = value
+    fun status(value: String, diagnosticsPort: Int = 0) {
+        val status = Status(value, diagnosticsPort)
+        lastStatus = status
         android.util.Log.i("Yotavpn", "status: $value")
-        main.post { sink?.success(mapOf("type" to "status", "value" to value)) }
+        publishStatus(status)
+    }
+
+    private fun publishStatus(status: Status) {
+        main.post {
+            sink?.success(mapOf("type" to "status", "value" to status.value, "diagnosticsPort" to status.diagnosticsPort))
+        }
     }
 
     fun log(level: String, message: String) {

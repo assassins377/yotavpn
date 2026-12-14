@@ -418,6 +418,21 @@ void main() {
       expect(core.currentStatus, CoreStatus.stopped);
     });
 
+    test('dispose during enable restores the proxy after enable finishes', () async {
+      final (state, proxy, core) = await connecting();
+      final connect = state.connect();
+      await waitFor(() => proxy.calls.contains('enable:start'));
+      state.dispose();
+      expect(proxy.calls, ['enable:start']);
+
+      proxy.enableGate.complete();
+      await connect;
+      await waitFor(() => proxy.calls.contains('disable'));
+      expect(proxy.calls, ['enable:start', 'enable:done', 'disable']);
+      expect(proxy.enabled, isFalse);
+      await core.dispose();
+    });
+
     test('enable() failing while a disconnect is pending still ends disconnected', () async {
       final (state, proxy, core) = await connecting();
       proxy.enableError = StateError('denied');
@@ -461,6 +476,14 @@ void main() {
       await state.toggle();
       expect(core.currentStatus, CoreStatus.stopped);
       expect(proxy.enabled, isFalse);
+    });
+
+    test('four quick toggles cancel both queued starts and end disconnected', () async {
+      final (state, proxy, core) = await connecting();
+      proxy.enableGate.complete();
+      await Future.wait(List.generate(4, (_) => state.toggle()));
+      expect(core.currentStatus, CoreStatus.stopped);
+      expect(proxy.calls, isEmpty);
     });
 
     test('normal connect then disconnect still restores the proxy', () async {

@@ -30,5 +30,6 @@ object GoCoreBridge : CoreBridge {
 
     override fun stop() = Mobile.stop()
     override fun status(): String = Mobile.status()
+    override fun diagnosticsPort(): Int = Mobile.diagnosticsPort()
     override fun version(): String = Mobile.version()
 }

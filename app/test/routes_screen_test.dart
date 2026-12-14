@@ -30,6 +30,8 @@ List<RoutedConnection> _snapshot(List<Object?> rows) =>
     RoutedConnection.decodeSnapshot(jsonEncode({'connections': rows}));
 
 class _Diagnostics extends CoreDiagnostics {
+  _Diagnostics() : super(port: 12345, secret: 'test');
+
   var rows = <Object?>[_game, _browser];
   var fail = false;
   var calls = 0;

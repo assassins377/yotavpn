@@ -34,5 +34,6 @@ interface CoreBridge {
     fun start(config: String, platform: CorePlatform)
     fun stop()
     fun status(): String
+    fun diagnosticsPort(): Int = 0
     fun version(): String
 }

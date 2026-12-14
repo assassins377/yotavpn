@@ -46,6 +46,7 @@ class RecordingProxy implements SystemProxy {
   final enabledWith = <(String, int)>[];
   int disables = 0;
   Object? enableError;
+  Object? disableError;
 
   @override
   Future<void> enable(String host, int port) async {
@@ -56,6 +57,7 @@ class RecordingProxy implements SystemProxy {
   @override
   Future<void> disable() async {
     disables++;
+    if (disableError != null) throw disableError!;
   }
 
   @override
@@ -95,6 +97,25 @@ Future<void> _waitStartBlocked(GatedCore core) async {
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test('failed proxy rollback is retried on shutdown', () async {
+    final (s, core, proxy) = await _ready(ConnectionMode.systemProxy);
+    proxy.enableError = StateError('enable denied');
+    proxy.disableError = StateError('restore denied');
+    final connect = s.connect();
+    await _waitStartBlocked(core);
+    core.release();
+    await connect;
+
+    expect(s.lastError, contains('enable denied'));
+    expect(s.logs.any((line) => line.message.contains('restore denied')), isTrue);
+    expect(core.currentStatus, CoreStatus.stopped);
+    expect(proxy.disables, 1);
+
+    proxy.disableError = null;
+    await s.shutdown();
+    expect(proxy.disables, 2);
+  });
 
   group('settings changed while connecting use the snapshot taken at connect start', () {
     test('system proxy -> TUN mid-connect: proxy is enabled, active mode stays system proxy', () async {

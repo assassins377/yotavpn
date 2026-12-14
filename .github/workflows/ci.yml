@@ -13,6 +13,7 @@ env:
        (github.event_name == 'push' &&
         startsWith(github.event.head_commit.message, 'Release YotaVPN v'))) }}
   GO_TAGS: with_quic,with_utls,with_gvisor,with_clash_api,badlinkname,tfogo_checklinkname0
+  GO_LINKNAME_FLAGS: -checklinkname=0
 
 jobs:
   core:
@@ -29,10 +30,10 @@ jobs:
           cache-dependency-path: core/go.sum
       - run: go build ./...
       - run: go vet -tags "$GO_TAGS" ./...
-      # sing-box needs the project build tags and -checklinkname=0 to link.
-      - run: go test -race -count=1 -tags "$GO_TAGS" -ldflags "-checklinkname=0" ./...
-      - run: go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w -checklinkname=0" -o bin/yotacheck ./cmd/yotacheck
-      - run: go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w -checklinkname=0" -buildmode=c-shared -o bin/libyotacore.so ./cshared
+      - name: Run core tests with the build's linkname settings
+        run: make test TAGS="$GO_TAGS" LINKNAME_FLAGS="$GO_LINKNAME_FLAGS" GO_TEST_FLAGS="-race -count=1"
+      - run: go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w $GO_LINKNAME_FLAGS" -o bin/yotacheck ./cmd/yotacheck
+      - run: go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w $GO_LINKNAME_FLAGS" -buildmode=c-shared -o bin/libyotacore.so ./cshared
       - uses: actions/upload-artifact@v4
         with:
           name: core-linux
@@ -103,7 +104,7 @@ jobs:
           gomobile init
           mkdir -p ../app/android/app/libs
           gomobile bind -v -target=android/arm64,android/arm,android/amd64 -androidapi 21 \
-            -javapkg=io.yotavpn.core -trimpath -tags "$GO_TAGS" -ldflags "-s -w -checklinkname=0" \
+            -javapkg=io.yotavpn.core -trimpath -tags "$GO_TAGS" -ldflags "-s -w $GO_LINKNAME_FLAGS" \
             -o ../app/android/app/libs/yotacore.aar ./mobile
       - name: Build debug APK
         if: env.PUBLISH_RELEASE != 'true'
@@ -156,9 +157,14 @@ jobs:
         shell: bash
         run: |
           mkdir -p ../app/native/windows
-          CGO_ENABLED=1 go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w -checklinkname=0" -buildmode=c-shared -o ../app/native/windows/yotacore.dll ./cshared
+          CGO_ENABLED=1 go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w $GO_LINKNAME_FLAGS" -buildmode=c-shared -o ../app/native/windows/yotacore.dll ./cshared
       - working-directory: app
         run: flutter build windows --release
+      - name: Test the packaged Windows core
+        working-directory: app
+        env:
+          YOTACORE_LIB: ${{ github.workspace }}/app/build/windows/x64/runner/Release/yotacore.dll
+        run: flutter test test/desktop_core_test.dart
       - name: Check the fixed Windows window
         shell: pwsh
         run: ./app/tool/check_windows_window.ps1 -Executable ./app/build/windows/x64/runner/Release/yotavpn.exe
@@ -334,19 +340,16 @@ jobs:
           path: dist/*.rpm
           if-no-files-found: error
 
-  publish-release:
-    name: Publish Windows, Android and Linux preview
+  release-files:
+    name: Assemble and attest release files
     runs-on: ubuntu-latest
     needs: [android, windows, linux, linux-arch, linux-rpm]
-    if: >-
-      github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' ||
-       (github.event_name == 'push' &&
-        startsWith(github.event.head_commit.message, 'Release YotaVPN v')))
     permissions:
-      contents: write
-    concurrency:
-      group: yotavpn-release
+      contents: read
+      attestations: write
+      id-token: write
+    outputs:
+      version: ${{ steps.assemble.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -357,39 +360,115 @@ jobs:
           path: windows
       - uses: actions/download-artifact@v4
         with:
-          name: yotavpn-android-release
+          name: ${{ env.PUBLISH_RELEASE == 'true' && 'yotavpn-android-release' || 'yotavpn-debug-apk' }}
           path: android
       - uses: actions/download-artifact@v4
         with:
           pattern: yotavpn-linux-*
           merge-multiple: true
           path: dist
-      - name: Verify and publish assets
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Assemble assets and generate SHA256SUMS
+        id: assemble
         run: |
           set -euo pipefail
           version="$(sed -nE 's/^version: ([0-9]+\.[0-9]+\.[0-9]+)\+[0-9]+$/\1/p' app/pubspec.yaml)"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          tag="v$version"
-          notes="docs/releases/$tag.md"
-          test -s "$notes"
           test -s windows/yotavpn.exe
           test -s windows/yotacore.dll
           test -d windows/data
           windows_asset="yotavpn-$version-windows-x64.zip"
-          android_asset="yotavpn-$version-arm64-v8a.apk"
-          linux_tar="yotavpn-$version-linux-x64.tar.gz"
-          linux_deb="yotavpn-$version-linux-x64.deb"
-          linux_appimage="yotavpn-$version-linux-x64.AppImage"
-          linux_arch="yotavpn-$version-1-x86_64.pkg.tar.zst"
-          linux_rpm="yotavpn-$version-linux-x64.rpm"
-          for asset in "$linux_tar" "$linux_deb" "$linux_appimage" "$linux_arch" "$linux_rpm"; do
+          if [[ "$PUBLISH_RELEASE" == 'true' ]]; then
+            android_source=android/app-arm64-v8a-release.apk
+            android_asset="yotavpn-$version-arm64-v8a.apk"
+          else
+            android_source=android/app-debug.apk
+            android_asset="yotavpn-$version-android-debug.apk"
+          fi
+          test -s "$android_source"
+          linux_assets=(
+            "yotavpn-$version-linux-x64.tar.gz"
+            "yotavpn-$version-linux-x64.deb"
+            "yotavpn-$version-linux-x64.AppImage"
+            "yotavpn-$version-1-x86_64.pkg.tar.zst"
+            "yotavpn-$version-linux-x64.rpm"
+          )
+          mkdir release-files
+          for asset in "${linux_assets[@]}"; do
             test -s "dist/$asset"
+            cp "dist/$asset" release-files/
           done
-          (cd windows && zip -qr "../dist/$windows_asset" .)
-          cp android/app-arm64-v8a-release.apk "dist/$android_asset"
-          gh release create "$tag" "dist/$windows_asset" "dist/$android_asset" \
-            "dist/$linux_tar" "dist/$linux_deb" "dist/$linux_appimage" "dist/$linux_arch" "dist/$linux_rpm" \
-            --target "$GITHUB_SHA" \
-            --title "YotaVPN $tag" --notes-file "$notes" --prerelease --latest=false
+          (cd windows && zip -qr "../release-files/$windows_asset" .)
+          cp "$android_source" "release-files/$android_asset"
+          (
+            cd release-files
+            sha256sum -- "$windows_asset" "$android_asset" "${linux_assets[@]}" > SHA256SUMS
+            sha256sum --check --strict SHA256SUMS
+          )
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+      - name: Sign build provenance
+        id: attest
+        if: >-
+          env.PUBLISH_RELEASE == 'true' ||
+          (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: 'release-files/*'
+      - name: Verify the attestation for each file
+        if: steps.attest.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ATTESTATION_BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          for file in release-files/*; do
+            gh attestation verify "$file" --bundle "$ATTESTATION_BUNDLE" \
+              --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ci.yml" \
+              --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA"
+          done
+      - uses: actions/upload-artifact@v4
+        if: env.PUBLISH_RELEASE == 'true'
+        with:
+          name: yotavpn-release-files
+          path: release-files/
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish Windows, Android and Linux preview
+    runs-on: ubuntu-latest
+    needs: release-files
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' &&
+        startsWith(github.event.head_commit.message, 'Release YotaVPN v')))
+    permissions:
+      contents: write
+      attestations: read
+    concurrency:
+      group: yotavpn-release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: yotavpn-release-files
+          path: release-files
+      - name: Verify and publish assets
+        working-directory: release-files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.release-files.outputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$VERSION"
+          notes="$GITHUB_WORKSPACE/docs/releases/$tag.md"
+          test -s "$notes"
+          gh attestation verify SHA256SUMS --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ci.yml" \
+            --source-ref refs/heads/main --source-digest "$GITHUB_SHA"
+          sha256sum --check --strict SHA256SUMS
+          mapfile -t assets < <(cut -c 67- SHA256SUMS)
+          gh release create "$tag" "${assets[@]}" SHA256SUMS --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "YotaVPN $tag" --notes-file "$notes" --prerelease --latest=false

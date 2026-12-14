@@ -6,10 +6,12 @@ package yotacore
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"os"
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	box "github.com/sagernet/sing-box"
 	"github.com/sagernet/sing-box/dns"
@@ -36,11 +38,12 @@ const (
 type LogFunc func(level, message string)
 
 var (
-	mu       sync.Mutex
-	instance *box.Box
-	cancelFn context.CancelFunc
-	status   = StatusStopped
-	lastErr  string
+	mu              sync.Mutex
+	instance        *box.Box
+	cancelFn        context.CancelFunc
+	status          = StatusStopped
+	lastErr         string
+	diagnosticsPort atomic.Int32
 
 	logMu sync.RWMutex
 	logFn LogFunc
@@ -65,7 +68,10 @@ func emit(level, message string) {
 // sing-box hands every message (down to trace) to platform writers, already
 // formatted with ANSI colours and regardless of log.level. Filter and clean
 // them here so the app shows only the configured level, without escapes.
-type platformWriter struct{ level log.Level }
+type platformWriter struct {
+	level     log.Level
+	boundPort *atomic.Int32
+}
 
 var ansiEscape = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
 
@@ -86,6 +92,15 @@ func StripANSI(s string) string {
 }
 
 func (w platformWriter) WriteMessage(level log.Level, message string) {
+	// sing-box reports the port chosen by the OS in the listener's startup log.
+	// Read it before filtering the logs shown in the app.
+	const listenMessage = "clash-api: restful api listening at "
+	if w.boundPort != nil && level == log.LevelInfo && strings.Contains(message, listenMessage) {
+		address := strings.TrimPrefix(CleanMessage(message), listenMessage)
+		if endpoint, err := netip.ParseAddrPort(address); err == nil && endpoint.Addr() == netip.AddrFrom4([4]byte{127, 0, 0, 1}) {
+			w.boundPort.Store(int32(endpoint.Port()))
+		}
+	}
 	if level > w.level {
 		return
 	}
@@ -164,6 +179,7 @@ func StartWith(parent context.Context, configJSON string, opts StartOptions) err
 	}
 	status = StatusStarting
 	lastErr = ""
+	diagnosticsPort.Store(0)
 	ctx := baseContext(parent, opts)
 	options, err := json.UnmarshalExtendedContext[option.Options](ctx, []byte(configJSON))
 	if err != nil {
@@ -174,10 +190,11 @@ func StartWith(parent context.Context, configJSON string, opts StartOptions) err
 	}
 	options.Log.DisableColor = true
 	ctx, cancel := context.WithCancel(service.ExtendContext(ctx))
+	var boundPort atomic.Int32
 	b, err := box.New(box.Options{
 		Context:           ctx,
 		Options:           options,
-		PlatformLogWriter: platformWriter{level: logLevelOf(options.Log)},
+		PlatformLogWriter: platformWriter{level: logLevelOf(options.Log), boundPort: &boundPort},
 	})
 	if err != nil {
 		cancel()
@@ -189,6 +206,7 @@ func StartWith(parent context.Context, configJSON string, opts StartOptions) err
 		return fail(err)
 	}
 	instance, cancelFn, status = b, cancel, StatusRunning
+	diagnosticsPort.Store(boundPort.Load())
 	emit("info", "yotacore: started (sing-box "+SingBoxVersion+")")
 	return nil
 }
@@ -204,6 +222,7 @@ func fail(err error) error {
 func Stop() error {
 	mu.Lock()
 	defer mu.Unlock()
+	diagnosticsPort.Store(0)
 	if instance == nil {
 		status = StatusStopped
 		return nil
@@ -215,6 +234,10 @@ func Stop() error {
 	emit("info", "yotacore: stopped")
 	return err
 }
+
+// DiagnosticsPort reports the running loopback Clash API's port, or zero.
+// This read never waits for the core to finish starting or stopping.
+func DiagnosticsPort() int32 { return diagnosticsPort.Load() }
 
 // Status returns one of the Status* constants.
 func Status() string {

@@ -1,6 +1,9 @@
 # Yotavpn core. Pinned to sing-box v1.14.9 (see go.mod).
 TAGS    ?= with_quic,with_utls,with_gvisor,with_clash_api,badlinkname,tfogo_checklinkname0
-LDFLAGS ?= -s -w -buildid= -checklinkname=0 -X runtime.godebugDefault=multipathtcp=0,tlssha1=1
+# Matches release/LDFLAGS in the pinned sing-box version.
+LINKNAME_FLAGS ?= -checklinkname=0
+LDFLAGS ?= -s -w -buildid= $(LINKNAME_FLAGS) -X runtime.godebugDefault=multipathtcp=0,tlssha1=1
+GO_TEST_FLAGS ?=
 OUT     ?= ../app/native
 GOFLAGS_COMMON = -trimpath -tags "$(TAGS)" -ldflags "$(LDFLAGS)"
 
@@ -12,7 +15,7 @@ vet:
 	go vet -tags "$(TAGS)" ./...
 
 test:
-	go test -tags "$(TAGS)" ./...
+	go test $(GO_TEST_FLAGS) -tags "$(TAGS)" -ldflags "$(LINKNAME_FLAGS)" ./...
 
 # CLI for testing server configs: ./bin/yotacheck -c config.json
 check:
