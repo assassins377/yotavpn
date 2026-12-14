@@ -18,7 +18,9 @@ class ProxyController {
   Future<void>? _startupRecovery;
   bool _restorePending = false;
 
-  Future<void> recoverStale() => _startupRecovery ??= _recoverStale();
+  Future<void> recoverStale() => _startupRecovery ??= _recoverStale().whenComplete(() {
+    _startupRecovery = null;
+  });
 
   Future<void> _recoverStale() async {
     try {
