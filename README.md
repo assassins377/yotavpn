@@ -7,6 +7,18 @@
 > Предварительная версия — [v0.1.13](https://github.com/assassins377/yotavpn/releases/tag/v0.1.13).
 > Доступны Windows x64, Android arm64-v8a и Linux x64. Способы установки указаны на странице релиза.
 
+## Проверка скачанных файлов
+
+Для выпусков с `SHA256SUMS` скачайте пакет и манифест из одной версии. Для проверки происхождения манифеста используйте актуальный GitHub CLI.
+
+```sh
+gh attestation verify SHA256SUMS --repo assassins377/yotavpn --signer-workflow assassins377/yotavpn/.github/workflows/ci.yml --source-ref refs/heads/main
+```
+
+Можно подставить имя скачанного пакета вместо `SHA256SUMS`, чтобы проверить аттестацию самого файла. Чтобы сверить контрольную сумму пакета с манифестом, используйте `sha256sum --check --ignore-missing SHA256SUMS` на Linux. В PowerShell выполните `Get-FileHash -Algorithm SHA256 -LiteralPath '<имя файла>'` и сравните результат со строкой этого файла в манифесте.
+
+Аттестация подтверждает происхождение файла из GitHub Actions. Для подписи Android APK в Preview используется отладочный ключ Gradle.
+
 ## Архитектура
 
 ```
