@@ -16,14 +16,11 @@ typedef RecoveryState = ({
 /// serialized lifecycle as a manual connect or disconnect.
 class RecoveryController {
   RecoveryController({
-    required RecoveryState Function() readState,
-    required Future<void> Function(ConnectionSnapshot) restore,
-    required void Function() onChange,
+    required this._readState,
+    required this._restore,
+    required this._onChange,
     Future<int> Function(CoreDiagnostics)? measureConnection,
-  }) : _readState = readState,
-       _restore = restore,
-       _onChange = onChange,
-       _measureConnection = measureConnection ?? _measureDelay;
+  }) : _measureConnection = measureConnection ?? _measureDelay;
 
   final RecoveryState Function() _readState;
   final Future<void> Function(ConnectionSnapshot) _restore;

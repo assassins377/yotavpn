@@ -9,9 +9,8 @@ import 'system_proxy.dart';
 /// Owns the system proxy for a connection. The caller serializes apply/restore
 /// with changes to the core, so the proxy always uses the session's own port.
 class ProxyController {
-  ProxyController(this._proxy, {required bool isAndroid, required void Function(CoreLogLine) onLog})
-    : _supported = !isAndroid && !kIsWeb && (Platform.isWindows || Platform.isLinux),
-      _onLog = onLog;
+  ProxyController(this._proxy, {required bool isAndroid, required this._onLog})
+    : _supported = !isAndroid && !kIsWeb && (Platform.isWindows || Platform.isLinux);
 
   final SystemProxy _proxy;
   final bool _supported;

@@ -23,22 +23,16 @@ typedef ConnectionConfiguration = ({
 /// Owns the active session and serializes manual operations and recovery.
 class ConnectionController {
   ConnectionController({
-    required CoreService core,
-    required ProxyController proxy,
+    required this._core,
+    required this._proxy,
     required this.isAndroid,
-    required bool diagnosticsEnabled,
-    required Future<void> Function() ready,
-    required ConnectionConfiguration Function() readConfiguration,
-    required void Function() onChange,
-    required void Function(CoreLogLine) onLog,
+    required this._diagnosticsEnabled,
+    required this._ready,
+    required this._readConfiguration,
+    required this._onChange,
+    required this._onLog,
     Future<int> Function(CoreDiagnostics)? measureConnection,
-  }) : _core = core,
-       _proxy = proxy,
-       _diagnosticsEnabled = diagnosticsEnabled,
-       _ready = ready,
-       _readConfiguration = readConfiguration,
-       _onChange = onChange,
-       _onLog = onLog {
+  }) {
     _recovery = RecoveryController(
       readState: _recoveryState,
       restore: _restoreConnection,
