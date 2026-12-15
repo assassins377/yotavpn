@@ -319,50 +319,56 @@ class AppState extends ChangeNotifier {
     _loggedWarning = w;
   }
 
+  Future<void> _saveSelectedId(String? id) async {
+    await store.saveSelectedId(id);
+    selectedId = id;
+  }
+
+  Future<void> _saveProfiles(List<Profile> next, {required String? nextSelection}) async {
+    await store.saveProfiles(next);
+    profiles = next;
+    _syncStoreWarning();
+    try {
+      if (nextSelection != selectedId) await _saveSelectedId(nextSelection);
+    } on ProfileStorageException {
+      throw const ProfileStorageException('Список профилей сохранён. Не удалось сохранить выбор сервера.');
+    } finally {
+      if (!_disposed) notifyListeners();
+    }
+  }
+
   /// Imports links / subscription text. Returns the parse result for UI feedback.
-  /// Throws [ProfilesUnavailableException] if stored profiles could not be loaded.
+  /// Throws [ProfileStorageException] if the data could not be loaded or saved.
   Future<ParseResult> importText(String text) => _mutate(() async {
     _requireProfilesLoaded();
     final result = parseMany(text);
     if (result.profiles.isNotEmpty) {
-      profiles = [...profiles, ...result.profiles];
-      selectedId ??= result.profiles.first.id;
-      await store.saveProfiles(profiles);
-      _syncStoreWarning();
-      await store.saveSelectedId(selectedId);
-      notifyListeners();
+      await _saveProfiles([...profiles, ...result.profiles], nextSelection: selectedId ?? result.profiles.first.id);
     }
     return result;
   });
 
   Future<void> deleteProfile(String id) => _mutate(() async {
     _requireProfilesLoaded();
-    profiles = profiles
+    final next = profiles
         .where((p) => p.id != id)
         .map((p) => p.detourId == id ? p.copyWith(clearDetour: true) : p)
         .toList();
-    if (selectedId == id) selectedId = profiles.isEmpty ? null : profiles.first.id;
-    await store.saveProfiles(profiles);
-    _syncStoreWarning();
-    await store.saveSelectedId(selectedId);
-    notifyListeners();
+    await _saveProfiles(next, nextSelection: selectedId == id ? next.firstOrNull?.id : selectedId);
   });
 
   Future<void> setDetour(String id, String? detourId) => _mutate(() async {
     _requireProfilesLoaded();
-    profiles = profiles
+    final next = profiles
         .map((p) => p.id == id ? p.copyWith(detourId: detourId, clearDetour: detourId == null) : p)
         .toList();
-    await store.saveProfiles(profiles);
-    _syncStoreWarning();
-    notifyListeners();
+    await _saveProfiles(next, nextSelection: selectedId);
   });
 
   Future<void> select(String id) => _mutate(() async {
     _requireProfilesLoaded();
-    selectedId = id;
-    await store.saveSelectedId(id);
-    notifyListeners();
+    await _saveSelectedId(id);
+    if (!_disposed) notifyListeners();
   });
 
   void _requireSubscriptionsLoaded() {
@@ -412,16 +418,10 @@ class AppState extends ChangeNotifier {
     ]);
   });
 
-  Future<void> _replaceProfilesFromSubscription(List<Profile> next) async {
-    await store.saveProfiles(next);
-    profiles = next;
-    _syncStoreWarning();
-    if (!profiles.any((profile) => profile.id == selectedId)) {
-      selectedId = profiles.firstOrNull?.id;
-      await store.saveSelectedId(selectedId);
-    }
-    if (!_disposed) notifyListeners();
-  }
+  Future<void> _replaceProfilesFromSubscription(List<Profile> next) => _saveProfiles(
+    next,
+    nextSelection: next.any((profile) => profile.id == selectedId) ? selectedId : next.firstOrNull?.id,
+  );
 
   Future<void> refreshSubscription(String id) async {
     await _ready();
@@ -489,13 +489,14 @@ class AppState extends ChangeNotifier {
   Future<void> updateSettings(AppSettings Function(AppSettings current) update) => _mutate(() async {
     final e = settingsLoadError;
     if (e != null) throw ProfilesUnavailableException('Настройки не загружены, изменения отключены: $e');
-    final wasEnabled = settings.autoReconnect;
-    settings = update(settings).normalizedFor(android: isAndroid);
-    if (wasEnabled != settings.autoReconnect) {
-      _connection.autoReconnectChanged(settings.autoReconnect);
+    final next = update(settings).normalizedFor(android: isAndroid);
+    await store.saveSettings(next);
+    final recoveryChanged = settings.autoReconnect != next.autoReconnect;
+    settings = next;
+    if (!_disposed) {
+      if (recoveryChanged) _connection.autoReconnectChanged(next.autoReconnect);
+      notifyListeners();
     }
-    await store.saveSettings(settings);
-    notifyListeners();
   });
 
   Future<void> toggle() => _connection.toggle();
@@ -528,9 +529,6 @@ class AppState extends ChangeNotifier {
 
 /// Raised when a change is refused because the stored data could not be loaded
 /// (saving would overwrite it).
-class ProfilesUnavailableException implements Exception {
-  ProfilesUnavailableException(this.message);
-  final String message;
-  @override
-  String toString() => message;
+class ProfilesUnavailableException extends ProfileStorageException {
+  const ProfilesUnavailableException(super.message);
 }

@@ -300,6 +300,24 @@ void extraProtocolTests() {
     });
   });
 
+  test('WebSocket early data preserves the remaining query in its original order', () {
+    for (final (path, expected) in [
+      ('/x?ed=2048&foo=bar', '/x?foo=bar'),
+      ('/?ed=2048&foo=bar', '/?foo=bar'),
+      ('/x?foo=a%2Fb&ed=2048&foo=c+d', '/x?foo=a%2Fb&foo=c+d'),
+      ('/x?foo=bar&ed=2048', '/x?foo=bar'),
+    ]) {
+      final encodedPath = Uri.encodeQueryComponent(path);
+      final o = proxyOf('vless://$uuid@w.example.com:443?type=ws&security=tls&path=$encodedPath');
+      expect(o['transport'], {
+        'type': 'ws',
+        'path': expected,
+        'max_early_data': 2048,
+        'early_data_header_name': 'Sec-WebSocket-Protocol',
+      });
+    }
+  });
+
   test('httpupgrade / h2 transports and tls insecure', () {
     final h = proxyOf(
       'vless://$uuid@w.example.com:443?type=httpupgrade&security=tls&path=%2Fu&host=h.example.com&allowInsecure=1',

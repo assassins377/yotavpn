@@ -80,7 +80,11 @@ void main() {
     expect(state.checkedIds, [selected.id, udp.id]);
     expect(state.selectedId, selected.id);
     expect(find.textContaining(ProfileCheckStatus.reservedAddress.label), findsOneWidget);
-    expect(find.textContaining(ProfileCheckStatus.udpResolved.label), findsOneWidget);
+    final udpResult = find.textContaining(ProfileCheckStatus.udpResolved.label);
+    final list = find.descendant(of: find.byType(AlertDialog), matching: find.byType(ListView));
+    final resultsList = find.descendant(of: list, matching: find.byType(Scrollable));
+    await tester.scrollUntilVisible(udpResult, 100, scrollable: resultsList);
+    expect(udpResult, findsOneWidget);
     expect(find.textContaining('203.0.113.19'), findsNothing);
     expect(tester.takeException(), isNull);
 

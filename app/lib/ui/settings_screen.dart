@@ -4,6 +4,7 @@ import 'package:phosphor_icons/phosphor_icons.dart' show PhosphorIconsRegular;
 
 import '../config/app_settings.dart';
 import '../config/config_generator.dart';
+import '../profiles/profile_store.dart' show ProfileStorageException;
 import 'app_state.dart';
 import 'running_apps_dialog.dart';
 
@@ -13,6 +14,16 @@ class SettingsScreen extends StatelessWidget {
   final List<Widget> shortcuts;
 
   static const _windows = MethodChannel('io.yotavpn/windows');
+
+  Future<void> _save(BuildContext context, AppSettings Function(AppSettings) update) async {
+    try {
+      await state.updateSettings(update);
+    } on ProfileStorageException catch (error) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.message)));
+      }
+    }
+  }
 
   Future<void> _pickExecutable(BuildContext context, {bool running = false}) async {
     try {
@@ -29,7 +40,7 @@ class SettingsScreen extends StatelessWidget {
       if (!isWindowsExecutablePath(path)) {
         throw const FormatException('Требуется файл .exe');
       }
-      await state.updateSettings((current) {
+      await _save(context, (current) {
         if (current.directAppPaths.any((existing) => existing.toLowerCase() == path.toLowerCase())) {
           return current;
         }
@@ -58,9 +69,7 @@ class SettingsScreen extends StatelessWidget {
           title: const Text('Автопереподключение'),
           subtitle: const Text('Восстановить соединение после обрыва, пока приложение запущено'),
           value: s.autoReconnect,
-          onChanged: locked
-              ? null
-              : (value) => state.updateSettings((current) => current.copyWith(autoReconnect: value)),
+          onChanged: locked ? null : (value) => _save(context, (current) => current.copyWith(autoReconnect: value)),
         ),
         const ListTile(title: Text('Режим подключения')),
         RadioGroup<ConnectionMode>(
@@ -69,7 +78,7 @@ class SettingsScreen extends StatelessWidget {
             if (locked || v == null) return;
             // Android only supports TUN; never switch it to the system proxy.
             if (android && v != ConnectionMode.tun) return;
-            state.updateSettings((c) => c.copyWith(mode: v));
+            _save(context, (c) => c.copyWith(mode: v));
           },
           child: Column(
             children: [
@@ -122,7 +131,8 @@ class SettingsScreen extends StatelessWidget {
                 tooltip: 'Убрать из исключений',
                 onPressed: locked
                     ? null
-                    : () => state.updateSettings(
+                    : () => _save(
+                        context,
                         (current) => current.copyWith(
                           directAppPaths: current.directAppPaths.where((value) => value != path).toList(),
                         ),
@@ -136,7 +146,7 @@ class SettingsScreen extends StatelessWidget {
           title: const Text('Российские сайты напрямую'),
           subtitle: const Text('.ru / .su / .рф и geoip:ru мимо прокси'),
           value: s.ruDirect,
-          onChanged: busy ? null : (v) => state.updateSettings((c) => c.copyWith(ruDirect: v)),
+          onChanged: busy ? null : (v) => _save(context, (c) => c.copyWith(ruDirect: v)),
         ),
         ListTile(title: const Text('DNS через прокси (DoH)'), subtitle: Text(s.dohServer)),
         SwitchListTile(
@@ -144,14 +154,14 @@ class SettingsScreen extends StatelessWidget {
           title: const Text('Поддержка IPv6'),
           subtitle: const Text('Включайте, только если сервер поддерживает IPv6'),
           value: s.enableIpv6,
-          onChanged: busy ? null : (v) => state.updateSettings((c) => c.copyWith(enableIpv6: v)),
+          onChanged: busy ? null : (v) => _save(context, (c) => c.copyWith(enableIpv6: v)),
         ),
         SwitchListTile(
           key: const Key('block-quic-switch'),
           title: const Text('Блокировать QUIC (UDP 443)'),
           subtitle: const Text('Переключает YouTube и браузер на TCP — часто ускоряет работу поверх Hysteria2'),
           value: s.blockQuic,
-          onChanged: busy ? null : (v) => state.updateSettings((c) => c.copyWith(blockQuic: v)),
+          onChanged: busy ? null : (v) => _save(context, (c) => c.copyWith(blockQuic: v)),
         ),
         const ListTile(
           title: Text('Hysteria2: скорость канала, Мбит/с'),
@@ -167,7 +177,7 @@ class SettingsScreen extends StatelessWidget {
                   label: 'Отдача (up_mbps)',
                   value: s.hy2UpMbps,
                   enabled: !busy,
-                  onChanged: (v) => state.updateSettings((c) => c.copyWith(hy2UpMbps: v)),
+                  onChanged: (v) => _save(context, (c) => c.copyWith(hy2UpMbps: v)),
                 ),
               ),
               const SizedBox(width: 12),
@@ -177,7 +187,7 @@ class SettingsScreen extends StatelessWidget {
                   label: 'Загрузка (down_mbps)',
                   value: s.hy2DownMbps,
                   enabled: !busy,
-                  onChanged: (v) => state.updateSettings((c) => c.copyWith(hy2DownMbps: v)),
+                  onChanged: (v) => _save(context, (c) => c.copyWith(hy2DownMbps: v)),
                 ),
               ),
             ],
@@ -200,7 +210,7 @@ class SettingsScreen extends StatelessWidget {
             ],
             selected: {s.theme},
             showSelectedIcon: false,
-            onSelectionChanged: locked ? null : (v) => state.updateSettings((c) => c.copyWith(theme: v.first)),
+            onSelectionChanged: locked ? null : (v) => _save(context, (c) => c.copyWith(theme: v.first)),
           ),
         ),
         const Divider(),
@@ -208,7 +218,7 @@ class SettingsScreen extends StatelessWidget {
           title: const Text('Подробные логи (debug)'),
           subtitle: const Text('Для поиска проблем; применяется при следующем подключении'),
           value: s.logLevel == 'debug' || s.logLevel == 'trace',
-          onChanged: locked ? null : (v) => state.updateSettings((c) => c.copyWith(logLevel: v ? 'debug' : 'info')),
+          onChanged: locked ? null : (v) => _save(context, (c) => c.copyWith(logLevel: v ? 'debug' : 'info')),
         ),
         const ListTile(title: Text('Ядро'), subtitle: Text('sing-box $singBoxVersion')),
         if (state.isActive)

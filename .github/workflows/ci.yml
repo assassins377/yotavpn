@@ -160,11 +160,11 @@ jobs:
           CGO_ENABLED=1 go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w $GO_LINKNAME_FLAGS" -buildmode=c-shared -o ../app/native/windows/yotacore.dll ./cshared
       - working-directory: app
         run: flutter build windows --release
-      - name: Test the packaged Windows core
+      - name: Run Flutter tests with the packaged Windows core
         working-directory: app
         env:
           YOTACORE_LIB: ${{ github.workspace }}/app/build/windows/x64/runner/Release/yotacore.dll
-        run: flutter test test/desktop_core_test.dart
+        run: flutter test
       - name: Check the fixed Windows window
         shell: pwsh
         run: ./app/tool/check_windows_window.ps1 -Executable ./app/build/windows/x64/runner/Release/yotavpn.exe

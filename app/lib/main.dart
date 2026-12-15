@@ -8,6 +8,7 @@ import 'config/app_settings.dart';
 import 'core/core_factory.dart';
 import 'core/core_service.dart';
 import 'profiles/profile.dart';
+import 'profiles/profile_store.dart' show ProfileStorageException;
 import 'ui/app_state.dart';
 import 'ui/app_theme.dart';
 import 'ui/diagnostics_panel.dart';
@@ -148,8 +149,8 @@ class _RootScreenState extends State<RootScreen> {
     if (!mounted || profile == null) return;
     try {
       await state.select(profile.id);
-    } on ProfilesUnavailableException catch (error) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
+    } on ProfileStorageException catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.message)));
     }
   }
 

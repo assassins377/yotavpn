@@ -10,7 +10,7 @@ enum ProfileCheckStatus {
   dnsFailed('DNS не смог разрешить имя входного сервера.'),
   dnsTimeout('DNS не ответил вовремя.'),
   portUnavailable('Не удалось открыть TCP-соединение с входным сервером.'),
-  reservedAddress('Для служебного адреса проверка порта недоступна.'),
+  reservedAddress('Проверка TCP доступна для публичных адресов.'),
   udpResolved('Адрес входного сервера найден. UDP проверяется при подключении VPN.'),
   reachable('TCP-порт входного сервера доступен. VPN проверяется при подключении.');
 
@@ -74,9 +74,9 @@ Future<ProfileCheckResult> checkProfile(
     return result(ProfileCheckStatus.invalidConfig);
   }
 
+  if (udp) return result(ProfileCheckStatus.udpResolved);
   final endpoints = addresses.where(_isProbeAddress).toList();
   if (endpoints.isEmpty) return result(ProfileCheckStatus.reservedAddress);
-  if (udp) return result(ProfileCheckStatus.udpResolved);
   try {
     await (checkPort ?? _checkTcpPort)(endpoints, port as int);
     return result(ProfileCheckStatus.reachable);
@@ -87,17 +87,41 @@ Future<ProfileCheckResult> checkProfile(
   }
 }
 
-// Link-local infrastructure is outside the scope of a profile port check.
-// Also exclude cloud metadata addresses outside the link-local ranges.
-final _metadataHosts = {InternetAddress('100.100.100.200'), InternetAddress('fd00:ec2::254')};
-
+// Limit the preflight TCP connection to public destinations. VPN connections
+// and DNS-only checks for UDP profiles are independent of this filter.
 bool _isProbeAddress(InternetAddress address) {
   final bytes = address.rawAddress;
-  final mapped =
-      bytes.length == 16 && bytes.take(10).every((octet) => octet == 0) && bytes[10] == 255 && bytes[11] == 255;
-  final actual = mapped ? InternetAddress.fromRawAddress(bytes.sublist(12)) : address;
-  return !actual.isLinkLocal && !_metadataHosts.contains(actual);
+  if (bytes.length == 4) return _isPublicIpv4(bytes);
+  if (bytes.length != 16) return false;
+  final mapped = bytes.take(10).every((octet) => octet == 0) && bytes[10] == 255 && bytes[11] == 255;
+  final nat64 =
+      bytes[0] == 0 &&
+      bytes[1] == 0x64 &&
+      bytes[2] == 0xff &&
+      bytes[3] == 0x9b &&
+      bytes.sublist(4, 12).every((octet) => octet == 0);
+  if (mapped || nat64) return _isPublicIpv4(bytes.sublist(12));
+
+  // Global unicast space, excluding special-purpose and transition ranges.
+  return switch ((bytes[0], bytes[1], bytes[2], bytes[3])) {
+    (0x20, 0x01, 0 || 1, _) => false, // 2001::/23
+    (0x20, 0x01, 0x0d, 0xb8) => false, // 2001:db8::/32
+    (0x20, 0x02, _, _) => false, // 2002::/16
+    (0x3f, 0xff, < 0x10, _) => false, // 3fff::/20
+    (>= 0x20 && < 0x40, _, _, _) => true,
+    _ => false,
+  };
 }
+
+bool _isPublicIpv4(List<int> bytes) => switch ((bytes[0], bytes[1], bytes[2])) {
+  (0 || 10 || 127 || >= 224, _, _) => false,
+  (100, >= 64 && <= 127, _) => false, // Shared address space and cloud metadata.
+  (169, 254, _) => false,
+  (172, >= 16 && <= 31, _) => false,
+  (192, 0, 0 || 2) || (192, 88, 99) || (192, 168, _) => false,
+  (198, 18 || 19, _) || (198, 51, 100) || (203, 0, 113) => false,
+  _ => true,
+};
 
 Future<void> _checkTcpPort(List<InternetAddress> addresses, int port) async {
   final elapsed = Stopwatch()..start();

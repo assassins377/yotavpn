@@ -196,13 +196,22 @@ class ConfigGenerator {
       case 'ws':
         var path = p.path.isEmpty ? '/' : p.path;
         final t = <String, dynamic>{'type': 'ws'};
-        // Xray style early data: /path?ed=2048
-        final ed = RegExp(r'[?&]ed=(\d+)').firstMatch(path);
-        if (ed != null) {
-          t['max_early_data'] = int.parse(ed[1]!);
-          t['early_data_header_name'] = 'Sec-WebSocket-Protocol';
-          path = path.replaceFirst(RegExp(r'[?&]ed=\d+'), '');
-          if (path.isEmpty) path = '/';
+        final queryStart = path.indexOf('?');
+        final fragmentStart = path.indexOf('#');
+        if (queryStart >= 0 && (fragmentStart < 0 || queryStart < fragmentStart)) {
+          final queryEnd = fragmentStart < 0 ? path.length : fragmentStart;
+          // Preserve the encoding and order of the other WebSocket parameters.
+          final parameters = path.substring(queryStart + 1, queryEnd).split('&');
+          final ed = parameters.indexWhere(RegExp(r'^ed=\d+$').hasMatch);
+          final earlyData = ed < 0 ? null : int.tryParse(parameters[ed].substring(3));
+          if (earlyData != null) {
+            t['max_early_data'] = earlyData;
+            t['early_data_header_name'] = 'Sec-WebSocket-Protocol';
+            parameters.removeAt(ed);
+            final endpoint = queryStart == 0 ? '/' : path.substring(0, queryStart);
+            final query = parameters.isEmpty ? '' : '?${parameters.join('&')}';
+            path = '$endpoint$query${path.substring(queryEnd)}';
+          }
         }
         t['path'] = path;
         if (p.hostHeader.isNotEmpty) t['headers'] = {'Host': p.hostHeader};

@@ -3,6 +3,7 @@ import 'package:phosphor_icons/phosphor_icons.dart' show PhosphorIconsRegular;
 import 'package:flutter/services.dart';
 
 import '../profiles/link_parser.dart';
+import '../profiles/profile_store.dart';
 import 'app_state.dart';
 import 'subscriptions_screen.dart';
 
@@ -26,8 +27,10 @@ class ProfilesScreen extends StatelessWidget {
     final ParseResult r;
     try {
       r = await state.importText(text);
-    } on ProfilesUnavailableException catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('$e'), duration: const Duration(seconds: 10)));
+    } on ProfileStorageException catch (e) {
+      if (context.mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(e.message), duration: const Duration(seconds: 10)));
+      }
       return;
     }
     if (!context.mounted) return;
@@ -96,8 +99,8 @@ class ProfilesScreen extends StatelessWidget {
     final messenger = ScaffoldMessenger.of(context);
     try {
       await action;
-    } on ProfilesUnavailableException catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('$e')));
+    } on ProfileStorageException catch (e) {
+      if (context.mounted) messenger.showSnackBar(SnackBar(content: Text(e.message)));
     }
   }
 
