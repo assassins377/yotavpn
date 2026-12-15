@@ -28,6 +28,18 @@ class Fixture(BaseHTTPRequestHandler):
 HTTPServer((sys.argv[1], 18381), Fixture).serve_forever()
 """
 
+DNS_PROBE = r"""
+import socket
+
+query = bytes.fromhex("cafe01000001000000000000") + b"\x03vpn\x04test\x00\x00\x01\x00\x01"
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as dns:
+    dns.settimeout(5)
+    dns.connect(("198.19.0.53", 53))
+    dns.send(query)
+    answer = dns.recv(512)
+assert answer[:2] == query[:2] and answer.endswith(socket.inet_aton("192.0.2.25")), answer.hex()
+"""
+
 
 def ip(*args):
     return subprocess.check_output(("ip", *args), text=True)
@@ -103,7 +115,15 @@ def check(helper, yotacheck, username):
             "method": "aes-128-gcm",
             "password": password,
         }],
-        "route": {"auto_detect_interface": True, "final": "proxy"},
+        "route": {
+            "auto_detect_interface": True,
+            "final": "proxy",
+            "rules": [{"port": 53, "action": "hijack-dns"}],
+        },
+        "dns": {
+            "servers": [{"type": "hosts", "tag": "test-dns", "predefined": {"vpn.test": ["192.0.2.25"]}}],
+            "final": "test-dns",
+        },
         "experimental": {"clash_api": {"external_controller": "127.0.0.1:0", "secret": password}},
     }
     server_config = {
@@ -159,6 +179,7 @@ def check(helper, yotacheck, username):
                     ), text=True)
                     # The origin sees the upstream proxy's bind address.
                     assert response == upstream, response
+                    subprocess.run(in_namespace(client, sys.executable, "-c", DNS_PROBE), check=True)
                 finally:
                     tun.stdin.close()
                     try:
@@ -169,7 +190,7 @@ def check(helper, yotacheck, username):
             assert "yotavpn0" not in ip("-n", client, "link", "show")
             assert [ip("-n", client, family, "rule", "show") for family in ("-4", "-6")] == rules
             assert ip("-n", client, "route", "show", "table", "all") == route
-    print("Linux TUN traffic and route cleanup verified")
+    print("Linux TUN traffic, DNS and route cleanup verified")
 
 
 if __name__ == "__main__":

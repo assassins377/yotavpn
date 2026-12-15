@@ -73,13 +73,11 @@ class DesktopCoreService extends CoreServiceBase {
     String? libraryPath,
     DesktopCoreCall? startCall,
     DesktopCoreCall? stopCall,
-    bool enableLinuxTun = false,
-    String? linuxTunProgram,
+    this._enableLinuxTun = false,
+    this._linuxTunProgram,
   }) : libraryPath = libraryPath ?? defaultLibraryPath(),
        _startCall = startCall ?? _isolateStart,
        _stopCall = stopCall ?? _isolateStop,
-       _enableLinuxTun = enableLinuxTun,
-       _linuxTunProgram = linuxTunProgram,
        _lib = DynamicLibrary.open(libraryPath ?? defaultLibraryPath()) {
     _status = _lib.lookupFunction<_StrFn, _StrFn>('YotaStatus');
     _poll = _lib.lookupFunction<_StrFn, _StrFn>('YotaPollLogs');
