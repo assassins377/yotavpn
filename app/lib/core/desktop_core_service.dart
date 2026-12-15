@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
@@ -6,6 +7,7 @@ import 'dart:isolate';
 import 'package:ffi/ffi.dart';
 
 import 'core_service.dart';
+import 'linux_tun_session.dart';
 
 typedef _StrFn = Pointer<Utf8> Function();
 typedef _StrArgFn = Pointer<Utf8> Function(Pointer<Utf8>);
@@ -60,17 +62,23 @@ Future<DesktopCoreCallResult> _isolateStart(String libraryPath, String? configJs
 Future<DesktopCoreCallResult> _isolateStop(String libraryPath, String? _) =>
     Isolate.run(() => _nativeStop(libraryPath));
 
-/// Loads yotacore.dll / libyotacore.so (built from core/cshared) via dart:ffi.
+/// Uses the FFI core on Windows and for the Linux system proxy.
+/// Packaged Linux TUN uses a separate process with network capabilities.
 ///
 /// Start and stop can block for several seconds (sing-box start, TUN setup,
 /// closing connections), so they run in a separate isolate and never stall the
 /// UI isolate. All start/stop calls are serialized in request order.
 class DesktopCoreService extends CoreServiceBase {
-  DesktopCoreService({String? libraryPath, DesktopCoreCall? startCall, DesktopCoreCall? stopCall})
-    : libraryPath = libraryPath ?? defaultLibraryPath(),
-      _startCall = startCall ?? _isolateStart,
-      _stopCall = stopCall ?? _isolateStop,
-      _lib = DynamicLibrary.open(libraryPath ?? defaultLibraryPath()) {
+  DesktopCoreService({
+    String? libraryPath,
+    DesktopCoreCall? startCall,
+    DesktopCoreCall? stopCall,
+    this._enableLinuxTun = false,
+    this._linuxTunProgram,
+  }) : libraryPath = libraryPath ?? defaultLibraryPath(),
+       _startCall = startCall ?? _isolateStart,
+       _stopCall = stopCall ?? _isolateStop,
+       _lib = DynamicLibrary.open(libraryPath ?? defaultLibraryPath()) {
     _status = _lib.lookupFunction<_StrFn, _StrFn>('YotaStatus');
     _poll = _lib.lookupFunction<_StrFn, _StrFn>('YotaPollLogs');
     _version = _lib.lookupFunction<_StrFn, _StrFn>('YotaVersion');
@@ -81,6 +89,10 @@ class DesktopCoreService extends CoreServiceBase {
   final String libraryPath;
   final DesktopCoreCall _startCall;
   final DesktopCoreCall _stopCall;
+  final bool _enableLinuxTun;
+  final String? _linuxTunProgram;
+  LinuxTunSession? _tun;
+  bool _usingLinuxTun = false;
   final DynamicLibrary _lib;
   late final _StrFn _status;
   late final _StrFn _poll;
@@ -93,6 +105,7 @@ class DesktopCoreService extends CoreServiceBase {
 
   @override
   int? get diagnosticsPort {
+    if (_usingLinuxTun) return _tun?.diagnosticsPort;
     final port = _readDiagnosticsPort?.call() ?? 0;
     return port > 0 ? port : null;
   }
@@ -113,6 +126,7 @@ class DesktopCoreService extends CoreServiceBase {
   int _blocking = 0;
 
   void _tick() {
+    if (_usingLinuxTun) return;
     final logs = _take(_poll()) ?? '';
     for (final line in logs.split('\n')) {
       if (line.isEmpty) continue;
@@ -142,6 +156,15 @@ class DesktopCoreService extends CoreServiceBase {
 
   @override
   Future<void> start(String configJson) => _serial(() async {
+    final useLinuxTun = _enableLinuxTun && _hasTunInbound(configJson);
+    if (_tun != null || (useLinuxTun && currentStatus == CoreStatus.running)) {
+      throw StateError('Сначала завершите действующее подключение.');
+    }
+    _usingLinuxTun = useLinuxTun;
+    if (useLinuxTun) {
+      await _startLinuxTun(configJson);
+      return;
+    }
     setStatus(CoreStatus.starting);
     _blocking++;
     final DesktopCoreCallResult r;
@@ -162,8 +185,60 @@ class DesktopCoreService extends CoreServiceBase {
     setStatus(CoreStatus.running);
   });
 
+  static bool _hasTunInbound(String config) {
+    try {
+      if (jsonDecode(config) case {'inbounds': final List<dynamic> inbounds}) {
+        return inbounds.any((inbound) => inbound is Map && inbound['type'] == 'tun');
+      }
+    } on FormatException {
+      // Let the FFI core report invalid configuration using its normal path.
+    }
+    return false;
+  }
+
+  Future<void> _startLinuxTun(String config) async {
+    setStatus(CoreStatus.starting);
+    try {
+      final tun = await LinuxTunSession.start(config, program: _linuxTunProgram, onLog: addLog);
+      _tun = tun;
+      setStatus(CoreStatus.running);
+      unawaited(
+        tun.exitCode.then<void>(
+          (code) => _linuxTunExited(tun, 'Процесс Linux TUN завершился с кодом $code.'),
+          onError: (Object error) => _linuxTunExited(tun, 'Не удалось прочитать состояние Linux TUN: $error'),
+        ),
+      );
+    } catch (_) {
+      setStatus(CoreStatus.error);
+      rethrow;
+    }
+  }
+
+  void _linuxTunExited(LinuxTunSession tun, String message) {
+    if (!identical(_tun, tun)) return;
+    _tun = null;
+    if (currentStatus == CoreStatus.stopping) return;
+    addLog('error', message);
+    setStatus(CoreStatus.error);
+  }
+
+  Future<void> _stopLinuxTun() async {
+    setStatus(CoreStatus.stopping);
+    try {
+      await _tun?.stop();
+      setStatus(CoreStatus.stopped);
+    } catch (_) {
+      setStatus(CoreStatus.error);
+      rethrow;
+    }
+  }
+
   @override
   Future<void> stop() => _serial(() async {
+    if (_usingLinuxTun) {
+      await _stopLinuxTun();
+      return;
+    }
     setStatus(CoreStatus.stopping);
     _blocking++;
     final DesktopCoreCallResult r;
@@ -188,6 +263,11 @@ class DesktopCoreService extends CoreServiceBase {
   @override
   Future<void> dispose() async {
     _timer?.cancel();
+    if (_enableLinuxTun) {
+      await _serial(() async {
+        if (_usingLinuxTun) await _stopLinuxTun();
+      }).catchError((Object _) {});
+    }
     await super.dispose();
   }
 }

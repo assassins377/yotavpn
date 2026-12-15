@@ -22,7 +22,7 @@ CoreService createCoreService({bool forceFake = false, CoreService Function()? d
   if (os == 'android') return AndroidCoreService();
   if (os == 'windows' || os == 'linux') {
     try {
-      return (desktopFactory ?? DesktopCoreService.new)();
+      return desktopFactory?.call() ?? DesktopCoreService(enableLinuxTun: os == 'linux');
     } catch (e) {
       final core = UnavailableCoreService(_describeLoadError(e));
       // Listeners subscribe later; log on the next event-loop turn.

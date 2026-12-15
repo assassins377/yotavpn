@@ -88,7 +88,9 @@ class SettingsScreen extends StatelessWidget {
                 subtitle: Text(
                   android
                       ? 'На Android весь трафик всегда идёт через VPN-туннель (TUN)'
-                      : 'На Windows/Linux нужны права администратора',
+                      : state.isWindows
+                      ? 'На Windows нужны права администратора'
+                      : 'На Linux нужен компонент TUN и доступ к группе yotavpn',
                 ),
               ),
               if (!android)

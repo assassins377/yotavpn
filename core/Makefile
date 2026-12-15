@@ -5,6 +5,7 @@ LINKNAME_FLAGS ?= -checklinkname=0
 LDFLAGS ?= -s -w -buildid= $(LINKNAME_FLAGS) -X runtime.godebugDefault=multipathtcp=0,tlssha1=1
 GO_TEST_FLAGS ?=
 OUT     ?= ../app/native
+LINUX_OUT ?= $(OUT)/linux
 GOFLAGS_COMMON = -trimpath -tags "$(TAGS)" -ldflags "$(LDFLAGS)"
 
 .PHONY: all vet test check linux windows android android-libbox clean
@@ -21,10 +22,11 @@ test:
 check:
 	go build $(GOFLAGS_COMMON) -o bin/yotacheck ./cmd/yotacheck
 
-# Desktop Linux: libyotacore.so (needs gcc)
+# Desktop Linux: FFI library (needs gcc) and the standalone TUN process.
 linux:
-	mkdir -p $(OUT)/linux
-	CGO_ENABLED=1 GOOS=linux go build $(GOFLAGS_COMMON) -buildmode=c-shared -o $(OUT)/linux/libyotacore.so ./cshared
+	mkdir -p $(LINUX_OUT)
+	CGO_ENABLED=1 GOOS=linux go build $(GOFLAGS_COMMON) -buildmode=c-shared -o $(LINUX_OUT)/libyotacore.so ./cshared
+	CGO_ENABLED=0 GOOS=linux go build $(GOFLAGS_COMMON) -o $(LINUX_OUT)/yotavpn-tun ./cmd/yotavpn-tun
 
 # Desktop Windows: yotacore.dll (native on Windows with MinGW, or cross with
 # CC=x86_64-w64-mingw32-gcc on Linux)

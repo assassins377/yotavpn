@@ -130,6 +130,8 @@ endif()
 # Yotavpn core (built by `make -C core linux`), loaded via dart:ffi from bundle/lib.
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../native/linux/libyotacore.so"
   DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime OPTIONAL)
+install(PROGRAMS "${CMAKE_CURRENT_SOURCE_DIR}/../native/linux/yotavpn-tun"
+  DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime OPTIONAL)
 
 # Desktop integration: application menu entry and hicolor icons.
 # Installed under <prefix>/share, next to the bundle layout used by
