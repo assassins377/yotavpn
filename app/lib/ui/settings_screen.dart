@@ -4,6 +4,7 @@ import 'package:phosphor_icons/phosphor_icons.dart' show PhosphorIconsRegular;
 
 import '../config/app_settings.dart';
 import '../config/config_generator.dart';
+import '../platform/system_proxy.dart';
 import '../profiles/profile_store.dart' show ProfileStorageException;
 import 'app_state.dart';
 import 'running_apps_dialog.dart';
@@ -94,10 +95,14 @@ class SettingsScreen extends StatelessWidget {
                 ),
               ),
               if (!android)
-                const RadioListTile(
+                RadioListTile(
                   value: ConnectionMode.systemProxy,
-                  title: Text('Системный прокси'),
-                  subtitle: Text('127.0.0.1:2080, без прав администратора (Windows/Linux)'),
+                  title: const Text('Системный прокси'),
+                  subtitle: Text(
+                    state.systemProxy is KdeSystemProxy
+                        ? 'KDE Plasma · 127.0.0.1:${s.proxyPort} · без прав администратора'
+                        : '127.0.0.1:${s.proxyPort}, без прав администратора (Windows/Linux)',
+                  ),
                 ),
             ],
           ),
