@@ -12,7 +12,12 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private val vpnRequestCode = 0x59
-    private var pendingPrepare: MethodChannel.Result? = null
+
+    companion object {
+        // The consent dialog can recreate this activity. The result has to
+        // outlive that instance or Dart's prepare() never completes.
+        private var pendingPrepare: MethodChannel.Result? = null
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -66,5 +71,13 @@ class MainActivity : FlutterActivity() {
             pendingPrepare?.success(resultCode == RESULT_OK)
             pendingPrepare = null
         }
+    }
+
+    override fun onDestroy() {
+        if (isFinishing) {
+            pendingPrepare?.success(false)
+            pendingPrepare = null
+        }
+        super.onDestroy()
     }
 }

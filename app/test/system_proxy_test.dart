@@ -234,6 +234,8 @@ void main() {
       await p.enable('127.0.0.1', 2080);
       expect(gs.values['org.gnome.system.proxy.http host'], '127.0.0.1');
       expect(gs.values['org.gnome.system.proxy mode'], 'manual');
+      expect(gs.values['org.gnome.system.proxy ignore-hosts'], contains('172.16.0.0/12'));
+      expect(gs.values['org.gnome.system.proxy ignore-hosts'], GnomeSystemProxy.ignoreHosts);
       await p.enable('127.0.0.1', 2080);
       await p.disable();
       expect(gs.values, before);

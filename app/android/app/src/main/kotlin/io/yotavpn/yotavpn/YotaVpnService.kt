@@ -42,8 +42,9 @@ class YotaVpnService : VpnService(), CorePlatform {
     @Volatile private var tun: ParcelFileDescriptor? = null
     private val monitorDelegate = lazy {
         NetworkMonitor(this) { network ->
-            // Keep Android's view of the VPN (metered state, etc.) in sync on Wi-Fi <-> mobile switches.
-            runCatching { setUnderlyingNetworks(network?.let { arrayOf(it) }) }
+            // null means "system default", which can be this VPN. An empty list means no upstream.
+            val networks = if (network == null) emptyArray() else arrayOf(network)
+            runCatching { setUnderlyingNetworks(networks) }
         }
     }
     private val monitor by monitorDelegate
@@ -137,7 +138,6 @@ class YotaVpnService : VpnService(), CorePlatform {
         guard.checkpoint(startGen) // before opening the TUN
         val cfg = JSONObject(configJson)
         val b = Builder().setSession("Yotavpn").setMtu(cfg.optInt("mtu", 9000))
-        if (Build.VERSION.SDK_INT >= 29) b.setMetered(false)
         cfg.optJSONArray("addresses")?.let { a ->
             for (i in 0 until a.length()) {
                 val (ip, prefix) = a.getString(i).split("/")

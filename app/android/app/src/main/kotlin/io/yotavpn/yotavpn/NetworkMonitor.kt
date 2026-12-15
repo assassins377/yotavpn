@@ -46,14 +46,15 @@ class NetworkMonitor(private val context: Context, private val onUnderlyingChang
             if (network == defaultNetwork || defaultNetwork == null) select(network, force = true)
         }
         override fun onLost(network: Network) {
-            if (network == defaultNetwork) {
+            synchronized(this@NetworkMonitor) {
+                if (network != defaultNetwork) return
                 defaultNetwork = null
                 lastReported = null
-                onUnderlyingChanged(null)
-                listener?.update("", -1, false, false)
-                // Another network (e.g. mobile data after Wi-Fi drops) may already be up.
-                bestNetwork()?.let { select(it) }
             }
+            onUnderlyingChanged(null)
+            listener?.update("", -1, false, false)
+            // Another network (e.g. mobile data after Wi-Fi drops) may already be up.
+            bestNetwork()?.let { select(it) }
         }
     }
 

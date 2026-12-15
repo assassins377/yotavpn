@@ -169,6 +169,19 @@ void main() {
       expect(parseLink('hy2://p@example.com:443,5000-6000/').serverPorts, ['443:443', '5000:6000']);
     });
 
+    test('discrete ports stay as hop targets', () {
+      final listed = parseLink('hy2://pw@example.com:443,8443');
+      expect(listed.serverPorts, ['443:443', '8443:8443']);
+      expect(listed.port, 443);
+      expect(parseLink('hy2://pw@example.com:443?ports=443,8443,9443').serverPorts, [
+        '443:443',
+        '8443:8443',
+        '9443:9443',
+      ]);
+      expect(parseLink('hy2://pw@example.com:443?mport=8443').serverPorts, ['443:443', '8443:8443']);
+      expect(parseLink('hy2://pw@example.com:443?insecure=1').serverPorts, isEmpty);
+    });
+
     test('password with special chars and user:pass form', () {
       expect(parseLink('hy2://user%3Apass@example.com:443').password, 'user:pass');
       expect(parseLink('hy2://a%2Bb%2Fc%3D@example.com:443').password, 'a+b/c=');

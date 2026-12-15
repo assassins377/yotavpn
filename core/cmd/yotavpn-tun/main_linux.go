@@ -96,6 +96,11 @@ func run(ctx context.Context, cancel context.CancelFunc, stdin io.Reader, send f
 	if err != nil {
 		return err
 	}
+	// The abstract socket above is the only live session. Rules left by a
+	// killed helper would otherwise make the next start refuse to run.
+	if err := clearStaleRoutes(); err != nil {
+		return err
+	}
 	if err := checkRoutes(); err != nil {
 		return err
 	}
@@ -167,6 +172,40 @@ func withLinuxRouting(raw json.RawMessage) ([]byte, error) {
 	return json.Marshal(config)
 }
 
+func ownsTunRule(table, priority int) bool {
+	return table == routeTable || (priority >= rulePriority && priority <= lastRulePriority)
+}
+
+func clearStaleRoutes() error {
+	if link, err := netlink.LinkByName(interfaceName); err == nil {
+		if err := netlink.LinkDel(link); err != nil && !errors.Is(err, syscall.ENOENT) {
+			return fmt.Errorf("не удалось удалить интерфейс %s: %w", interfaceName, err)
+		}
+	}
+	rules, err := netlink.RuleList(netlink.FAMILY_ALL)
+	if err != nil {
+		return fmt.Errorf("не удалось проверить правила маршрутизации Linux TUN: %w", err)
+	}
+	for _, rule := range rules {
+		if !ownsTunRule(rule.Table, rule.Priority) {
+			continue
+		}
+		if err := netlink.RuleDel(&rule); err != nil && !errors.Is(err, syscall.ENOENT) {
+			return fmt.Errorf("не удалось удалить старое правило Linux TUN: %w", err)
+		}
+	}
+	routes, err := netlink.RouteListFiltered(netlink.FAMILY_ALL, &netlink.Route{Table: routeTable}, netlink.RT_FILTER_TABLE)
+	if err != nil {
+		return fmt.Errorf("не удалось проверить таблицу маршрутизации Linux TUN: %w", err)
+	}
+	for _, route := range routes {
+		if err := netlink.RouteDel(&route); err != nil && !errors.Is(err, syscall.ENOENT) {
+			return fmt.Errorf("не удалось удалить старый маршрут Linux TUN: %w", err)
+		}
+	}
+	return nil
+}
+
 func checkRoutes() error {
 	if _, err := net.InterfaceByName(interfaceName); err == nil {
 		return fmt.Errorf("сетевой интерфейс %s уже используется", interfaceName)
@@ -176,7 +215,7 @@ func checkRoutes() error {
 		return fmt.Errorf("не удалось проверить правила маршрутизации Linux TUN: %w", err)
 	}
 	for _, rule := range rules {
-		if rule.Table == routeTable || (rule.Priority >= rulePriority && rule.Priority <= lastRulePriority) {
+		if ownsTunRule(rule.Table, rule.Priority) {
 			return fmt.Errorf("правила или таблица маршрутизации Linux TUN (%d) уже используются", routeTable)
 		}
 	}

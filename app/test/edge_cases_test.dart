@@ -136,6 +136,25 @@ void main() {
         await first.disable();
         expect(await WindowsSystemProxy(run: reg.run, notify: () {}, currentPid: 200).recoverStale(), isFalse);
       });
+
+      test('a live second instance refuses to enable and keeps the original snapshot', () async {
+        final (reg, _) = await firstInstanceConnected();
+        final snapshotBefore = await _persistedSnapshot();
+        final second = WindowsSystemProxy(run: reg.run, notify: () {}, currentPid: 200, isPidAlive: (p) => p == 100);
+        await expectLater(
+          second.enable('127.0.0.1', 2080),
+          throwsA(
+            isA<StateError>().having(
+              (e) => e.message,
+              'message',
+              'Системный прокси уже используется другим экземпляром YotaVPN.',
+            ),
+          ),
+        );
+        expect(second.hasSnapshot, isFalse);
+        expect(await _persistedSnapshot(), snapshotBefore);
+        expect(reg.values[_winKey]!.data, '127.0.0.1:2080');
+      });
     });
 
     group('GNOME', () {
@@ -170,6 +189,27 @@ void main() {
         final second = GnomeSystemProxy(run: gs.run, currentPid: 200, isPidAlive: (_) => true);
         expect(await second.recoverStale(), isTrue);
         expect(gs.values['org.gnome.system.proxy mode'], "'none'");
+      });
+
+      test('a live second instance refuses to enable and keeps the original snapshot', () async {
+        final gs = seeded();
+        await GnomeSystemProxy(run: gs.run, currentPid: 100).enable('127.0.0.1', 2080);
+        final snapshotBefore = await _persistedSnapshot();
+        final second = GnomeSystemProxy(run: gs.run, currentPid: 200, isPidAlive: (p) => p == 100);
+        await expectLater(
+          second.enable('127.0.0.1', 2090),
+          throwsA(
+            isA<StateError>().having(
+              (e) => e.message,
+              'message',
+              'Системный прокси уже используется другим экземпляром YotaVPN.',
+            ),
+          ),
+        );
+        expect(second.hasSnapshot, isFalse);
+        expect(await _persistedSnapshot(), snapshotBefore);
+        expect(gs.values['org.gnome.system.proxy.http host'], '127.0.0.1');
+        expect(gs.values['org.gnome.system.proxy.http port'], '2080');
       });
     });
 

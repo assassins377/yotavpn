@@ -95,6 +95,10 @@ class ConnectionController {
   void _onCoreStatus(CoreStatus next) {
     final previous = _status;
     _status = next;
+    if (next == CoreStatus.error && _lastError == null) {
+      final detail = _core.recentError;
+      _lastError = detail == null || detail.isEmpty ? 'Не удалось подключить VPN.' : detail;
+    }
     if (next == CoreStatus.stopped || next == CoreStatus.error) {
       final lost = _active;
       _clearActive();

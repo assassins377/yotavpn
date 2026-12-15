@@ -154,7 +154,11 @@ int _checkPort(String s, String link) {
 }
 
 /// Parses "443", "20000-30000", "443,20000-30000", "20000:30000".
-_Ports _parsePorts(String? spec, String link) {
+///
+/// A list of only single ports collapses to [ _Ports.single ] unless
+/// [keepSingleRanges] is set. Hysteria2 uses that to hop across 443,8443
+/// as well as across a real range.
+_Ports _parsePorts(String? spec, String link, {bool keepSingleRanges = false}) {
   if (spec == null || spec.trim().isEmpty) return _Ports(null, const []);
   int? single;
   final ranges = <String>[];
@@ -176,7 +180,7 @@ _Ports _parsePorts(String? spec, String link) {
     }
   }
   final onlySingles = ranges.every((r) => r.split(':')[0] == r.split(':')[1]);
-  return _Ports(single, onlySingles ? const [] : ranges);
+  return _Ports(single, !keepSingleRanges && onlySingles ? const [] : ranges);
 }
 
 String _hostOf(_Link l, String link) {
@@ -348,15 +352,21 @@ Profile parseHysteria2(String link) {
   // Password is the whole userinfo ("user:pass" stays intact); `auth` is an alias.
   final password = l.userInfo.isNotEmpty ? l.userInfo : l.q('auth', 'password');
   final host = _hostOf(l, link);
-  final ports = _parsePorts(l.portSpec, link);
-  final extra = _parsePorts([l.q('mport', 'ports'), ''].where((e) => e.isNotEmpty).join(','), link);
-  var ranges = ports.ranges;
-  if (extra.ranges.isNotEmpty) {
-    ranges = [
-      ...ranges.isEmpty && ports.single != null ? ['${ports.single}:${ports.single}'] : ranges,
-      ...extra.ranges,
-    ];
-  }
+  final ports = _parsePorts(l.portSpec, link, keepSingleRanges: true);
+  final extra = _parsePorts(
+    [l.q('mport', 'ports'), ''].where((e) => e.isNotEmpty).join(','),
+    link,
+    keepSingleRanges: true,
+  );
+  final seen = <String>{};
+  final ranges = <String>[
+    for (final range in [...ports.ranges, ...extra.ranges])
+      if (seen.add(range)) range,
+  ];
+  final hopping = ranges.length > 1 || ranges.any((range) {
+    final bounds = range.split(':');
+    return bounds.length != 2 || bounds[0] != bounds[1];
+  });
   final port = ports.single ?? (ranges.isNotEmpty ? int.parse(ranges.first.split(':').first) : 443);
   var obfs = l.q('obfs').toLowerCase();
   if (obfs == 'none') obfs = '';
@@ -380,7 +390,7 @@ Profile parseHysteria2(String link) {
     obfsPassword: obfsPassword,
     insecure: l.flag('insecure', 'allowInsecure', 'skip_cert_verify'),
     alpn: _alpnOf(l.q('alpn')),
-    serverPorts: ranges,
+    serverPorts: hopping ? ranges : const [],
     hopInterval: hop,
     upMbps: parseMbps(l.q('upmbps', 'up')),
     downMbps: parseMbps(l.q('downmbps', 'down')),

@@ -46,6 +46,9 @@ abstract class CoreService {
   /// The OS-assigned Clash API port of a running session, when available.
   int? get diagnosticsPort => null;
 
+  /// Latest error line from the core, used when a start fails after [start] has returned.
+  String? get recentError => null;
+
   Future<String> version();
   Future<void> dispose();
 }
@@ -68,6 +71,10 @@ abstract class CoreServiceBase extends CoreService {
   final _status = StreamController<CoreStatus>.broadcast();
   final _logs = StreamController<CoreLogLine>.broadcast();
   CoreStatus _current = CoreStatus.stopped;
+  String? _recentError;
+
+  @override
+  String? get recentError => _recentError;
 
   @override
   Stream<CoreStatus> get status => _status.stream;
@@ -78,11 +85,15 @@ abstract class CoreServiceBase extends CoreService {
 
   void setStatus(CoreStatus s) {
     if (s == _current) return;
+    if (s == CoreStatus.running) _recentError = null;
     _current = s;
     _status.add(s);
   }
 
-  void addLog(String level, String message) => _logs.add(CoreLogLine(level, message));
+  void addLog(String level, String message) {
+    if (level == 'error' || level == 'fatal' || level == 'panic') _recentError = stripAnsi(message);
+    _logs.add(CoreLogLine(level, message));
+  }
 
   @override
   Future<void> dispose() async {

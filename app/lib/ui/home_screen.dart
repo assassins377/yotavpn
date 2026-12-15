@@ -154,7 +154,7 @@ class _ConnectionControls extends StatelessWidget {
             style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
           ),
         ],
-        if (state.lastError case final error? when !reconnecting) ...[
+        if (state.lastError case final error?) ...[
           const SizedBox(height: 10),
           Text(error, style: theme.textTheme.bodySmall?.copyWith(color: scheme.error)),
         ],
@@ -384,7 +384,35 @@ class _TrafficSummary extends StatefulWidget {
 }
 
 class _TrafficSummaryState extends State<_TrafficSummary> {
-  late final Stream<TrafficSample>? _traffic = widget.diagnostics?.traffic();
+  Stream<TrafficSample>? _traffic;
+  var _retrying = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _traffic = widget.diagnostics?.traffic();
+  }
+
+  @override
+  void didUpdateWidget(covariant _TrafficSummary oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.diagnostics != widget.diagnostics) {
+      _retrying = false;
+      _traffic = widget.diagnostics?.traffic();
+    }
+  }
+
+  void _retryTraffic() {
+    if (_retrying || !mounted || widget.diagnostics == null) return;
+    _retrying = true;
+    Future<void>.delayed(const Duration(seconds: 2), () {
+      if (!mounted) return;
+      setState(() {
+        _retrying = false;
+        _traffic = widget.diagnostics?.traffic();
+      });
+    });
+  }
 
   String _rate(int? bytesPerSecond) {
     if (bytesPerSecond == null) return '—';
@@ -398,6 +426,9 @@ class _TrafficSummaryState extends State<_TrafficSummary> {
     return StreamBuilder<TrafficSample>(
       stream: _traffic,
       builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          WidgetsBinding.instance.addPostFrameCallback((_) => _retryTraffic());
+        }
         final sample = snapshot.data;
         final delay = widget.delay;
         return DecoratedBox(

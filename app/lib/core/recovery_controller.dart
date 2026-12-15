@@ -129,8 +129,10 @@ class RecoveryController {
     final interrupted = _snapshot;
     if (!state.enabled || !state.idle || interrupted == null || _retryTimer != null) return;
     _waitingForStart = state.active != null && state.status == CoreStatus.starting;
+    // Android reports the start call as finished while the service is still
+    // opening the tunnel. Rule-set downloads can take longer than half a minute.
     final seconds = _waitingForStart
-        ? 25
+        ? 90
         : switch (_retryCount++) {
             0 => 2,
             1 => 4,

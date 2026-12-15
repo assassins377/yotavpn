@@ -118,7 +118,12 @@ class LinuxTunSession {
       return await exitCode.timeout(const Duration(seconds: 4));
     } on TimeoutException {
       _process.kill(ProcessSignal.sigterm);
-      return exitCode.timeout(const Duration(seconds: 2));
+      try {
+        return await exitCode.timeout(const Duration(seconds: 2));
+      } on TimeoutException {
+        _process.kill(ProcessSignal.sigkill);
+        return exitCode.timeout(const Duration(seconds: 2));
+      }
     }
   }
 

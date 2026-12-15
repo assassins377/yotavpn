@@ -163,5 +163,11 @@ func (w *platform) openTun(options *tun.Options) (tun.Tun, error) {
 		return nil, E.Cause(err, "dup tun fd")
 	}
 	options.FileDescriptor = dupFd
-	return tun.New(*options)
+	device, err := tun.New(*options)
+	if err != nil {
+		// New takes the descriptor only when it returns a device.
+		_ = syscall.Close(dupFd)
+		return nil, err
+	}
+	return device, nil
 }

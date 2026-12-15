@@ -228,6 +228,8 @@ class WindowsSystemProxy implements SystemProxy {
   static const _optionRefresh = 37;
   static const _names = ['ProxyEnable', 'ProxyServer', 'ProxyOverride'];
 
+  static const _busy = 'Системный прокси уже используется другим экземпляром YotaVPN.';
+
   /// Local/LAN addresses never go through the proxy.
   static const bypass =
       'localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;172.21.*;172.22.*;172.23.*;172.24.*;'
@@ -284,6 +286,9 @@ class WindowsSystemProxy implements SystemProxy {
   @override
   Future<void> enable(String host, int port) async {
     if (_snapshot == null) {
+      if (await ProxySnapshotStorage.load('windows') != null && !await recoverStale()) {
+        throw StateError(_busy);
+      }
       final snap = <String, RegValue>{};
       for (final n in _names) {
         snap[n] = await _query(n);
@@ -363,6 +368,10 @@ class GnomeSystemProxy implements SystemProxy {
       _ownPid = currentPid ?? pid;
 
   static const _schema = 'org.gnome.system.proxy';
+  static const _busy = 'Системный прокси уже используется другим экземпляром YotaVPN.';
+
+  /// Private ranges stay off the proxy, including 172.16.0.0/12.
+  static const ignoreHosts = "['localhost', '127.0.0.0/8', '::1', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']";
 
   /// (schema, key) pairs we change, in restore order (mode last).
   static const _keys = <(String, String)>[
@@ -399,6 +408,9 @@ class GnomeSystemProxy implements SystemProxy {
   @override
   Future<void> enable(String host, int port) async {
     if (_snapshot == null) {
+      if (await ProxySnapshotStorage.load('gnome') != null && !await recoverStale()) {
+        throw StateError(_busy);
+      }
       final snap = <(String, String), String>{};
       for (final k in _keys) {
         snap[k] = await _get(k.$1, k.$2);
@@ -413,7 +425,7 @@ class GnomeSystemProxy implements SystemProxy {
         await _set('$_schema.$s', 'host', host);
         await _set('$_schema.$s', 'port', '$port');
       }
-      await _set(_schema, 'ignore-hosts', "['localhost', '127.0.0.0/8', '::1', '192.168.0.0/16', '10.0.0.0/8']");
+      await _set(_schema, 'ignore-hosts', ignoreHosts);
       await _set(_schema, 'mode', 'manual');
     } catch (_) {
       await _rollback();
