@@ -585,11 +585,8 @@ void main() {
       expect(tester.widget<SwitchListTile>(ipv6).value, isTrue); // loaded value shown
       await tester.scrollUntilVisible(quic, 180, scrollable: settingsList);
       expect(tester.widget<SwitchListTile>(quic).onChanged, isNotNull);
-      await tester.runAsync(() async {
-        await tester.tap(quic);
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      });
-      await tester.pump();
+      await tester.tap(quic);
+      await tester.pumpAndSettle();
       expect(state.settings.blockQuic, isTrue);
       expect(state.settings.enableIpv6, isTrue);
       expect(state.settings.hy2UpMbps, 50);

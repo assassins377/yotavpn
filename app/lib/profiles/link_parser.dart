@@ -600,7 +600,7 @@ Profile parseLink(String input) {
     case 'http':
       throw LinkParseException('Для подписок нужна HTTPS-ссылка. Добавьте её в разделе «Профили → Подписки».', link);
     case 'https':
-      throw LinkParseException('Добавьте эту ссылку в разделе «Профили → Подписки».', link);
+      throw LinkParseException('Добавьте адрес подписки в разделе «Профили → Подписки».', link);
     case 'hysteria':
     case 'hy':
       throw LinkParseException('Hysteria 1 не поддерживается, нужна ссылка hy2:// (Hysteria2)', link);
