@@ -33,13 +33,14 @@ jobs:
       - name: Run core tests with the build's linkname settings
         run: make test TAGS="$GO_TAGS" LINKNAME_FLAGS="$GO_LINKNAME_FLAGS" GO_TEST_FLAGS="-race -count=1"
       - run: go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w $GO_LINKNAME_FLAGS" -o bin/yotacheck ./cmd/yotacheck
-      - run: go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w $GO_LINKNAME_FLAGS" -buildmode=c-shared -o bin/libyotacore.so ./cshared
+      - run: make linux LINUX_OUT=bin TAGS="$GO_TAGS" LINKNAME_FLAGS="$GO_LINKNAME_FLAGS"
       - uses: actions/upload-artifact@v4
         with:
           name: core-linux
           path: |
             core/bin/yotacheck
             core/bin/libyotacore.so
+            core/bin/yotavpn-tun
 
   app:
     name: Flutter (analyze, test, validate configs)
@@ -204,6 +205,7 @@ jobs:
           set -euo pipefail
           test -x ./yotavpn
           test -s lib/libyotacore.so
+          test -x lib/yotavpn-tun
           test -d data/flutter_assets
           dependencies="$(ldd ./yotavpn; ldd lib/libyotacore.so)"
           printf '%s\n' "$dependencies"
@@ -218,6 +220,19 @@ jobs:
       - name: Package Linux artifacts
         working-directory: app
         run: bash tool/package_linux.sh
+      - name: Test installed Linux TUN and route cleanup in network namespaces
+        run: |
+          set -euo pipefail
+          deb=(app/dist/*.deb)
+          sudo apt-get install -y "./${deb[0]}"
+          helper=/usr/libexec/yotavpn/yotavpn-tun
+          test "$(stat -c '%a %U %G' "$helper")" = '750 root yotavpn'
+          getcap "$helper" | grep -Fx "$helper cap_net_admin=ep"
+          sudo usermod -aG yotavpn "$(id -un)"
+          test -c /dev/net/tun || sudo modprobe tun
+          check_core="$GITHUB_WORKSPACE/app/native/linux/yotacheck"
+          chmod +x "$check_core"
+          sudo python3 app/tool/check_linux_tun.py "$helper" "$check_core" "$(id -un)"
       - uses: actions/upload-artifact@v4
         with:
           name: yotavpn-linux-release
@@ -268,7 +283,7 @@ jobs:
           build_dir="$(mktemp -d)"
           trap 'rm -rf "$build_dir"' EXIT
           cp "linux/$archive" LICENSE "app/linux/$app_id.desktop.in" \
-            app/tool/packaging/arch/PKGBUILD "$build_dir/"
+            app/tool/packaging/arch/PKGBUILD app/tool/packaging/arch/yotavpn.install "$build_dir/"
           chown -R yotabuild:yotabuild "$build_dir"
           mkdir -p dist
 
@@ -285,6 +300,9 @@ jobs:
           pacman -U --noconfirm "dist/$package"
           pacman -Q yotavpn
           test -s /usr/lib/yotavpn/lib/libyotacore.so
+          helper=/usr/libexec/yotavpn/yotavpn-tun
+          test "$(stat -c '%a %U %G' "$helper")" = '750 root yotavpn'
+          getcap "$helper" | grep -Fx "$helper cap_net_admin=ep"
           desktop-file-validate "/usr/share/applications/$app_id.desktop"
           gsettings list-schemas | grep -Fx org.gnome.system.proxy
           runuser -u yotabuild -- bash app/tool/check_linux_window.sh /usr/bin/yotavpn
@@ -305,7 +323,7 @@ jobs:
     steps:
       - name: Install Fedora packaging and test tools
         run: |
-          dnf -y --setopt=install_weak_deps=False install git rpm-build tar gzip shadow-utils \
+          dnf -y --setopt=install_weak_deps=False install git rpm-build tar gzip shadow-utils libcap \
             dbus-daemon desktop-file-utils mesa-dri-drivers xorg-x11-server-Xvfb xdotool dejavu-sans-fonts
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -330,6 +348,9 @@ jobs:
           dnf -y --setopt=install_weak_deps=False install "./$package"
           rpm -q yotavpn
           test -s /usr/lib64/yotavpn/lib/libyotacore.so
+          helper=/usr/libexec/yotavpn/yotavpn-tun
+          test "$(stat -c '%a %U %G' "$helper")" = '750 root yotavpn'
+          getcap "$helper" | grep -Fx "$helper cap_net_admin=ep"
           desktop-file-validate "/usr/share/applications/$app_id.desktop"
           gsettings list-schemas | grep -Fx org.gnome.system.proxy
           useradd -m yotatest

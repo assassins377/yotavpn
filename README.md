@@ -33,7 +33,8 @@ yotavpn/
     lib/profiles/           модель Profile, парсеры vless:// hy2:// tuic:// ss:// trojan:// vmess://, подписки base64;
                             метаданные в shared_preferences, пароли — в защищённом хранилище системы
     lib/config/             генератор Profile → JSON-конфиг sing-box 1.14, настройки приложения
-    lib/core/               CoreService: Android (MethodChannel), Desktop (dart:ffi, start/stop в отдельном изоляте),
+    lib/core/               CoreService: Android (MethodChannel), Windows и Linux-прокси (dart:ffi),
+                            Linux TUN (отдельный процесс с CAP_NET_ADMIN),
                             Unavailable (ядро не загрузилось — явная ошибка), Fake (только по явному флагу)
     lib/platform/           системный прокси: Windows (реестр + InternetSetOptionW), GNOME (gsettings);
                             сохранение и восстановление прежних настроек
@@ -74,7 +75,7 @@ cd core
 make vet            # go vet с тегами with_quic,with_utls,with_gvisor,with_clash_api
 make test           # тесты Go с теми же настройками проверки linkname, что и сборка
 make check          # bin/yotacheck
-make linux          # ../app/native/linux/libyotacore.so
+make linux          # ../app/native/linux/{libyotacore.so,yotavpn-tun}
 make windows        # ../app/native/windows/yotacore.dll (на Windows с MinGW или кросс-компиляция)
 make android        # ../app/android/app/libs/yotacore.aar (gomobile)
 ```
@@ -119,6 +120,38 @@ flutter build windows     # yotacore.dll кладётся рядом с exe
 Переносимые сборки используют системные GTK 3 и libsecret. Для защищённого
 хранилища подходит GNOME Keyring или другая служба Secret Service.
 
+### Linux TUN
+
+Интерфейс и ядро работают от имени пользователя. Компонент `yotavpn-tun` получает
+`CAP_NET_ADMIN` для создания TUN и настройки маршрутов. Доступ к нему есть у
+участников группы `yotavpn`. Ядру нужен доступ к `/dev/net/tun`.
+
+Пакеты DEB, RPM и pacman устанавливают компонент с нужными правами.
+Добавьте свою учётную запись в группу один раз, выйдите из сеанса Linux и войдите снова.
+
+```sh
+sudo usermod -aG yotavpn "$USER"
+```
+
+Откройте YotaVPN из меню, выберите «Настройки → Режим подключения → TUN» и
+подключитесь. При отключении или выходе ядро закрывает TUN и удаляет свои
+маршруты. Системный прокси доступен без членства в группе.
+
+Для AppImage или TAR.GZ используйте `lib/yotavpn-tun` из проверенного TAR.GZ
+той же версии. Для сборки из исходников используйте `app/native/linux/yotavpn-tun`,
+созданный командой `make -C core linux`. Установите компонент в системный каталог
+на файловой системе с поддержкой файловых capabilities. Команда `setcap` входит в
+`libcap2-bin` на Ubuntu и `libcap` на Arch и Fedora.
+
+```sh
+sudo groupadd -f --system yotavpn
+sudo install -D -o root -g yotavpn -m 0750 lib/yotavpn-tun /usr/local/libexec/yotavpn/yotavpn-tun
+sudo setcap cap_net_admin=ep /usr/local/libexec/yotavpn/yotavpn-tun
+sudo usermod -aG yotavpn "$USER"
+```
+
+При обновлении переносимой сборки обновите компонент TUN из того же архива.
+
 ### Windows TUN и исключения приложений
 
 Выберите TUN в настройках. При первой попытке подключения Windows может потребовать перезапуск приложения с правами администратора. После перезапуска нажмите «Подключить». Драйвер Wintun встроен в используемую сборку sing-tun.
@@ -160,6 +193,7 @@ flutter build windows     # yotacore.dll кладётся рядом с exe
 | Linux: `.desktop` (генерируется CMake, `Exec` — абсолютный путь к бинарнику) и hicolor-значки | ✅ сборка, запуск интерфейса и упаковка проверяются в CI |
 | Desktop: dart:ffi к libyotacore.so / yotacore.dll, режим системного прокси | 🟡 Windows и Linux собираются в CI; подключение на пользовательских системах требует проверки |
 | Windows TUN и исключения приложений по пути к .exe | 🟡 Реализованы запрос прав и генерация правил. Маршрутизация на реальной Windows требует проверки |
+| Linux TUN | ✅ Отдельное ядро с `CAP_NET_ADMIN`, установка DEB/RPM/pacman и проверка маршрутов в CI |
 | Системный прокси в KDE | ⏳ TODO |
 | Скорость и задержка через активный профиль (Clash API) | ✅ Интерфейс в разделе диагностики |
 | Подписки по HTTPS с ручным и автоматическим обновлением | ✅ При ошибке загрузки или разбора сохраняется предыдущий список |
@@ -169,19 +203,18 @@ flutter build windows     # yotacore.dll кладётся рядом с exe
 ### Ближайшие задачи
 
 1. Проверка десктопных сборок на живых Windows и Linux: подключение, режим системного прокси, восстановление прежних настроек прокси.
-2. Проверка установки Linux-пакета и запуска VPN на Ubuntu.
+2. Проверка установки Linux-пакетов и работы TUN в пользовательских сеансах Ubuntu, Fedora и Arch.
 
 ### Среднесрочные задачи
 
-5. Windows TUN через wintun с запросом повышения прав.
-6. Linux TUN: `CAP_NET_ADMIN` (`setcap cap_net_admin+ep`) или polkit-хелпер; системный прокси для KDE.
-7. Правила маршрутизации, раздельное туннелирование по приложениям на Android.
+1. Системный прокси для KDE.
+2. Правила маршрутизации, раздельное туннелирование по приложениям на Android.
 
 ### На будущее
 
-8. iOS/macOS: Network Extension, нужен платный аккаунт Apple Developer.
-9. Публикация в F-Droid.
-10. Второе ядро Xray-core для XHTTP (`type=xhttp`): sing-box его не поддерживает.
+1. iOS/macOS: Network Extension, нужен платный аккаунт Apple Developer.
+2. Публикация в F-Droid.
+3. Второе ядро Xray-core для XHTTP (`type=xhttp`): sing-box его не поддерживает.
 
 **XHTTP** (`type=xhttp` / `splithttp`): такие ссылки сейчас отклоняются с понятной ошибкой на русском, где указано, какая именно ссылка не подошла.
 

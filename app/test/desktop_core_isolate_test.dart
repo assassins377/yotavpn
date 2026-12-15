@@ -128,6 +128,34 @@ void main() {
     await core.dispose();
   }, skip: skip);
 
+  test('Linux TUN waits for the helper, reads diagnostics and stops on EOF', () async {
+    final program = File('${dir.path}/tun-helper');
+    await program.writeAsString(r'''#!/bin/sh
+test "$#" -eq 0 || exit 1
+IFS= read -r request || exit 1
+case "$request" in
+  *'"version":1'*'"type":"tun"'*) ;;
+  *) exit 1 ;;
+esac
+printf '%s\n' '{"type":"log","level":"info","message":"stub TUN"}'
+printf '%s\n' '{"type":"ready","version":1,"port":15999}'
+cat >/dev/null
+''');
+    expect((await Process.run('chmod', ['0700', program.path])).exitCode, 0);
+    final core = DesktopCoreService(libraryPath: stub, enableLinuxTun: true, linuxTunProgram: program.path);
+    addTearDown(core.dispose);
+    final before = starts();
+    final logs = core.logs.first;
+    await core.start('{"inbounds":[{"type":"tun"}]}');
+    expect((await logs).message, 'stub TUN');
+    expect(core.currentStatus, CoreStatus.running);
+    expect(core.diagnosticsPort, 15999);
+    await core.stop();
+    expect(core.currentStatus, CoreStatus.stopped);
+    expect(core.diagnosticsPort, isNull);
+    expect(starts(), before);
+  }, skip: skip);
+
   final real = Platform.environment['YOTACORE_LIB'] ?? 'native/linux/libyotacore.so';
   test('real core: start/stop through the isolate work', () async {
     final core = DesktopCoreService(libraryPath: real);

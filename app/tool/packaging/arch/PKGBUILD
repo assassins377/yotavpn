@@ -6,9 +6,10 @@ pkgdesc='Cross-platform VPN client based on sing-box'
 arch=('x86_64')
 url='https://github.com/assassins377/yotavpn'
 license=('GPL-3.0-only')
-depends=('glibc>=2.39' 'gtk3' 'libsecret' 'libgcc' 'libstdc++' 'xz' 'libglvnd' 'gsettings-desktop-schemas')
+depends=('glibc>=2.39' 'gtk3' 'libsecret' 'libgcc' 'libstdc++' 'xz' 'libglvnd' 'gsettings-desktop-schemas' 'shadow' 'libcap')
 optdepends=('gnome-keyring: protected profile storage')
 options=('!strip' '!debug')
+install=yotavpn.install
 source=("yotavpn-$pkgver-linux-x64.tar.gz" 'io.yotavpn.yotavpn.desktop.in' 'LICENSE')
 sha256sums=("${YOTAVPN_BUNDLE_SHA256:?}" "${YOTAVPN_DESKTOP_SHA256:?}" "${YOTAVPN_LICENSE_SHA256:?}")
 
@@ -16,6 +17,8 @@ package() {
   local app_id=io.yotavpn.yotavpn
   install -d "$pkgdir/usr/lib" "$pkgdir/usr/bin" "$pkgdir/usr/share/applications" "$pkgdir/usr/share/icons"
   cp -a "$srcdir/yotavpn" "$pkgdir/usr/lib/"
+  install -Dm0700 "$srcdir/yotavpn/lib/yotavpn-tun" "$pkgdir/usr/libexec/yotavpn/yotavpn-tun"
+  rm "$pkgdir/usr/lib/yotavpn/lib/yotavpn-tun"
   cp -a "$srcdir/yotavpn/share/icons/." "$pkgdir/usr/share/icons/"
   ln -s ../lib/yotavpn/yotavpn "$pkgdir/usr/bin/yotavpn"
   sed 's|@YOTAVPN_DESKTOP_EXEC@|/usr/bin/yotavpn|' "$srcdir/$app_id.desktop.in" \
