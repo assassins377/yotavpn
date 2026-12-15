@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+part 'kde_system_proxy.dart';
+
 /// Sets / clears the OS-wide HTTP(S)+SOCKS proxy for system-proxy mode.
 ///
 /// Implementations remember the system settings that were in place before
@@ -27,8 +29,24 @@ abstract class SystemProxy {
 
   static SystemProxy forPlatform() {
     if (Platform.isWindows) return WindowsSystemProxy();
-    if (Platform.isLinux) return GnomeSystemProxy();
+    if (Platform.isLinux) return forLinux(Platform.environment);
     return NoopSystemProxy();
+  }
+
+  static SystemProxy forLinux(Map<String, String> environment) {
+    final desktop = [
+      'XDG_CURRENT_DESKTOP',
+      'XDG_SESSION_DESKTOP',
+      'DESKTOP_SESSION',
+    ].map((key) => environment[key]?.trim().toLowerCase() ?? '').where((value) => value.isNotEmpty).firstOrNull;
+    const kdeNames = {'kde', 'plasma', 'plasmawayland', 'plasmax11', 'plasma-wayland', 'plasma-x11'};
+    final kde = desktop == null
+        ? environment['KDE_FULL_SESSION'] == 'true' || environment.containsKey('KDE_SESSION_VERSION')
+        : desktop.split(':').any((name) => kdeNames.contains(name.trim()));
+    if (kde) {
+      return KdeSystemProxy(preferPlasma5: environment['KDE_SESSION_VERSION'] == '5');
+    }
+    return GnomeSystemProxy();
   }
 }
 
@@ -50,25 +68,26 @@ class StoredProxySnapshot {
   final int? pid;
 }
 
-/// Persists the pre-enable proxy snapshot in shared_preferences as
-/// `{"kind": "windows"|"gnome", "pid": <owner>, "os": ..., "values": {...}}`
-/// under [key].
+/// Keep the existing Windows/GNOME key for old snapshots. KDE and GNOME
+/// can share a home directory and must not overwrite each other's backups.
 class ProxySnapshotStorage {
   static const key = 'yotavpn.system_proxy.snapshot';
+  static String _keyFor(String kind) => kind == 'kde' ? '$key.kde' : key;
 
   static Future<void> save(String kind, Map<String, Object?> values, {int? ownerPid}) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      key,
+    final saved = await prefs.setString(
+      _keyFor(kind),
       jsonEncode({'kind': kind, 'pid': ownerPid ?? pid, 'os': Platform.operatingSystem, 'values': values}),
     );
+    if (!saved) throw StateError('Не удалось сохранить прежние настройки прокси.');
   }
 
   /// The stored snapshot for [kind]; null when absent, written by another
   /// implementation (left untouched) or corrupt (cleared).
   static Future<StoredProxySnapshot?> load(String kind) async {
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(key);
+    final raw = prefs.getString(_keyFor(kind));
     if (raw == null) return null;
     try {
       final m = jsonDecode(raw) as Map<String, dynamic>;
@@ -76,12 +95,17 @@ class ProxySnapshotStorage {
       final owner = m['pid'];
       return StoredProxySnapshot((m['values'] as Map).cast<String, dynamic>(), owner is int ? owner : null);
     } catch (_) {
-      await prefs.remove(key);
+      await prefs.remove(_keyFor(kind));
       return null;
     }
   }
 
-  static Future<void> clear() async => (await SharedPreferences.getInstance()).remove(key);
+  static Future<void> clear([String kind = '']) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!await prefs.remove(_keyFor(kind))) {
+      throw StateError('Не удалось удалить резервную копию настроек прокси.');
+    }
+  }
 }
 
 /// Whether process [pid] is a running yotavpn instance (used to tell a live
@@ -300,8 +324,8 @@ class WindowsSystemProxy implements SystemProxy {
     }
     // Keep the snapshot until everything was restored, so disable() can retry.
     if (firstError != null) throw firstError;
-    _snapshot = null;
     await ProxySnapshotStorage.clear();
+    _snapshot = null;
   }
 
   @override
@@ -331,7 +355,7 @@ class WindowsSystemProxy implements SystemProxy {
   Future<void> disable() => _restore();
 }
 
-/// GNOME (and most GTK desktops) via gsettings. KDE: TODO (kwriteconfig).
+/// GNOME (and most GTK desktops) via gsettings.
 class GnomeSystemProxy implements SystemProxy {
   GnomeSystemProxy({CommandRunner? run, PidAliveCheck? isPidAlive, int? currentPid})
     : _run = run ?? runCommand,
@@ -413,8 +437,8 @@ class GnomeSystemProxy implements SystemProxy {
     }
     // Keep the snapshot until everything was restored, so disable() can retry.
     if (firstError != null) throw firstError;
-    _snapshot = null;
     await ProxySnapshotStorage.clear();
+    _snapshot = null;
   }
 
   @override

@@ -185,7 +185,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev \
-            liblzma-dev libsecret-1-dev libjsoncpp-dev desktop-file-utils xvfb xauth xdotool libgl1-mesa-dri imagemagick squashfs-tools
+            liblzma-dev libsecret-1-dev libjsoncpp-dev desktop-file-utils xvfb xauth xdotool libgl1-mesa-dri imagemagick squashfs-tools \
+            libkf5config-bin dbus-bin dbus-daemon
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -197,6 +198,11 @@ jobs:
       - name: Build Linux application
         working-directory: app
         run: flutter build linux --release
+      - name: Test KDE system proxy with KConfig and a private session bus
+        working-directory: app
+        env:
+          YOTAVPN_TEST_KCONFIG: '1'
+        run: dbus-run-session -- flutter test --no-pub test/kde_system_proxy_test.dart
       - name: Check libraries and launch the Linux app
         working-directory: app/build/linux/x64/release/bundle
         env:
