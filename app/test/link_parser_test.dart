@@ -167,6 +167,14 @@ void main() {
       expect(r.errors, isEmpty);
     });
 
+    test('pasted subscription URLs direct the user to subscriptions', () {
+      final result = parseMany('https://example.org/subscription\nhttp://example.org/subscription');
+      expect(result.profiles, isEmpty);
+      expect(result.errors, hasLength(2));
+      expect(result.errors.first.reason, contains('Профили → Подписки'));
+      expect(result.errors.last.reason, contains('HTTPS-ссылка'));
+    });
+
     test('ids are unique', () {
       final r = parseMany('$links\n$links');
       expect(r.profiles.map((p) => p.id).toSet(), hasLength(4));

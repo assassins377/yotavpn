@@ -598,11 +598,9 @@ Profile parseLink(String input) {
     case 'vmess':
       return parseVmess(link);
     case 'http':
+      throw LinkParseException('Для подписок нужна HTTPS-ссылка. Добавьте её в разделе «Профили → Подписки».', link);
     case 'https':
-      throw LinkParseException(
-        'Это адрес подписки, а не ссылка на сервер. Загрузка подписок по URL пока не реализована: откройте её в браузере и вставьте содержимое',
-        link,
-      );
+      throw LinkParseException('Добавьте эту ссылку в разделе «Профили → Подписки».', link);
     case 'hysteria':
     case 'hy':
       throw LinkParseException('Hysteria 1 не поддерживается, нужна ссылка hy2:// (Hysteria2)', link);

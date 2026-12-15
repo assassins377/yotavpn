@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_icons/phosphor_icons.dart' show PhosphorIconsRegular;
 
+import '../profiles/profile_store.dart' show ProfileStorageException;
 import '../profiles/subscription.dart';
 import 'app_state.dart';
 
@@ -13,7 +14,11 @@ class SubscriptionsScreen extends StatelessWidget {
       await action();
     } catch (error) {
       if (context.mounted) {
-        final message = error is SubscriptionException ? error.message : 'Не удалось сохранить изменения.';
+        final message = switch (error) {
+          SubscriptionException(:final message) => message,
+          ProfileStorageException(:final message) => message,
+          _ => 'Не удалось сохранить изменения.',
+        };
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
       }
     }

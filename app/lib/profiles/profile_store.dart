@@ -7,20 +7,33 @@ import 'profile.dart';
 import 'secret_store.dart';
 import 'subscription.dart';
 
+class ProfileStorageException implements Exception {
+  const ProfileStorageException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 /// Persists profiles, the selected profile and settings.
 ///
 /// Profile metadata lives in shared_preferences WITHOUT credentials; `uuid`,
 /// `password` and `obfsPassword` live in the [SecretStore] (platform secure
 /// storage), one JSON entry per profile under [secretKey].
 class ProfileStore {
-  ProfileStore({SecretStore? secrets}) : secrets = secrets ?? PlatformSecretStore();
+  ProfileStore({SecretStore? secrets, Future<SharedPreferences> Function()? loadPreferences})
+    : secrets = secrets ?? PlatformSecretStore(),
+      _loadPreferences = loadPreferences ?? SharedPreferences.getInstance;
 
   static const _kProfiles = 'profiles.v1';
   static const _kSelected = 'selected.v1';
   static const _kSettings = 'settings.v1';
   static const _kSubscriptions = 'subscriptions.v1';
+  static const _writeError = ProfileStorageException('Не удалось сохранить данные приложения.');
 
   final SecretStore secrets;
+  final Future<SharedPreferences> Function() _loadPreferences;
 
   /// Profiles whose credentials could not be read from the secret store; their
   /// stored credentials must not be deleted just because memory has none.
@@ -55,14 +68,14 @@ class ProfileStore {
   static String secretKey(String profileId) => 'yotavpn.profile.secrets.$profileId';
 
   Future<List<ProfileSubscription>> loadSubscriptions() async {
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await _loadPreferences();
     final raw = prefs.getString(_kSubscriptions);
     if (raw == null) return [];
     return (jsonDecode(raw) as List).cast<Map<String, dynamic>>().map(ProfileSubscription.fromJson).toList();
   }
 
   Future<void> saveSubscriptions(List<ProfileSubscription> subscriptions) async {
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await _preferencesForWrite();
     await _saveString(prefs, _kSubscriptions, jsonEncode(subscriptions.map((item) => item.toJson()).toList()));
   }
 
@@ -74,15 +87,33 @@ class ProfileStore {
 
   Future<void> deleteSubscriptionUrl(String id) => secrets.delete(_subscriptionKey(id));
 
-  Future<void> _saveString(SharedPreferences prefs, String key, String value) async {
-    if (!await prefs.setString(key, value)) {
-      await prefs.reload();
-      throw StateError('Не удалось сохранить данные приложения.');
+  Future<SharedPreferences> _preferencesForWrite() async {
+    try {
+      return await _loadPreferences();
+    } catch (_) {
+      throw _writeError;
     }
   }
 
+  Future<void> _saveString(SharedPreferences prefs, String key, String value) =>
+      _writePreference(prefs, () => prefs.setString(key, value));
+
+  Future<void> _writePreference(SharedPreferences prefs, Future<bool> Function() write) async {
+    try {
+      if (await write()) return;
+    } catch (_) {
+      // A platform write can throw after SharedPreferences has updated its cache.
+    }
+    try {
+      await prefs.reload();
+    } catch (_) {
+      // Report the write failure even if the storage is still unavailable.
+    }
+    throw _writeError;
+  }
+
   Future<List<Profile>> loadProfiles() async {
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await _loadPreferences();
     final raw = prefs.getString(_kProfiles);
     saveWarning = null;
     _unhydrated.clear();
@@ -130,25 +161,25 @@ class ProfileStore {
   }
 
   Future<void> saveProfiles(List<Profile> profiles) async {
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await _preferencesForWrite();
     final previousIds = _storedIds(prefs.getString(_kProfiles));
     final currentIds = profiles.map((p) => p.id).toSet();
-    saveWarning = null;
+    String? nextSaveWarning;
     final inline = <String>{}; // profiles whose credentials stay in prefs (storage broken)
+    final secured = <String>{};
 
     // 1) credentials first
     for (final p in profiles) {
       try {
         if (p.hasSecrets) {
           await secrets.write(secretKey(p.id), jsonEncode(p.secretsJson()));
-          _unhydrated.remove(p.id);
-          _legacyPending.remove(p.id);
+          secured.add(p.id);
         } else if (!_unhydrated.contains(p.id)) {
           await secrets.delete(secretKey(p.id));
         }
       } catch (e) {
         if (p.hasSecrets) inline.add(p.id);
-        saveWarning = 'Защищённое хранилище недоступно, пароли сохранены без шифрования: ${_brief(e)}';
+        nextSaveWarning = 'Защищённое хранилище недоступно, пароли сохранены без шифрования: ${_brief(e)}';
       }
     }
     // 2) then metadata (without credentials, except the degraded case above)
@@ -157,6 +188,9 @@ class ProfileStore {
       _kProfiles,
       jsonEncode(profiles.map((p) => inline.contains(p.id) ? p.toJson() : p.toPublicJson()).toList()),
     );
+    saveWarning = nextSaveWarning;
+    _unhydrated.removeAll(secured);
+    _legacyPending.removeAll(secured);
     // 3) finally forget credentials of deleted profiles
     for (final id in previousIds.difference(currentIds)) {
       _unhydrated.remove(id);
@@ -170,7 +204,7 @@ class ProfileStore {
   }
 
   Future<void> _writePublic(List<Profile> profiles) async {
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await _preferencesForWrite();
     await _saveString(prefs, _kProfiles, jsonEncode(profiles.map((p) => p.toPublicJson()).toList()));
   }
 
@@ -186,24 +220,25 @@ class ProfileStore {
   /// Short error text without anything sensitive.
   static String _brief(Object e) => e.runtimeType.toString();
 
-  Future<String?> loadSelectedId() async => (await SharedPreferences.getInstance()).getString(_kSelected);
+  Future<String?> loadSelectedId() async => (await _loadPreferences()).getString(_kSelected);
 
   Future<void> saveSelectedId(String? id) async {
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await _preferencesForWrite();
     if (id == null) {
-      await prefs.remove(_kSelected);
+      await _writePreference(prefs, () => prefs.remove(_kSelected));
     } else {
-      await prefs.setString(_kSelected, id);
+      await _saveString(prefs, _kSelected, id);
     }
   }
 
   Future<AppSettings> loadSettings() async {
-    final raw = (await SharedPreferences.getInstance()).getString(_kSettings);
+    final raw = (await _loadPreferences()).getString(_kSettings);
     if (raw == null) return const AppSettings();
     return AppSettings.fromJson(jsonDecode(raw) as Map<String, dynamic>);
   }
 
   Future<void> saveSettings(AppSettings s) async {
-    await (await SharedPreferences.getInstance()).setString(_kSettings, jsonEncode(s.toJson()));
+    final prefs = await _preferencesForWrite();
+    await _saveString(prefs, _kSettings, jsonEncode(s.toJson()));
   }
 }

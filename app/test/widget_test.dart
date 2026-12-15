@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart' show Key;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart' show Scrollable;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:yotavpn/core/fake_core_service.dart';
 import 'package:yotavpn/main.dart';
@@ -22,6 +23,8 @@ void main() {
     expect(find.text('Выбрать профиль'), findsOneWidget);
     await tester.tap(find.byKey(const Key('nav-settings')));
     await tester.pumpAndSettle();
-    expect(find.text('Российские сайты напрямую'), findsOneWidget);
+    final ruDirect = find.text('Российские сайты напрямую');
+    await tester.scrollUntilVisible(ruDirect, 180, scrollable: find.byType(Scrollable).first);
+    expect(ruDirect, findsOneWidget);
   });
 }

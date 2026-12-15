@@ -571,16 +571,22 @@ void main() {
           ),
         ),
       );
-      SwitchListTile sw(String key) => tester.widget<SwitchListTile>(find.byKey(Key(key)));
-      expect(sw('ipv6-switch').onChanged, isNull);
-      expect(sw('block-quic-switch').onChanged, isNull);
+      final ipv6 = find.byKey(const Key('ipv6-switch'));
+      final quic = find.byKey(const Key('block-quic-switch'));
+      final settingsList = find.byType(Scrollable).first;
+      await tester.scrollUntilVisible(ipv6, 180, scrollable: settingsList);
+      expect(tester.widget<SwitchListTile>(ipv6).onChanged, isNull);
+      await tester.scrollUntilVisible(quic, 180, scrollable: settingsList);
+      expect(tester.widget<SwitchListTile>(quic).onChanged, isNull);
       slow.release();
       await tester.runAsync(() => loading);
       await tester.pump();
-      expect(sw('ipv6-switch').value, isTrue); // loaded value shown
-      expect(sw('block-quic-switch').onChanged, isNotNull);
+      await tester.scrollUntilVisible(ipv6, -180, scrollable: settingsList);
+      expect(tester.widget<SwitchListTile>(ipv6).value, isTrue); // loaded value shown
+      await tester.scrollUntilVisible(quic, 180, scrollable: settingsList);
+      expect(tester.widget<SwitchListTile>(quic).onChanged, isNotNull);
       await tester.runAsync(() async {
-        await tester.tap(find.byKey(const Key('block-quic-switch')));
+        await tester.tap(quic);
         await Future<void>.delayed(const Duration(milliseconds: 20));
       });
       await tester.pump();
@@ -605,7 +611,9 @@ void main() {
           ),
         ),
       );
-      expect(tester.widget<SwitchListTile>(find.byKey(const Key('ipv6-switch'))).onChanged, isNull);
+      final ipv6 = find.byKey(const Key('ipv6-switch'));
+      await tester.scrollUntilVisible(ipv6, 180, scrollable: find.byType(Scrollable).first);
+      expect(tester.widget<SwitchListTile>(ipv6).onChanged, isNull);
     });
   });
 
