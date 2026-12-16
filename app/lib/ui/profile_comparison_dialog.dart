@@ -60,7 +60,7 @@ class _ProfileComparisonDialogState extends State<ProfileComparisonDialog> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.state,
+    listenable: widget.state.comparisonListenable,
     builder: (context, _) {
       final profiles = widget.state.profiles;
       final available = widget.state.canCheckProfile;

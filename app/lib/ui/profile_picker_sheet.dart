@@ -21,7 +21,7 @@ class ProfilePickerSheet extends StatelessWidget {
         (MediaQuery.sizeOf(context).height * .52).clamp(190.0, 420.0),
       ),
       child: ListenableBuilder(
-        listenable: state,
+        listenable: state.profilePickerListenable,
         builder: (context, _) {
           final theme = Theme.of(context);
           final scheme = theme.colorScheme;

@@ -23,7 +23,10 @@ void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(
     YotaHost(
-      stateFactory: () => AppState(core: createCoreService(), diagnosticsEnabled: !fakeCoreEnabled),
+      stateFactory: () => AppState(
+        core: createCoreService(),
+        diagnosticsEnabled: !fakeCoreEnabled,
+      ),
     ),
   );
 }
@@ -31,7 +34,11 @@ void main() {
 /// Owns the [AppState]: starts it, restores the system proxy when the window is
 /// closed (desktop `onExitRequested`) and disposes it when unmounted.
 class YotaHost extends StatefulWidget {
-  const YotaHost({super.key, required this.stateFactory, this.exitTimeout = const Duration(seconds: 8)});
+  const YotaHost({
+    super.key,
+    required this.stateFactory,
+    this.exitTimeout = const Duration(seconds: 8),
+  });
   final AppState Function() stateFactory;
 
   /// Upper bound for the shutdown work on exit so closing never hangs.
@@ -83,7 +90,7 @@ class YotaApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: state,
+      listenable: state.themeListenable,
       // Theme changes apply immediately, without restarting the app.
       builder: (context, _) => MaterialApp(
         title: 'YotaVPN',
@@ -150,7 +157,10 @@ class _RootScreenState extends State<RootScreen> {
     try {
       await state.select(profile.id);
     } on ProfileStorageException catch (error) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.message)));
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.message)));
+      }
     }
   }
 
@@ -159,7 +169,10 @@ class _RootScreenState extends State<RootScreen> {
     centerTitle: false,
     title: title,
     leading: leading,
-    bottom: const PreferredSize(preferredSize: Size.fromHeight(1), child: Divider(height: 1, thickness: 1)),
+    bottom: const PreferredSize(
+      preferredSize: Size.fromHeight(1),
+      child: Divider(height: 1, thickness: 1),
+    ),
   );
 
   void _open(BuildContext context, String title, WidgetBuilder page) {
@@ -179,7 +192,7 @@ class _RootScreenState extends State<RootScreen> {
             child: Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 680),
-                child: ListenableBuilder(listenable: state, builder: (context, _) => page(context)),
+                child: page(context),
               ),
             ),
           ),
@@ -195,7 +208,11 @@ class _RootScreenState extends State<RootScreen> {
         leading: const Icon(PhosphorIconsRegular.gauge),
         title: const Text('Диагностика'),
         trailing: const Icon(PhosphorIconsRegular.caretRight),
-        onTap: () => _open(context, 'Диагностика', (_) => DiagnosticsScreen(state: state)),
+        onTap: () => _open(
+          context,
+          'Диагностика',
+          (_) => DiagnosticsScreen(state: state),
+        ),
       ),
       if (state.isWindows)
         ListTile(
@@ -203,10 +220,15 @@ class _RootScreenState extends State<RootScreen> {
           title: const Text('Маршруты'),
           trailing: const Icon(PhosphorIconsRegular.caretRight),
           onTap: () => _open(context, 'Маршруты', (_) {
-            final diagnostics = state.status == CoreStatus.running && state.effectiveSettings.mode == ConnectionMode.tun
+            final diagnostics =
+                state.status == CoreStatus.running &&
+                    state.effectiveSettings.mode == ConnectionMode.tun
                 ? state.diagnostics
                 : null;
-            return RoutesScreen(key: ObjectKey(diagnostics), diagnostics: diagnostics);
+            return RoutesScreen(
+              key: ObjectKey(diagnostics),
+              diagnostics: diagnostics,
+            );
           }),
         ),
       ListTile(
@@ -243,15 +265,15 @@ class _RootScreenState extends State<RootScreen> {
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 680),
-              child: ListenableBuilder(
-                listenable: state,
-                builder: (context, _) => switch (_section) {
-                  _Section.protection => HomeScreen(state: state, onOpenProfiles: _pickProfile),
-                  _Section.profiles => ProfilesScreen(state: state),
-                  _Section.traffic => DiagnosticsScreen(state: state),
-                  _Section.settings => _settings(context),
-                },
-              ),
+              child: switch (_section) {
+                _Section.protection => HomeScreen(
+                  state: state,
+                  onOpenProfiles: _pickProfile,
+                ),
+                _Section.profiles => ProfilesScreen(state: state),
+                _Section.traffic => DiagnosticsScreen(state: state),
+                _Section.settings => _settings(context),
+              },
             ),
           ),
         ),
@@ -268,7 +290,8 @@ class _RootScreenState extends State<RootScreen> {
                   backgroundColor: scheme.surface,
                   indicatorColor: connectionAccent.withValues(alpha: .12),
                   selectedIndex: _section.index,
-                  onDestinationSelected: (index) => _selectSection(_Section.values[index]),
+                  onDestinationSelected: (index) =>
+                      _selectSection(_Section.values[index]),
                   destinations: [
                     for (final section in _Section.values)
                       NavigationDestination(
@@ -276,7 +299,11 @@ class _RootScreenState extends State<RootScreen> {
                         label: section.label,
                         tooltip: section.label,
                         icon: Icon(section.icon, size: 20),
-                        selectedIcon: Icon(section.icon, size: 20, color: connectionAccent),
+                        selectedIcon: Icon(
+                          section.icon,
+                          size: 20,
+                          color: connectionAccent,
+                        ),
                       ),
                   ],
                 ),
@@ -296,13 +323,19 @@ class _BrandTitle extends StatelessWidget {
   Widget build(BuildContext context) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
-      Image.asset('assets/brand/yotavpn.png', width: 25, height: 25, excludeFromSemantics: true),
+      Image.asset(
+        'assets/brand/yotavpn.png',
+        width: 25,
+        height: 25,
+        excludeFromSemantics: true,
+      ),
       const SizedBox(width: 9),
       Flexible(
         child: Text(
           'YotaVPN',
           overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.titleSmall?.copyWith(fontSize: 15, fontWeight: FontWeight.w700),
+          style: Theme.of(context).textTheme.titleSmall
+              ?.copyWith(fontSize: 15, fontWeight: FontWeight.w700),
         ),
       ),
     ],

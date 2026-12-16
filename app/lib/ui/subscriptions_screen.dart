@@ -9,7 +9,10 @@ class SubscriptionsScreen extends StatelessWidget {
   const SubscriptionsScreen({super.key, required this.state});
   final AppState state;
 
-  Future<void> _run(BuildContext context, Future<void> Function() action) async {
+  Future<void> _run(
+    BuildContext context,
+    Future<void> Function() action,
+  ) async {
     try {
       await action();
     } catch (error) {
@@ -19,7 +22,8 @@ class SubscriptionsScreen extends StatelessWidget {
           ProfileStorageException(:final message) => message,
           _ => 'Не удалось сохранить изменения.',
         };
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(message)));
       }
     }
   }
@@ -40,12 +44,20 @@ class SubscriptionsScreen extends StatelessWidget {
           decoration: const InputDecoration(labelText: 'HTTPS-ссылка'),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Отмена')),
-          FilledButton(onPressed: () => Navigator.pop(dialog, url), child: const Text('Добавить')),
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, url),
+            child: const Text('Добавить'),
+          ),
         ],
       ),
     );
-    if (result != null && context.mounted) await _run(context, () => state.addSubscription(result));
+    if (result != null && context.mounted) {
+      await _run(context, () => state.addSubscription(result));
+    }
   }
 
   Future<void> _delete(BuildContext context, ProfileSubscription source) async {
@@ -55,33 +67,47 @@ class SubscriptionsScreen extends StatelessWidget {
         title: Text('Удалить подписку ${source.host}?'),
         content: const Text('Профили из этой подписки тоже будут удалены.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Отмена')),
-          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Удалить')),
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Удалить'),
+          ),
         ],
       ),
     );
-    if (confirmed == true && context.mounted) await _run(context, () => state.deleteSubscription(source.id));
+    if (confirmed == true && context.mounted) {
+      await _run(context, () => state.deleteSubscription(source.id));
+    }
   }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: state,
+    listenable: state.subscriptionsListenable,
     builder: (context, _) {
-      final failed = state.subscriptionsLoadFailed || state.hasProfilesLoadError;
+      final failed =
+          state.subscriptionsLoadFailed || state.hasProfilesLoadError;
       final locked = failed || state.isLoadingProfiles;
       return Scaffold(
         appBar: AppBar(title: const Text('Подписки')),
         body: locked
             ? Center(
                 child: failed
-                    ? TextButton(onPressed: state.retryLoadProfiles, child: const Text('Повторить загрузку подписок'))
+                    ? TextButton(
+                        onPressed: state.retryLoadProfiles,
+                        child: const Text('Повторить загрузку подписок'),
+                      )
                     : const CircularProgressIndicator(),
               )
             : ListView(
                 padding: const EdgeInsets.fromLTRB(12, 12, 12, 96),
                 children: [
                   if (state.subscriptions.isEmpty)
-                    const ListTile(title: Text('Добавьте HTTPS-ссылку на список профилей.')),
+                    const ListTile(
+                      title: Text('Добавьте HTTPS-ссылку на список профилей.'),
+                    ),
                   for (final source in state.subscriptions)
                     Card(
                       child: Column(
@@ -94,10 +120,17 @@ class SubscriptionsScreen extends StatelessWidget {
                               children: [
                                 IconButton(
                                   tooltip: 'Обновить подписку',
-                                  onPressed: state.updatingSubscriptions.contains(source.id)
+                                  onPressed:
+                                      state.updatingSubscriptions.contains(
+                                        source.id,
+                                      )
                                       ? null
-                                      : () => state.refreshSubscription(source.id),
-                                  icon: const Icon(PhosphorIconsRegular.arrowClockwise),
+                                      : () => state.refreshSubscription(
+                                          source.id,
+                                        ),
+                                  icon: const Icon(
+                                    PhosphorIconsRegular.arrowClockwise,
+                                  ),
                                 ),
                                 IconButton(
                                   tooltip: 'Удалить подписку',
@@ -109,10 +142,17 @@ class SubscriptionsScreen extends StatelessWidget {
                           ),
                           SwitchListTile(
                             title: const Text('Автообновление'),
-                            subtitle: const Text('Раз в сутки, пока приложение запущено'),
+                            subtitle: const Text(
+                              'Раз в сутки, пока приложение запущено',
+                            ),
                             value: source.autoRefresh,
-                            onChanged: (enabled) =>
-                                _run(context, () => state.setSubscriptionAutoRefresh(source.id, enabled)),
+                            onChanged: (enabled) => _run(
+                              context,
+                              () => state.setSubscriptionAutoRefresh(
+                                source.id,
+                                enabled,
+                              ),
+                            ),
                           ),
                         ],
                       ),

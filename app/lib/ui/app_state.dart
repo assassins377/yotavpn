@@ -16,7 +16,18 @@ import '../profiles/link_parser.dart';
 import '../profiles/profile.dart';
 import '../profiles/profile_store.dart';
 import '../profiles/subscription.dart';
+import 'logs_controller.dart';
+import 'mutation_gate.dart';
+import 'profiles_controller.dart';
+import 'settings_controller.dart';
+import 'subscriptions_controller.dart';
 
+export 'profiles_controller.dart' show ProfilesUnavailableException;
+
+/// Facade over the profile, subscription, settings, connection and log slices.
+///
+/// Screens listen to the [Listenable] that matches the slice they draw.
+/// [notifyListeners] still fires for every slice so existing listeners keep working.
 class AppState extends ChangeNotifier {
   /// [isAndroid] defaults to the running platform; tests inject it to cover both.
   AppState({
@@ -31,60 +42,141 @@ class AppState extends ChangeNotifier {
        isAndroid = isAndroid ?? (!kIsWeb && Platform.isAndroid),
        store = store ?? ProfileStore(),
        systemProxy = systemProxy ?? SystemProxy.forPlatform() {
+    _logs = LogsController(isDisposed: () => _disposed);
+    _gate = MutationGate(startLoad: load);
+    _profiles = ProfilesController(
+      store: this.store,
+      gate: _gate,
+      logs: _logs,
+      isDisposed: () => _disposed,
+    );
+    _settings = SettingsController(
+      store: this.store,
+      gate: _gate,
+      isAndroid: this.isAndroid,
+      isDisposed: () => _disposed,
+      onAutoReconnect: (enabled) => _connection.autoReconnectChanged(enabled),
+    );
+    _subscriptions = SubscriptionsController(
+      store: this.store,
+      gate: _gate,
+      profiles: _profiles,
+      logs: _logs,
+      fetch: _fetchSubscription,
+      isDisposed: () => _disposed,
+    );
     _connection = ConnectionController(
       core: core,
-      proxy: ProxyController(this.systemProxy, isAndroid: this.isAndroid, onLog: _onConnectionLog),
+      proxy: ProxyController(
+        this.systemProxy,
+        isAndroid: this.isAndroid,
+        onLog: _logs.add,
+      ),
       isAndroid: this.isAndroid,
       diagnosticsEnabled: diagnosticsEnabled,
-      ready: _ready,
+      ready: _gate.ready,
       readConfiguration: () => (
-        settings: settings,
-        selected: selected,
-        profiles: profiles,
-        profilesLoadError: profilesLoadError,
-        settingsLoadError: settingsLoadError,
+        settings: _settings.settings,
+        selected: _profiles.selected,
+        profiles: _profiles.profiles,
+        profilesLoadError: _profiles.profilesLoadError,
+        settingsLoadError: _settings.settingsLoadError,
       ),
-      onChange: notifyListeners,
-      onLog: _onConnectionLog,
+      onChange: _onConnection,
+      onLog: _logs.add,
       measureConnection: measureConnection,
     );
-    _logSub = core.logs.listen(_onConnectionLog);
+    _logs.listenToCore(core.logs);
+    for (final slice in <Listenable>[
+      _profiles,
+      _settings,
+      _subscriptions,
+      _logs,
+      _signals,
+    ]) {
+      slice.addListener(_relay);
+    }
+    homeListenable = Listenable.merge([_signals, _profiles, _settings]);
+    profilesScreenListenable = Listenable.merge([_profiles, _signals]);
+    settingsScreenListenable = Listenable.merge([
+      _settings,
+      _signals,
+      _profiles,
+    ]);
+    diagnosticsListenable = Listenable.merge([_signals, _settings, _profiles]);
+    subscriptionsListenable = Listenable.merge([_subscriptions, _profiles]);
+    profilePickerListenable = Listenable.merge([_profiles, _signals]);
+    comparisonListenable = Listenable.merge([_profiles, _signals, _settings]);
   }
 
-  static const maxLogs = 1000;
   final CoreService core;
   final bool diagnosticsEnabled;
+  final bool isAndroid;
+  final ProfileStore store;
+  final SystemProxy systemProxy;
+  final Future<String> Function(Uri) _fetchSubscription;
+
+  final _signals = _ConnectionSignals();
+  late final LogsController _logs;
+  late final MutationGate _gate;
+  late final ProfilesController _profiles;
+  late final SettingsController _settings;
+  late final SubscriptionsController _subscriptions;
   late final ConnectionController _connection;
+
+  /// Home: connection, the selected profile, and the mode shown on the button.
+  late final Listenable homeListenable;
+
+  /// Profile list, selection, load errors, and the active-profile badge.
+  late final Listenable profilesScreenListenable;
+
+  /// Settings form, including the lock while a profile load or a VPN session runs.
+  late final Listenable settingsScreenListenable;
+
+  /// Settings, including the theme. Log lines and connection changes do not.
+  Listenable get themeListenable => _settings;
+
+  late final Listenable diagnosticsListenable;
+  late final Listenable subscriptionsListenable;
+  late final Listenable profilePickerListenable;
+  late final Listenable comparisonListenable;
+
+  /// Log buffer only.
+  Listenable get logsListenable => _logs;
+
+  bool _disposed = false;
+
+  void _relay() {
+    if (!_disposed) notifyListeners();
+  }
+
+  void _onConnection() {
+    if (!_disposed) _signals.ping();
+  }
+
   CoreDiagnostics? get diagnostics => _connection.diagnostics;
   set diagnostics(CoreDiagnostics? value) => _connection.diagnostics = value;
 
   /// The most recent delay measured through the active profile.
   int? get connectionDelayMs => _connection.delayMs;
 
-  /// Android: always TUN (no system proxy mode).
-  final bool isAndroid;
   bool get isWindows => _connection.isWindows;
   bool get needsWindowsElevation => _connection.needsWindowsElevation;
   bool get restartingElevated => _connection.restartingElevated;
 
   Future<bool> restartAsAdministrator() => _connection.restartAsAdministrator();
 
-  final ProfileStore store;
-  final SystemProxy systemProxy;
-  final List<CoreLogLine> logs = [];
-  List<Profile> profiles = [];
-  String? selectedId;
-  AppSettings settings = const AppSettings();
+  List<CoreLogLine> get logs => _logs.logs;
+  List<Profile> get profiles => _profiles.profiles;
+  set profiles(List<Profile> value) => _profiles.profiles = value;
+  String? get selectedId => _profiles.selectedId;
+  set selectedId(String? value) => _profiles.selectedId = value;
+  AppSettings get settings => _settings.settings;
+  set settings(AppSettings value) => _settings.settings = value;
   CoreStatus get status => _connection.status;
   String? get lastError => _connection.lastError;
-  late final StreamSubscription<CoreLogLine> _logSub;
 
-  Profile? get selected {
-    for (final p in profiles) {
-      if (p.id == selectedId) return p;
-    }
-    return profiles.isEmpty ? null : profiles.first;
-  }
+  Profile? get selected => _profiles.selected;
 
   bool get canCheckProfile =>
       !isLoadingProfiles &&
@@ -102,7 +194,9 @@ class AppState extends ChangeNotifier {
       _checkProfile(profiles.where((profile) => profile.id == id).firstOrNull);
 
   Future<ProfileCheckResult> _checkProfile(Profile? profile) {
-    if (!canCheckProfile || profile == null) throw StateError('Выберите профиль и отключите VPN.');
+    if (!canCheckProfile || profile == null) {
+      throw StateError('Выберите профиль и отключите VPN.');
+    }
     return checkProfile(
       profile,
       settings,
@@ -111,66 +205,65 @@ class AppState extends ChangeNotifier {
     );
   }
 
-  /// Settings the CURRENT connection was started with (null when not connected).
-  /// Changing settings while connected does not alter the running connection,
-  /// so the UI must show these, not [settings], until the next reconnect.
+  /// Settings the current connection was started with (null when not connected).
   AppSettings? get activeSettings => _connection.active?.settings;
 
   /// What the connection really uses: the active connection's settings while
   /// connecting/connected/stopping, otherwise the configured ones.
   AppSettings get effectiveSettings =>
-      (isActive || status == CoreStatus.stopping) ? (activeSettings ?? settings) : settings;
+      (isActive || status == CoreStatus.stopping)
+      ? (activeSettings ?? settings)
+      : settings;
 
   /// Connected with settings that differ from the configured ones.
   bool get settingsChangeRequiresReconnect {
-    final a = activeSettings;
-    return isActive && a != null && !a.sameConnectionAs(settings);
+    final active = activeSettings;
+    return isActive && active != null && !active.sameConnectionAs(settings);
   }
 
-  /// Connected, and reconnecting now would use a different profile
-  /// configuration: another profile is selected, or the active one (or a
-  /// profile in its detour chain) was edited or deleted.
+  /// Connected, and reconnecting now would use a different profile configuration.
   bool get profileChangeRequiresReconnect {
-    final a = activeProfile;
-    final cfg = _connection.active?.config;
-    if (!isActive || a == null || cfg == null) return false;
-    final sel = selected;
-    if (sel == null || sel.id != a.id) return true;
+    final active = activeProfile;
+    final config = _connection.active?.config;
+    if (!isActive || active == null || config == null) return false;
+    final current = selected;
+    if (current == null || current.id != active.id) return true;
     try {
-      // With the settings the connection runs with: only profile changes count.
       return ConfigGenerator(
             android: isAndroid,
             windows: isWindows,
-          ).generateJson(sel, activeSettings ?? settings, all: profiles) !=
-          cfg;
+          ).generateJson(current, activeSettings ?? settings, all: profiles) !=
+          config;
     } catch (_) {
-      return true; // e.g. a detour profile of the chain was deleted
+      return true;
     }
   }
 
   /// Connected with settings or a profile configuration that differ from the
   /// running connection: the change takes effect only after reconnecting.
-  bool get reconnectNeeded => settingsChangeRequiresReconnect || profileChangeRequiresReconnect;
+  bool get reconnectNeeded =>
+      settingsChangeRequiresReconnect || profileChangeRequiresReconnect;
 
-  /// Profile (and the full profile list, for its detour chain) the CURRENT
-  /// connection was started with; null when not connected. Selecting, editing
-  /// or deleting profiles while connected does not alter the running
-  /// connection, so the UI must show this snapshot until the next reconnect.
   Profile? get activeProfile => _connection.active?.profile;
 
   bool get _showsActive => isActive || status == CoreStatus.stopping;
 
   /// The active profile, the profile being restored, or the current selection.
-  Profile? get effectiveProfile => (_showsActive ? activeProfile : null) ?? _connection.recovering?.profile ?? selected;
+  Profile? get effectiveProfile =>
+      (_showsActive ? activeProfile : null) ??
+      _connection.recovering?.profile ??
+      selected;
 
-  /// The detour profile of [p] as the connection uses it (snapshot while
-  /// connected), or null.
-  Profile? effectiveDetourOf(Profile p) {
-    final id = p.detourId;
+  /// The detour profile of [profile] as the connection uses it, or null.
+  Profile? effectiveDetourOf(Profile profile) {
+    final id = profile.detourId;
     if (id == null) return null;
-    final all = (_showsActive ? _connection.active?.profiles : null) ?? _connection.recovering?.profiles ?? profiles;
-    for (final o in all) {
-      if (o.id == id) return o;
+    final all =
+        (_showsActive ? _connection.active?.profiles : null) ??
+        _connection.recovering?.profiles ??
+        profiles;
+    for (final other in all) {
+      if (other.id == id) return other;
     }
     return null;
   }
@@ -180,324 +273,120 @@ class AppState extends ChangeNotifier {
     final settingsChanged = settingsChangeRequiresReconnect;
     final profileChanged = profileChangeRequiresReconnect;
     if (!settingsChanged && !profileChanged) return null;
-    final mode = settings.mode == ConnectionMode.tun ? 'TUN' : 'системный прокси';
-    if (!profileChanged) return 'Новые настройки ($mode) применятся после ручного переподключения';
-    final sel = selected;
+    final mode = settings.mode == ConnectionMode.tun
+        ? 'TUN'
+        : 'системный прокси';
+    if (!profileChanged) {
+      return 'Новые настройки ($mode) применятся после ручного переподключения';
+    }
+    final current = selected;
     final active = activeProfile;
     final String what;
-    if (sel != null && active != null && sel.id != active.id) {
-      what = 'Выбран профиль «${maskServerInLabel(sel.name, sel.server)}»';
-    } else if (sel == null) {
+    if (current != null && active != null && current.id != active.id) {
+      what =
+          'Выбран профиль «${maskServerInLabel(current.name, current.server)}»';
+    } else if (current == null) {
       what = 'Активный профиль удалён';
     } else {
       what = 'Профиль изменён';
     }
-    if (settingsChanged) return '$what, новые настройки ($mode) — применятся после ручного переподключения';
+    if (settingsChanged) {
+      return '$what, новые настройки ($mode) — применятся после ручного переподключения';
+    }
     return '$what — применится после ручного переподключения';
   }
 
   bool get isActive => _connection.isActive;
   bool get reconnecting => _connection.recovering != null;
 
-  /// True from the start of [load] until it finished. Profile mutations wait
-  /// for it, and the UI disables add/delete meanwhile, so a save can never run
-  /// against a not-yet-loaded (empty) list and wipe stored profiles/secrets.
-  bool isLoadingProfiles = false;
+  bool get isLoadingProfiles => _profiles.isLoadingProfiles;
+  String? get profilesLoadError => _profiles.profilesLoadError;
+  bool get hasProfilesLoadError => _profiles.hasProfilesLoadError;
+  String? get settingsLoadError => _settings.settingsLoadError;
+  String? get storageWarning => _profiles.storageWarning;
+  String? get saveWarning => _profiles.saveWarning;
 
-  /// Set when the stored profiles could not be loaded. While set, profile
-  /// mutations are refused (they would overwrite the unreadable stored data
-  /// and delete its secrets); [retryLoadProfiles] clears it on success.
-  String? profilesLoadError;
-  bool get hasProfilesLoadError => profilesLoadError != null;
-
-  /// Same for the stored settings (updating them would replace unread values).
-  String? settingsLoadError;
-
-  /// Active secure-storage warnings: unread credentials from the last load
-  /// (kept until a clean reload / the affected profiles are gone or re-saved)
-  /// and, separately, a fallback to unencrypted credentials in the last save.
-  String? get storageWarning => store.warning;
-
-  /// Only the last save's fallback (credentials written unencrypted).
-  String? get saveWarning => store.saveWarning;
-
-  Future<void>? _loadFuture;
-  Future<void>? _initFuture;
-  Future<void>? _queue; // created lazily, in the caller's zone
-  String? _loggedWarning;
-
-  final Future<String> Function(Uri) _fetchSubscription;
-  List<ProfileSubscription> subscriptions = [];
-  bool subscriptionsLoadFailed = false;
-  final updatingSubscriptions = <String>{};
-  final subscriptionErrors = <String, String>{};
-  Timer? _subscriptionTimer;
-  bool _disposed = false;
-  static const subscriptionRefreshInterval = Duration(hours: 24);
+  List<ProfileSubscription> get subscriptions => _subscriptions.subscriptions;
+  bool get subscriptionsLoadFailed => _subscriptions.subscriptionsLoadFailed;
+  Set<String> get updatingSubscriptions => _subscriptions.updatingSubscriptions;
+  Map<String, String> get subscriptionErrors =>
+      _subscriptions.subscriptionErrors;
 
   /// Startup: loads profiles/settings and restores system proxy settings left
   /// behind by an earlier unclean exit. Safe to call more than once.
-  Future<void> init() => _initFuture ??= _init();
+  Future<void> init() => _gate.initFuture ??= _init();
 
   Future<void> _init() async {
     final loading = load();
     await _connection.recoverStaleProxy();
     await loading;
-    unawaited(_updateDueSubscriptions());
+    unawaited(_subscriptions.updateDue());
   }
 
   /// Loads profiles, selection and settings. Never throws: failures are kept in
   /// [profilesLoadError] / [settingsLoadError] and block overwriting mutations.
   Future<void> load() {
-    final f = _load();
-    _loadFuture = f;
-    return f;
+    final future = _load();
+    _gate.loadFuture = future;
+    return future;
   }
 
   Future<void> retryLoadProfiles() => load();
 
   Future<void> _load() async {
-    isLoadingProfiles = true;
-    notifyListeners();
+    _profiles.beginLoading();
+    _profiles.publish();
     try {
       try {
-        profiles = await store.loadProfiles();
-        profilesLoadError = null;
-      } catch (e) {
-        profilesLoadError = '$e';
-        logs.add(CoreLogLine('error', 'Не удалось загрузить профили: $e'));
+        _profiles.useLoadedProfiles(await store.loadProfiles());
+      } catch (error) {
+        _profiles.failProfiles(error);
+        _logs.add(CoreLogLine('error', 'Не удалось загрузить профили: $error'));
       }
-      _syncStoreWarning();
+      _profiles.syncWarning();
       try {
-        subscriptions = await store.loadSubscriptions();
-        subscriptionsLoadFailed = false;
+        _subscriptions.useLoaded(await store.loadSubscriptions());
       } catch (_) {
-        subscriptionsLoadFailed = true;
-        logs.add(CoreLogLine('error', 'Не удалось загрузить список подписок.'));
+        _subscriptions.failLoad();
+        _logs.add(
+          CoreLogLine('error', 'Не удалось загрузить список подписок.'),
+        );
       }
       try {
-        selectedId = await store.loadSelectedId();
-        settings = (await store.loadSettings()).normalizedFor(android: isAndroid);
-        settingsLoadError = null;
-      } catch (e) {
-        settingsLoadError = '$e';
-        logs.add(CoreLogLine('error', 'Не удалось загрузить настройки: $e'));
+        _profiles.useSelected(await store.loadSelectedId());
+        _settings.useLoaded(
+          (await store.loadSettings()).normalizedFor(android: isAndroid),
+        );
+      } catch (error) {
+        _settings.failLoad(error);
+        _logs.add(
+          CoreLogLine('error', 'Не удалось загрузить настройки: $error'),
+        );
       }
     } finally {
-      isLoadingProfiles = false;
-      _scheduleSubscriptionUpdates();
-      if (!_disposed) notifyListeners();
+      _profiles.finishLoading();
+      _subscriptions.schedule();
+      _profiles.publish();
+      _subscriptions.publish();
+      _settings.publish();
     }
   }
 
-  /// Waits for the latest load (starting the initial one if nobody did).
-  Future<void> _ready() async {
-    await (_initFuture ?? (_loadFuture ??= load()));
-    // A retry may have replaced the load; mutations wait for the newest one.
-    final latest = _loadFuture;
-    if (latest != null) await latest;
-  }
+  Future<ParseResult> importText(String text) => _profiles.importText(text);
+  Future<void> deleteProfile(String id) => _profiles.deleteProfile(id);
+  Future<void> setDetour(String id, String? detourId) =>
+      _profiles.setDetour(id, detourId);
+  Future<void> select(String id) => _profiles.select(id);
 
-  void _requireProfilesLoaded() {
-    final e = profilesLoadError;
-    if (e != null) throw ProfilesUnavailableException('Профили не загружены, изменения отключены: $e');
-  }
+  Future<void> addSubscription(String text) => _subscriptions.add(text);
+  Future<void> setSubscriptionAutoRefresh(String id, bool enabled) =>
+      _subscriptions.setAutoRefresh(id, enabled);
+  Future<void> refreshSubscription(String id) => _subscriptions.refresh(id);
+  Future<void> deleteSubscription(String id) => _subscriptions.delete(id);
 
-  /// Runs profile/settings mutations one after another, after the initial load.
-  Future<T> _mutate<T>(Future<T> Function() action) {
-    final run = (_queue ?? Future<void>.value()).then((_) async {
-      await _ready();
-      return action();
-    });
-    _queue = run.then((_) {}, onError: (Object _) {});
-    return run;
-  }
-
-  void _syncStoreWarning() {
-    final w = store.warning;
-    if (w != null && w != _loggedWarning) logs.add(CoreLogLine('warn', w));
-    _loggedWarning = w;
-  }
-
-  Future<void> _saveSelectedId(String? id) async {
-    await store.saveSelectedId(id);
-    selectedId = id;
-  }
-
-  Future<void> _saveProfiles(List<Profile> next, {required String? nextSelection}) async {
-    await store.saveProfiles(next);
-    profiles = next;
-    _syncStoreWarning();
-    try {
-      if (nextSelection != selectedId) await _saveSelectedId(nextSelection);
-    } on ProfileStorageException {
-      throw const ProfileStorageException('Список профилей сохранён. Не удалось сохранить выбор сервера.');
-    } finally {
-      if (!_disposed) notifyListeners();
-    }
-  }
-
-  /// Imports links / subscription text. Returns the parse result for UI feedback.
-  /// Throws [ProfileStorageException] if the data could not be loaded or saved.
-  Future<ParseResult> importText(String text) => _mutate(() async {
-    _requireProfilesLoaded();
-    final result = parseMany(text);
-    if (result.profiles.isNotEmpty) {
-      await _saveProfiles([...profiles, ...result.profiles], nextSelection: selectedId ?? result.profiles.first.id);
-    }
-    return result;
-  });
-
-  Future<void> deleteProfile(String id) => _mutate(() async {
-    _requireProfilesLoaded();
-    final next = profiles
-        .where((p) => p.id != id)
-        .map((p) => p.detourId == id ? p.copyWith(clearDetour: true) : p)
-        .toList();
-    await _saveProfiles(next, nextSelection: selectedId == id ? next.firstOrNull?.id : selectedId);
-  });
-
-  Future<void> setDetour(String id, String? detourId) => _mutate(() async {
-    _requireProfilesLoaded();
-    final next = profiles
-        .map((p) => p.id == id ? p.copyWith(detourId: detourId, clearDetour: detourId == null) : p)
-        .toList();
-    await _saveProfiles(next, nextSelection: selectedId);
-  });
-
-  Future<void> select(String id) => _mutate(() async {
-    _requireProfilesLoaded();
-    await _saveSelectedId(id);
-    if (!_disposed) notifyListeners();
-  });
-
-  void _requireSubscriptionsLoaded() {
-    _requireProfilesLoaded();
-    if (subscriptionsLoadFailed) throw const SubscriptionException('Не удалось загрузить список подписок.');
-  }
-
-  Future<void> _saveSubscriptions(List<ProfileSubscription> items) async {
-    await store.saveSubscriptions(items);
-    subscriptions = items;
-    _scheduleSubscriptionUpdates();
-    if (!_disposed) notifyListeners();
-  }
-
-  Future<void> addSubscription(String text) async {
-    final uri = subscriptionUri(text);
-    final id = await _mutate(() async {
-      _requireSubscriptionsLoaded();
-      try {
-        for (final existing in subscriptions) {
-          if (await store.readSubscriptionUrl(existing.id) == uri.toString()) return existing.id;
-        }
-        final source = ProfileSubscription(id: Profile.newId(), host: uri.host);
-        await store.writeSubscriptionUrl(source.id, uri.toString());
-        try {
-          await _saveSubscriptions([...subscriptions, source]);
-        } catch (_) {
-          try {
-            await store.deleteSubscriptionUrl(source.id);
-          } catch (_) {
-            // The URL remains protected and has no subscription referencing it.
-          }
-          rethrow;
-        }
-        return source.id;
-      } catch (_) {
-        throw const SubscriptionException('Не удалось сохранить ссылку подписки.');
-      }
-    });
-    await refreshSubscription(id);
-  }
-
-  Future<void> setSubscriptionAutoRefresh(String id, bool enabled) => _mutate(() async {
-    _requireSubscriptionsLoaded();
-    await _saveSubscriptions([
-      for (final item in subscriptions) item.id == id ? item.copyWith(autoRefresh: enabled) : item,
-    ]);
-  });
-
-  Future<void> _replaceProfilesFromSubscription(List<Profile> next) => _saveProfiles(
-    next,
-    nextSelection: next.any((profile) => profile.id == selectedId) ? selectedId : next.firstOrNull?.id,
-  );
-
-  Future<void> refreshSubscription(String id) async {
-    await _ready();
-    if (_disposed || !subscriptions.any((item) => item.id == id) || !updatingSubscriptions.add(id)) return;
-    subscriptionErrors.remove(id);
-    notifyListeners();
-    try {
-      _requireSubscriptionsLoaded();
-      final url = await store.readSubscriptionUrl(id);
-      if (url == null) throw const SubscriptionException('Ссылка подписки недоступна в защищённом хранилище.');
-      final body = await _fetchSubscription(subscriptionUri(url));
-      await _mutate(() async {
-        if (_disposed || !subscriptions.any((item) => item.id == id)) return;
-        _requireSubscriptionsLoaded();
-        final next = replaceSubscriptionProfiles(id, profiles, body);
-        await _replaceProfilesFromSubscription(next);
-        final updated = DateTime.now();
-        await _saveSubscriptions([
-          for (final item in subscriptions) item.id == id ? item.copyWith(lastUpdated: updated) : item,
-        ]);
-      });
-    } catch (error) {
-      if (subscriptions.any((item) => item.id == id)) {
-        subscriptionErrors[id] = error is SubscriptionException ? error.message : 'Не удалось обновить подписку.';
-      }
-    } finally {
-      updatingSubscriptions.remove(id);
-      if (!_disposed) notifyListeners();
-    }
-  }
-
-  Future<void> deleteSubscription(String id) => _mutate(() async {
-    _requireSubscriptionsLoaded();
-    final remaining = profiles.where((profile) => profile.subscriptionId != id).toList();
-    await _replaceProfilesFromSubscription(removeMissingDetours(remaining));
-    await _saveSubscriptions(subscriptions.where((item) => item.id != id).toList());
-    await store.deleteSubscriptionUrl(id);
-    subscriptionErrors.remove(id);
-  });
-
-  void _scheduleSubscriptionUpdates() {
-    if (_disposed || subscriptionsLoadFailed || !subscriptions.any((source) => source.autoRefresh)) {
-      _subscriptionTimer?.cancel();
-      _subscriptionTimer = null;
-      return;
-    }
-    _subscriptionTimer ??= Timer.periodic(const Duration(minutes: 15), (_) {
-      unawaited(_updateDueSubscriptions());
-    });
-  }
-
-  Future<void> _updateDueSubscriptions() async {
-    final cutoff = DateTime.now().subtract(subscriptionRefreshInterval);
-    for (final item in subscriptions) {
-      if (_disposed) return;
-      if (item.autoRefresh && (item.lastUpdated?.isBefore(cutoff) ?? true)) {
-        await refreshSubscription(item.id);
-      }
-    }
-  }
-
-  /// Applies [update] to the CURRENT settings once loading is done (inside the
-  /// mutation queue), so callers that built their change before the load
-  /// finished can never overwrite loaded values with stale defaults.
-  Future<void> updateSettings(AppSettings Function(AppSettings current) update) => _mutate(() async {
-    final e = settingsLoadError;
-    if (e != null) throw ProfilesUnavailableException('Настройки не загружены, изменения отключены: $e');
-    final next = update(settings).normalizedFor(android: isAndroid);
-    await store.saveSettings(next);
-    final recoveryChanged = settings.autoReconnect != next.autoReconnect;
-    settings = next;
-    if (!_disposed) {
-      if (recoveryChanged) _connection.autoReconnectChanged(next.autoReconnect);
-      notifyListeners();
-    }
-  });
+  Future<void> updateSettings(
+    AppSettings Function(AppSettings current) update,
+  ) => _settings.update(update);
 
   Future<void> toggle() => _connection.toggle();
   Future<void> connect() => _connection.connect();
@@ -505,30 +394,30 @@ class AppState extends ChangeNotifier {
   Future<void> checkConnection() => _connection.checkConnection();
   Future<void> shutdown() => _connection.shutdown();
 
-  void _onConnectionLog(CoreLogLine line) {
-    if (_disposed) return;
-    logs.add(line);
-    if (logs.length > maxLogs) logs.removeRange(0, logs.length - maxLogs);
-    notifyListeners();
-  }
-
-  void clearLogs() {
-    logs.clear();
-    notifyListeners();
-  }
+  void clearLogs() => _logs.clear();
 
   @override
   void dispose() {
     _disposed = true;
     _connection.dispose();
-    _subscriptionTimer?.cancel();
-    unawaited(_logSub.cancel());
+    for (final slice in <ChangeNotifier>[
+      _profiles,
+      _settings,
+      _subscriptions,
+      _signals,
+      _logs,
+    ]) {
+      slice.removeListener(_relay);
+    }
+    _subscriptions.dispose();
+    _logs.dispose();
+    _profiles.dispose();
+    _settings.dispose();
+    _signals.dispose();
     super.dispose();
   }
 }
 
-/// Raised when a change is refused because the stored data could not be loaded
-/// (saving would overwrite it).
-class ProfilesUnavailableException extends ProfileStorageException {
-  const ProfilesUnavailableException(super.message);
+class _ConnectionSignals extends ChangeNotifier {
+  void ping() => notifyListeners();
 }

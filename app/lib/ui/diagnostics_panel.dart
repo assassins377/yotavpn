@@ -15,33 +15,45 @@ class DiagnosticsScreen extends StatelessWidget {
   final AppState state;
 
   @override
-  Widget build(BuildContext context) {
-    final settings = state.effectiveSettings;
-    final mode = settings.mode == ConnectionMode.tun ? 'TUN' : 'системный прокси';
-    final profile = state.effectiveProfile;
-    final detour = profile == null ? null : state.effectiveDetourOf(profile);
-    final connected = state.status == CoreStatus.running;
-    final diagnostics = connected ? state.diagnostics : null;
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Text('Режим: $mode${settings.ruDirect ? ' · РФ напрямую' : ''}', key: const Key('mode-label')),
-        if (profile != null) Text('${profile.protocolLabel} · ${profile.displayAddress}'),
-        if (detour != null) Text('Через ${detour.name}'),
-        const SizedBox(height: 16),
-        if (diagnostics != null)
-          DiagnosticsPanel(key: ObjectKey(diagnostics), diagnostics: diagnostics)
-        else if (state.canCheckProfile)
-          _ProfileCheckPanel(key: ObjectKey(state.selected), state: state)
-        else
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: state.diagnosticsListenable,
+    builder: (context, _) {
+      final settings = state.effectiveSettings;
+      final mode = settings.mode == ConnectionMode.tun
+          ? 'TUN'
+          : 'системный прокси';
+      final profile = state.effectiveProfile;
+      final detour = profile == null ? null : state.effectiveDetourOf(profile);
+      final connected = state.status == CoreStatus.running;
+      final diagnostics = connected ? state.diagnostics : null;
+      return ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
           Text(
-            connected
-                ? 'Измерения недоступны для текущего подключения.'
-                : 'Выберите профиль и отключите VPN для проверки сервера.',
+            'Режим: $mode${settings.ruDirect ? ' · РФ напрямую' : ''}',
+            key: const Key('mode-label'),
           ),
-      ],
-    );
-  }
+          if (profile != null)
+            Text('${profile.protocolLabel} · ${profile.displayAddress}'),
+          if (detour != null) Text('Через ${detour.name}'),
+          const SizedBox(height: 16),
+          if (diagnostics != null)
+            DiagnosticsPanel(
+              key: ObjectKey(diagnostics),
+              diagnostics: diagnostics,
+            )
+          else if (state.canCheckProfile)
+            _ProfileCheckPanel(key: ObjectKey(state.selected), state: state)
+          else
+            Text(
+              connected
+                  ? 'Измерения недоступны для текущего подключения.'
+                  : 'Выберите профиль и отключите VPN для проверки сервера.',
+            ),
+        ],
+      );
+    },
+  );
 }
 
 class _ProfileCheckPanel extends StatefulWidget {
@@ -81,7 +93,10 @@ class _ProfileCheckPanelState extends State<_ProfileCheckPanel> {
     } catch (_) {
       message = 'Не удалось скопировать отчёт';
     }
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    }
   }
 
   @override
@@ -115,7 +130,10 @@ class _ProfileCheckPanelState extends State<_ProfileCheckPanel> {
       if (_result case final result?) ...[
         const SizedBox(height: 8),
         Text(result.status.label),
-        TextButton(onPressed: () => _copy(result), child: const Text('Скопировать отчёт')),
+        TextButton(
+          onPressed: () => _copy(result),
+          child: const Text('Скопировать отчёт'),
+        ),
       ],
       if (_failed) const Text('Не удалось проверить профиль.'),
     ],
@@ -137,7 +155,9 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
 
   static String _rate(int value) {
     if (value < 1024) return '$value Б/с';
-    if (value < 1024 * 1024) return '${(value / 1024).toStringAsFixed(1)} КиБ/с';
+    if (value < 1024 * 1024) {
+      return '${(value / 1024).toStringAsFixed(1)} КиБ/с';
+    }
     return '${(value / (1024 * 1024)).toStringAsFixed(1)} МиБ/с';
   }
 
@@ -168,7 +188,8 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
         builder: (_, snapshot) {
           if (snapshot.hasError) {
             return TextButton(
-              onPressed: () => setState(() => _traffic = widget.diagnostics.traffic()),
+              onPressed: () =>
+                  setState(() => _traffic = widget.diagnostics.traffic()),
               child: const Text('Скорость недоступна · Повторить'),
             );
           }
@@ -178,11 +199,17 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
-                child: _TrafficRate(label: '↓ Приём', value: _rate(rate.download)),
+                child: _TrafficRate(
+                  label: '↓ Приём',
+                  value: _rate(rate.download),
+                ),
               ),
               const SizedBox(width: 12),
               Expanded(
-                child: _TrafficRate(label: '↑ Передача', value: _rate(rate.upload)),
+                child: _TrafficRate(
+                  label: '↑ Передача',
+                  value: _rate(rate.upload),
+                ),
               ),
             ],
           );
@@ -192,7 +219,9 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
       TextButton.icon(
         onPressed: _checkingDelay ? null : _checkDelay,
         icon: const Icon(PhosphorIconsRegular.timer),
-        label: Text(_checkingDelay ? 'Проверяем задержку…' : 'Проверить задержку'),
+        label: Text(
+          _checkingDelay ? 'Проверяем задержку…' : 'Проверить задержку',
+        ),
       ),
       if (_delay case final delay?) Text(delay),
     ],
@@ -211,8 +240,18 @@ class _TrafficRate extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-        Text(value, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
+        Text(
+          label,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+        Text(
+          value,
+          style: theme.textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.w600,
+          ),
+        ),
       ],
     );
   }

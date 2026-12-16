@@ -21,7 +21,9 @@ class ProfilesScreen extends StatelessWidget {
   Future<void> _import(BuildContext context, String text) async {
     final messenger = ScaffoldMessenger.of(context);
     if (text.trim().isEmpty) {
-      messenger.showSnackBar(const SnackBar(content: Text('Буфер обмена пуст')));
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Буфер обмена пуст')),
+      );
       return;
     }
     final ParseResult r;
@@ -29,7 +31,12 @@ class ProfilesScreen extends StatelessWidget {
       r = await state.importText(text);
     } on ProfileStorageException catch (e) {
       if (context.mounted) {
-        messenger.showSnackBar(SnackBar(content: Text(e.message), duration: const Duration(seconds: 10)));
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(e.message),
+            duration: const Duration(seconds: 10),
+          ),
+        );
       }
       return;
     }
@@ -44,8 +51,12 @@ class ProfilesScreen extends StatelessWidget {
                 ? 'Добавлено профилей: ${r.profiles.length}'
                 : 'Добавлено профилей: ${r.profiles.length}. ⚠ Пароли сохранены без шифрования: защищённое хранилище недоступно',
           ),
-          backgroundColor: !savedUnencrypted ? null : Theme.of(context).colorScheme.errorContainer,
-          duration: !savedUnencrypted ? const Duration(seconds: 4) : const Duration(seconds: 10),
+          backgroundColor: !savedUnencrypted
+              ? null
+              : Theme.of(context).colorScheme.errorContainer,
+          duration: !savedUnencrypted
+              ? const Duration(seconds: 4)
+              : const Duration(seconds: 10),
         ),
       );
       return;
@@ -53,22 +64,35 @@ class ProfilesScreen extends StatelessWidget {
     await showDialog<void>(
       context: context,
       builder: (c) => AlertDialog(
-        title: Text('Добавлено: ${r.profiles.length}, не принято: ${r.errors.length}'),
+        title: Text(
+          'Добавлено: ${r.profiles.length}, не принято: ${r.errors.length}',
+        ),
         content: SizedBox(
           width: double.maxFinite,
           child: ListView(
             shrinkWrap: true,
             children: [
-              if (warning != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: Text('⚠ $warning')),
+              if (warning != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Text('⚠ $warning'),
+                ),
               for (final e in r.errors)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
-                  child: SelectableText('№${e.index}  ${e.preview}\n${e.reason}'),
+                  child: SelectableText(
+                    '№${e.index}  ${e.preview}\n${e.reason}',
+                  ),
                 ),
             ],
           ),
         ),
-        actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('OK'),
+          ),
+        ],
       ),
     );
   }
@@ -87,8 +111,14 @@ class ProfilesScreen extends StatelessWidget {
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Отмена')),
-          FilledButton(onPressed: () => Navigator.pop(c, ctrl.text), child: const Text('Добавить')),
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, ctrl.text),
+            child: const Text('Добавить'),
+          ),
         ],
       ),
     );
@@ -100,7 +130,9 @@ class ProfilesScreen extends StatelessWidget {
     try {
       await action;
     } on ProfileStorageException catch (e) {
-      if (context.mounted) messenger.showSnackBar(SnackBar(content: Text(e.message)));
+      if (context.mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(e.message)));
+      }
     }
   }
 
@@ -111,80 +143,106 @@ class ProfilesScreen extends StatelessWidget {
       builder: (c) => SimpleDialog(
         title: const Text('Через какой профиль (каскад)'),
         children: [
-          SimpleDialogOption(onPressed: () => Navigator.pop(c, ''), child: const Text('Без каскада')),
-          for (final o in others) SimpleDialogOption(onPressed: () => Navigator.pop(c, o.id), child: Text(o.name)),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(c, ''),
+            child: const Text('Без каскада'),
+          ),
+          for (final o in others)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(c, o.id),
+              child: Text(o.name),
+            ),
         ],
       ),
     );
     if (choice != null && context.mounted) {
-      await _guarded(context, state.setDetour(id, choice.isEmpty ? null : choice));
+      await _guarded(
+        context,
+        state.setDetour(id, choice.isEmpty ? null : choice),
+      );
     }
   }
 
   @override
-  Widget build(BuildContext context) {
-    // Everything below listens to [state] through the parent ListenableBuilder.
-    final loadError = state.profilesLoadError;
-    // Adding/deleting is blocked while loading and after a failed load: saving
-    // from an empty in-memory list would overwrite the stored profiles.
-    final loading = state.isLoadingProfiles || loadError != null;
-    final warning = state.storageWarning;
-    return Scaffold(
-      body: Column(
-        children: [
-          if (loadError != null && !state.isLoadingProfiles)
-            _LoadErrorBanner(message: loadError, onRetry: state.retryLoadProfiles),
-          if (warning != null) _StorageWarningBanner(message: warning),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              icon: const Icon(PhosphorIconsRegular.rssSimple),
-              label: const Text('Подписки'),
-              onPressed: () =>
-                  Navigator.of(context)
-                      .push(MaterialPageRoute<void>(builder: (_) => SubscriptionsScreen(state: state))),
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: state.profilesScreenListenable,
+    builder: (context, _) {
+      final loadError = state.profilesLoadError;
+      // Adding/deleting is blocked while loading and after a failed load: saving
+      // from an empty in-memory list would overwrite the stored profiles.
+      final loading = state.isLoadingProfiles || loadError != null;
+      final warning = state.storageWarning;
+      return Scaffold(
+        body: Column(
+          children: [
+            if (loadError != null && !state.isLoadingProfiles)
+              _LoadErrorBanner(
+                message: loadError,
+                onRetry: state.retryLoadProfiles,
+              ),
+            if (warning != null) _StorageWarningBanner(message: warning),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                icon: const Icon(PhosphorIconsRegular.rssSimple),
+                label: const Text('Подписки'),
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => SubscriptionsScreen(state: state),
+                  ),
+                ),
+              ),
             ),
-          ),
-          Expanded(child: _body(context, loading)),
-        ],
-      ),
-      floatingActionButton: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          FloatingActionButton.small(
-            heroTag: 'manual',
-            onPressed: loading ? null : () => _manual(context),
-            tooltip: 'Ввести вручную',
-            child: const Icon(PhosphorIconsRegular.pencilSimple),
-          ),
-          const SizedBox(height: 12),
-          FloatingActionButton.extended(
-            heroTag: 'paste',
-            onPressed: loading ? null : () => _paste(context),
-            icon: const Icon(PhosphorIconsRegular.clipboardText),
-            label: const Text('Вставить'),
-          ),
-        ],
-      ),
-    );
-  }
+            Expanded(child: _body(context, loading)),
+          ],
+        ),
+        floatingActionButton: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            FloatingActionButton.small(
+              heroTag: 'manual',
+              onPressed: loading ? null : () => _manual(context),
+              tooltip: 'Ввести вручную',
+              child: const Icon(PhosphorIconsRegular.pencilSimple),
+            ),
+            const SizedBox(height: 12),
+            FloatingActionButton.extended(
+              heroTag: 'paste',
+              onPressed: loading ? null : () => _paste(context),
+              icon: const Icon(PhosphorIconsRegular.clipboardText),
+              label: const Text('Вставить'),
+            ),
+          ],
+        ),
+      );
+    },
+  );
 
   Widget _body(BuildContext context, bool loading) {
     if (state.isLoadingProfiles) {
-      return const Center(child: CircularProgressIndicator(key: Key('profiles-loading')));
+      return const Center(
+        child: CircularProgressIndicator(key: Key('profiles-loading')),
+      );
     }
     if (state.hasProfilesLoadError) return const SizedBox.shrink();
     if (state.profiles.isEmpty) {
       return const Center(
-        child: Text('Профилей пока нет.\nСкопируйте ссылку и нажмите «Вставить».', textAlign: TextAlign.center),
+        child: Text(
+          'Профилей пока нет.\nСкопируйте ссылку и нажмите «Вставить».',
+          textAlign: TextAlign.center,
+        ),
       );
     }
     return ListView(
       children: [
         for (final p in state.profiles)
           ListTile(
-            leading: Icon(p.id == state.selected?.id ? PhosphorIconsRegular.radioButton : PhosphorIconsRegular.circle),
+            leading: Icon(
+              p.id == state.selected?.id
+                  ? PhosphorIconsRegular.radioButton
+                  : PhosphorIconsRegular.circle,
+            ),
             title: Text(p.name),
             subtitle: Text(
               [
@@ -192,7 +250,8 @@ class ProfilesScreen extends StatelessWidget {
                 if (p.detourId != null)
                   'через ${state.profiles.where((o) => o.id == p.detourId).map((o) => o.name).firstOrNull ?? '?'}',
                 // Connected through another profile: this one applies after reconnecting.
-                if (state.isActive && p.id == state.activeProfile?.id) 'Подключено',
+                if (state.isActive && p.id == state.activeProfile?.id)
+                  'Подключено',
               ].join('\n'),
             ),
             onTap: () => _guarded(context, state.select(p.id)),
@@ -230,7 +289,10 @@ class _LoadErrorBanner extends StatelessWidget {
         padding: const EdgeInsets.all(12),
         child: Row(
           children: [
-            Icon(PhosphorIconsRegular.warningCircle, color: scheme.onErrorContainer),
+            Icon(
+              PhosphorIconsRegular.warningCircle,
+              color: scheme.onErrorContainer,
+            ),
             const SizedBox(width: 12),
             Expanded(
               child: Text(
@@ -238,7 +300,11 @@ class _LoadErrorBanner extends StatelessWidget {
                 style: TextStyle(color: scheme.onErrorContainer),
               ),
             ),
-            TextButton(key: const Key('profiles-retry'), onPressed: onRetry, child: const Text('Повторить')),
+            TextButton(
+              key: const Key('profiles-retry'),
+              onPressed: onRetry,
+              child: const Text('Повторить'),
+            ),
           ],
         ),
       ),

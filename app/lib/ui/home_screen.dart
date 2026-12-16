@@ -22,35 +22,60 @@ String statusLabel(CoreStatus status) => switch (status) {
 };
 
 class HomeScreen extends StatelessWidget {
-  const HomeScreen({super.key, required this.state, required this.onOpenProfiles});
+  const HomeScreen({
+    super.key,
+    required this.state,
+    required this.onOpenProfiles,
+  });
 
   final AppState state;
   final VoidCallback onOpenProfiles;
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      const verticalPadding = 20.0;
-      final wide = constraints.maxWidth >= 600;
-      final ringSize = wide ? 184.0 : (constraints.maxWidth * .54).clamp(132.0, 192.0);
-      return SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: verticalPadding),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minHeight: math.max(0, constraints.maxHeight - 2 * verticalPadding)),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: wide ? 400 : 368),
-              child: _ConnectionControls(state: state, ringSize: ringSize, onOpenProfiles: onOpenProfiles),
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: state.homeListenable,
+    builder: (context, _) => LayoutBuilder(
+      builder: (context, constraints) {
+        const verticalPadding = 20.0;
+        final wide = constraints.maxWidth >= 600;
+        final ringSize = wide
+            ? 184.0
+            : (constraints.maxWidth * .54).clamp(132.0, 192.0);
+        return SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(
+            horizontal: 18,
+            vertical: verticalPadding,
+          ),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: math.max(
+                0,
+                constraints.maxHeight - 2 * verticalPadding,
+              ),
+            ),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: wide ? 400 : 368),
+                child: _ConnectionControls(
+                  state: state,
+                  ringSize: ringSize,
+                  onOpenProfiles: onOpenProfiles,
+                ),
+              ),
             ),
           ),
-        ),
-      );
-    },
+        );
+      },
+    ),
   );
 }
 
 class _ConnectionControls extends StatelessWidget {
-  const _ConnectionControls({required this.state, required this.ringSize, required this.onOpenProfiles});
+  const _ConnectionControls({
+    required this.state,
+    required this.ringSize,
+    required this.onOpenProfiles,
+  });
 
   final AppState state;
   final double ringSize;
@@ -95,7 +120,9 @@ class _ConnectionControls extends StatelessWidget {
             connected: running,
             checking: busy || reconnecting,
             action: action,
-            onPressed: (busy && !reconnecting) || state.restartingElevated ? null : state.toggle,
+            onPressed: (busy && !reconnecting) || state.restartingElevated
+                ? null
+                : state.toggle,
           ),
         ),
         const SizedBox(height: 12),
@@ -104,11 +131,17 @@ class _ConnectionControls extends StatelessWidget {
             liveRegion: true,
             child: DecoratedBox(
               decoration: BoxDecoration(
-                color: Color.alphaBlend(statusColor.withValues(alpha: .10), scheme.surface),
+                color: Color.alphaBlend(
+                  statusColor.withValues(alpha: .10),
+                  scheme.surface,
+                ),
                 borderRadius: BorderRadius.circular(24),
               ),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 5,
+                ),
                 child: Wrap(
                   spacing: 6,
                   runSpacing: 3,
@@ -116,13 +149,19 @@ class _ConnectionControls extends StatelessWidget {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     DecoratedBox(
-                      decoration: BoxDecoration(color: statusColor, shape: BoxShape.circle),
+                      decoration: BoxDecoration(
+                        color: statusColor,
+                        shape: BoxShape.circle,
+                      ),
                       child: const SizedBox.square(dimension: 6),
                     ),
                     Text(
                       reconnecting ? 'Переподключение…' : statusLabel(status),
                       textAlign: TextAlign.center,
-                      style: theme.textTheme.labelMedium?.copyWith(color: statusColor, fontWeight: FontWeight.w600),
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: statusColor,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ],
                 ),
@@ -151,23 +190,34 @@ class _ConnectionControls extends StatelessWidget {
           Text(
             note,
             key: const Key('reconnect-note'),
-            style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
           ),
         ],
         if (state.lastError case final error?) ...[
           const SizedBox(height: 10),
-          Text(error, style: theme.textTheme.bodySmall?.copyWith(color: scheme.error)),
+          Text(
+            error,
+            style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
+          ),
         ],
-        if (state.needsWindowsElevation && state.settings.mode == ConnectionMode.tun)
+        if (state.needsWindowsElevation &&
+            state.settings.mode == ConnectionMode.tun)
           TextButton(
             onPressed: state.restartingElevated
                 ? null
                 : () async {
                     if (await state.restartAsAdministrator()) {
-                      await ServicesBinding.instance.exitApplication(AppExitType.cancelable);
+                      await ServicesBinding.instance.exitApplication(
+                        AppExitType.cancelable,
+                      );
                     }
                   },
-            child: const Text('Перезапустить от имени администратора', textAlign: TextAlign.center),
+            child: const Text(
+              'Перезапустить от имени администратора',
+              textAlign: TextAlign.center,
+            ),
           ),
       ],
     );
@@ -199,10 +249,18 @@ class _PowerButton extends StatelessWidget {
         fit: StackFit.expand,
         children: [
           if (checking)
-            const ExcludeSemantics(child: CircularProgressIndicator(strokeWidth: 2, color: connectionAccent))
+            const ExcludeSemantics(
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: connectionAccent,
+              ),
+            )
           else
             CustomPaint(
-              painter: _PowerRing(track: scheme.outlineVariant, active: connected),
+              painter: _PowerRing(
+                track: scheme.outlineVariant,
+                active: connected,
+              ),
             ),
           Center(
             child: DecoratedBox(
@@ -272,12 +330,19 @@ class _PowerRing extends CustomPainter {
     canvas.drawCircle(center, radius, line);
     if (active) {
       line.color = connectionAccent;
-      canvas.drawArc(Rect.fromCircle(center: center, radius: radius), -math.pi / 2, math.pi * 1.5, false, line);
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: radius),
+        -math.pi / 2,
+        math.pi * 1.5,
+        false,
+        line,
+      );
     }
   }
 
   @override
-  bool shouldRepaint(_PowerRing oldDelegate) => track != oldDelegate.track || active != oldDelegate.active;
+  bool shouldRepaint(_PowerRing oldDelegate) =>
+      track != oldDelegate.track || active != oldDelegate.active;
 }
 
 class _ProfileButton extends StatelessWidget {
@@ -310,7 +375,11 @@ class _ProfileButton extends StatelessWidget {
             ),
             child: const SizedBox.square(
               dimension: 32,
-              child: Icon(PhosphorIconsRegular.hardDrives, size: 17, color: connectionAccent),
+              child: Icon(
+                PhosphorIconsRegular.hardDrives,
+                size: 17,
+                color: connectionAccent,
+              ),
             ),
           ),
           const SizedBox(width: 9),
@@ -320,20 +389,28 @@ class _ProfileButton extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  profile == null ? 'Выбрать профиль' : maskServerInLabel(profile.name, profile.server),
+                  profile == null
+                      ? 'Выбрать профиль'
+                      : maskServerInLabel(profile.name, profile.server),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
                 if (profile != null)
                   Text(
                     profile.protocolLabel,
-                    style: theme.textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant),
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
                   ),
               ],
             ),
           ),
           const SizedBox(width: 6),
-          Icon(PhosphorIconsRegular.caretDown, size: 16, color: scheme.onSurfaceVariant),
+          Icon(
+            PhosphorIconsRegular.caretDown,
+            size: 16,
+            color: scheme.onSurfaceVariant,
+          ),
         ],
       ),
     );
@@ -351,7 +428,10 @@ class _ServerIp extends StatefulWidget {
 }
 
 class _ServerIpState extends State<_ServerIp> {
-  late final _ip = maskedServerIp(widget.server, resolveName: widget.resolveName);
+  late final _ip = maskedServerIp(
+    widget.server,
+    resolveName: widget.resolveName,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -366,7 +446,10 @@ class _ServerIpState extends State<_ServerIp> {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Icon(PhosphorIconsRegular.globeSimple, size: 15, color: color),
-          Text('IP ${snapshot.data ?? '***'}', style: theme.textTheme.bodySmall?.copyWith(color: color)),
+          Text(
+            'IP ${snapshot.data ?? '***'}',
+            style: theme.textTheme.bodySmall?.copyWith(color: color),
+          ),
         ],
       ),
     );
@@ -374,7 +457,11 @@ class _ServerIpState extends State<_ServerIp> {
 }
 
 class _TrafficSummary extends StatefulWidget {
-  const _TrafficSummary({super.key, required this.diagnostics, required this.delay});
+  const _TrafficSummary({
+    super.key,
+    required this.diagnostics,
+    required this.delay,
+  });
 
   final CoreDiagnostics? diagnostics;
   final int? delay;
@@ -442,11 +529,17 @@ class _TrafficSummaryState extends State<_TrafficSummary> {
               child: Row(
                 children: [
                   Expanded(
-                    child: _Metric(label: 'Приём', value: _rate(sample?.download)),
+                    child: _Metric(
+                      label: 'Приём',
+                      value: _rate(sample?.download),
+                    ),
                   ),
                   const VerticalDivider(width: 12, thickness: 1),
                   Expanded(
-                    child: _Metric(label: 'Отдача', value: _rate(sample?.upload)),
+                    child: _Metric(
+                      label: 'Отдача',
+                      value: _rate(sample?.upload),
+                    ),
                   ),
                   const VerticalDivider(width: 12, thickness: 1),
                   Expanded(
@@ -479,8 +572,18 @@ class _Metric extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(label, style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-        Text(value, style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700)),
+        Text(
+          label,
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+        Text(
+          value,
+          style: theme.textTheme.bodyMedium?.copyWith(
+            fontWeight: FontWeight.w700,
+          ),
+        ),
       ],
     );
   }
