@@ -8,7 +8,7 @@ OUT     ?= ../app/native
 LINUX_OUT ?= $(OUT)/linux
 GOFLAGS_COMMON = -trimpath -tags "$(TAGS)" -ldflags "$(LDFLAGS)"
 
-.PHONY: all vet test check linux windows android android-libbox clean
+.PHONY: all vet test check daemon linux windows android android-libbox clean
 
 all: vet check linux
 
@@ -21,6 +21,10 @@ test:
 # CLI for testing server configs: ./bin/yotacheck -c config.json
 check:
 	go build $(GOFLAGS_COMMON) -o bin/yotacheck ./cmd/yotacheck
+
+# Privileged desktop daemon. CGO stays off: the process links yotacore directly.
+daemon:
+	CGO_ENABLED=0 go build -trimpath -tags "$(TAGS)" -ldflags "$(LDFLAGS) -X github.com/assassins377/yotavpn/core/internal/daemon.Version=0.1.14" -o bin/yotavpnd ./cmd/yotavpnd
 
 # Desktop Linux: FFI library (needs gcc) and the standalone TUN process.
 linux:
