@@ -161,7 +161,10 @@ void main() {
       await openSettings(tester, s);
       expect(find.text('Системный прокси'), findsNothing);
       expect(find.text('TUN (весь трафик)'), findsOneWidget);
-      expect(find.textContaining('всегда идёт через VPN-туннель (TUN)'), findsOneWidget);
+      expect(
+        find.textContaining('ограничить его отдельными приложениями'),
+        findsOneWidget,
+      );
       await openDiagnostics(tester);
       expect(modeText(tester), contains('TUN'));
       expect(modeText(tester), isNot(contains('системный прокси')));
@@ -185,7 +188,10 @@ void main() {
       await openSettings(tester, s);
       expect(find.text('TUN (весь трафик)'), findsOneWidget);
       expect(find.text('Системный прокси'), findsOneWidget);
-      expect(find.textContaining('всегда идёт через VPN-туннель'), findsNothing);
+      expect(
+        find.textContaining('ограничить его отдельными приложениями'),
+        findsNothing,
+      );
       await tester.tap(find.text('Системный прокси'));
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
       await tester.pump();
