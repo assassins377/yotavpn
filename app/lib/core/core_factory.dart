@@ -2,35 +2,67 @@ import 'dart:io';
 
 import 'android_core_service.dart';
 import 'core_service.dart';
+import 'daemon_core_service.dart';
+import 'daemon_transport.dart';
 import 'desktop_core_service.dart';
 import 'fake_core_service.dart';
 import 'unavailable_core_service.dart';
+import 'windows_pipe_transport.dart';
 
 /// Explicit development opt-in for the fake (in-memory) core:
 /// `flutter run --dart-define=YOTAVPN_FAKE_CORE=true`.
-const fakeCoreEnabled = bool.fromEnvironment('YOTAVPN_FAKE_CORE') || bool.fromEnvironment('YOTA_FAKE_CORE');
+const fakeCoreEnabled =
+    bool.fromEnvironment('YOTAVPN_FAKE_CORE') ||
+    bool.fromEnvironment('YOTA_FAKE_CORE');
+
+/// `daemon` (default) talks to yotavpnd. `ffi` keeps the in-process library.
+/// `--dart-define=YOTAVPN_CORE_TRANSPORT=ffi`
+const coreTransport = String.fromEnvironment(
+  'YOTAVPN_CORE_TRANSPORT',
+  defaultValue: 'daemon',
+);
 
 /// Picks the implementation for the current platform.
 ///
 /// The fake core is used only when explicitly requested ([forceFake] or the
-/// `YOTAVPN_FAKE_CORE` compile-time flag). If the native desktop library
-/// fails to load, an [UnavailableCoreService] is returned instead: it reports
-/// an error, never `running`. [desktopFactory] and [platform] are for tests.
-CoreService createCoreService({bool forceFake = false, CoreService Function()? desktopFactory, String? platform}) {
+/// `YOTAVPN_FAKE_CORE` compile-time flag). Windows and Linux use [DaemonCoreService]
+/// unless [transport] is `ffi` or [desktopFactory] is injected (the existing tests).
+/// A missing native library on the ffi path still becomes [UnavailableCoreService].
+CoreService createCoreService({
+  bool forceFake = false,
+  CoreService Function()? desktopFactory,
+  String? platform,
+  String? transport,
+}) {
   if (forceFake || fakeCoreEnabled) return FakeCoreService();
   final os = platform ?? Platform.operatingSystem;
   if (os == 'android') return AndroidCoreService();
   if (os == 'windows' || os == 'linux') {
-    try {
-      return desktopFactory?.call() ?? DesktopCoreService(enableLinuxTun: os == 'linux');
-    } catch (e) {
-      final core = UnavailableCoreService(_describeLoadError(e));
-      // Listeners subscribe later; log on the next event-loop turn.
-      Future<void>.delayed(Duration.zero, () => core.addLog('error', core.message));
-      return core;
+    if (desktopFactory != null || (transport ?? coreTransport) == 'ffi') {
+      return _openDesktop(
+        desktopFactory ?? () => DesktopCoreService(enableLinuxTun: os == 'linux'),
+      );
     }
+    final link = os == 'windows'
+        ? WindowsPipeTransport()
+        : UnixSocketTransport();
+    return DaemonCoreService(transport: link);
   }
   return UnavailableCoreService('для платформы $os ядро не собрано');
+}
+
+CoreService _openDesktop(CoreService Function() open) {
+  try {
+    return open();
+  } catch (e) {
+    final core = UnavailableCoreService(_describeLoadError(e));
+    // Listeners subscribe later; log on the next event-loop turn.
+    Future<void>.delayed(
+      Duration.zero,
+      () => core.addLog('error', core.message),
+    );
+    return core;
+  }
 }
 
 /// Short, non-sensitive description of a library load failure.

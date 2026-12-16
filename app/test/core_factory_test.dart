@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:yotavpn/config/app_settings.dart';
 import 'package:yotavpn/core/core_factory.dart';
 import 'package:yotavpn/core/core_service.dart';
+import 'package:yotavpn/core/daemon_core_service.dart';
 import 'package:yotavpn/core/desktop_core_service.dart';
 import 'package:yotavpn/core/fake_core_service.dart';
 import 'package:yotavpn/core/unavailable_core_service.dart';
@@ -102,6 +103,25 @@ void main() {
       desktopFactory: () => DesktopCoreService(libraryPath: lib),
     );
     expect(core, isA<DesktopCoreService>());
+  });
+
+  test('daemon transport is the default and does not load the native library', () async {
+    final linux = createCoreService(platform: 'linux');
+    final windows = createCoreService(platform: 'windows', transport: 'daemon');
+    expect(linux, isA<DaemonCoreService>());
+    expect(windows, isA<DaemonCoreService>());
+    expect(linux.currentStatus, CoreStatus.stopped);
+    expect(coreTransport, 'daemon');
+    await linux.dispose();
+    await windows.dispose();
+  });
+
+  test('ffi transport still degrades to UnavailableCoreService when the library is missing', () async {
+    final core = createCoreService(platform: 'linux', transport: 'ffi');
+    expect(core, isA<UnavailableCoreService>());
+    expect(core, isNot(isA<DaemonCoreService>()));
+    await Future<void>.delayed(Duration.zero);
+    await core.dispose();
   });
 
   test('library with missing symbol would also fail cleanly', () {
