@@ -7,14 +7,8 @@ After=yotavpn.socket
 Type=simple
 ExecStart=/usr/bin/yotavpnd run
 Restart=on-failure
-# Пользовательский менеджер systemd 255 (Ubuntu 24.04) отклоняет любую
-# строку AmbientCapabilities: «Failed to apply ambient capabilities
-# (before UID change): Operation not permitted» (systemd#15811, systemd#33167).
-# На такой системе уберите capability через drop-in и выдайте её файлу:
-#   mkdir -p ~/.config/systemd/user/yotavpn.service.d
-#   printf '[Service]\nAmbientCapabilities=\n' > ~/.config/systemd/user/yotavpn.service.d/setcap.conf
-#   sudo setcap cap_net_admin,cap_net_raw+ep /usr/bin/yotavpnd
-#   systemctl --user daemon-reload
-# Не включайте NoNewPrivileges: иначе file capability не дойдёт до процесса.
-# Учётную запись здесь не задают: unit пользовательский, не системный.
-AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW
+# CAP_NET_ADMIN и CAP_NET_RAW записаны на самом файле демона. Ссылку
+# /usr/bin/yotavpnd setcap не принимает. Пользовательский systemd отвергает
+# любую AmbientCapabilities (код 218/CAPABILITIES), в том числе новее 255.
+# NoNewPrivileges не задают: иначе file capability не дойдёт до процесса.
+# Учётную запись не задают: unit пользовательский, не системный.

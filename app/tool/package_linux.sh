@@ -61,6 +61,11 @@ if [ "$1" = configure ]; then
   chown root:yotavpn "$program"
   chmod 0750 "$program"
   setcap cap_net_admin=ep "$program"
+  daemon=/opt/yotavpn/yotavpnd
+  if [ -f "$daemon" ]; then
+    chmod 0755 "$daemon"
+    setcap cap_net_admin,cap_net_raw=ep "$daemon"
+  fi
 fi
 POSTINST
 chmod 0755 "$package/DEBIAN/postinst"

@@ -240,6 +240,9 @@ jobs:
           helper=/usr/libexec/yotavpn/yotavpn-tun
           test "$(stat -c '%a %U %G' "$helper")" = '750 root yotavpn'
           getcap "$helper" | grep -Fx "$helper cap_net_admin=ep"
+          daemon="$(readlink -f /usr/bin/yotavpnd)"
+          getcap "$daemon" | grep -Fx "$daemon cap_net_admin,cap_net_raw=ep"
+          if grep -q '^AmbientCapabilities=' /usr/lib/systemd/user/yotavpn.service; then exit 1; fi
           sudo usermod -aG yotavpn "$(id -un)"
           test -c /dev/net/tun || sudo modprobe tun
           check_core="$GITHUB_WORKSPACE/app/native/linux/yotacheck"
@@ -315,6 +318,9 @@ jobs:
           helper=/usr/libexec/yotavpn/yotavpn-tun
           test "$(stat -c '%a %U %G' "$helper")" = '750 root yotavpn'
           getcap "$helper" | grep -Fx "$helper cap_net_admin=ep"
+          daemon="$(readlink -f /usr/bin/yotavpnd)"
+          getcap "$daemon" | grep -Fx "$daemon cap_net_admin,cap_net_raw=ep"
+          if grep -q '^AmbientCapabilities=' /usr/lib/systemd/user/yotavpn.service; then exit 1; fi
           desktop-file-validate "/usr/share/applications/$app_id.desktop"
           gsettings list-schemas | grep -Fx org.gnome.system.proxy
           runuser -u yotabuild -- bash app/tool/check_linux_window.sh /usr/bin/yotavpn
@@ -363,6 +369,9 @@ jobs:
           helper=/usr/libexec/yotavpn/yotavpn-tun
           test "$(stat -c '%a %U %G' "$helper")" = '750 root yotavpn'
           getcap "$helper" | grep -Fx "$helper cap_net_admin=ep"
+          daemon="$(readlink -f /usr/bin/yotavpnd)"
+          getcap "$daemon" | grep -Fx "$daemon cap_net_admin,cap_net_raw=ep"
+          if grep -q '^AmbientCapabilities=' /usr/lib/systemd/user/yotavpn.service; then exit 1; fi
           desktop-file-validate "/usr/share/applications/$app_id.desktop"
           gsettings list-schemas | grep -Fx org.gnome.system.proxy
           useradd -m yotatest

@@ -202,9 +202,9 @@
 
 Каталог — режим `0700`, сокет — `0600`, владелец — пользователь демона. После `accept` демон читает `SO_PEERCRED` и оставляет соединение только если UID и PID-credentials клиента совпадают с UID демона. Чужой UID закрывается без ответа.
 
-Демон — пользовательский, не root. Файлы `packaging/linux/yotavpn.service` и `packaging/linux/yotavpn.socket` ставятся в `/usr/lib/systemd/user/` (в Fedora каталог unit-ов — `%{_userunitdir}`). Сокет активирует службу: `ListenStream=%t/yotavpn/control.sock`, `SocketMode=0600`, `DirectoryMode=0700`, `WantedBy=sockets.target`. В службе `ExecStart=/usr/bin/yotavpnd run`, `Restart=on-failure`, `AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW`. Учётная запись и `NoNewPrivileges` не задаются.
+Демон — пользовательский, не root. Файлы `packaging/linux/yotavpn.service` и `packaging/linux/yotavpn.socket` ставятся в `/usr/lib/systemd/user/`. Сокет активирует службу: `ListenStream=%t/yotavpn/control.sock`, `SocketMode=0600`, `DirectoryMode=0700`, `WantedBy=sockets.target`. В службе `ExecStart=/usr/bin/yotavpnd run` и `Restart=on-failure`. Учётная запись и `NoNewPrivileges` не задаются. Строки `AmbientCapabilities` нет: пользовательский systemd, включая версии новее 255, отвечает `Failed to apply ambient capabilities (before UID change): Operation not permitted` и завершает службу с кодом 218/CAPABILITIES.
 
-Пользовательский менеджер systemd 255 (Ubuntu 24.04) отклоняет любую `AmbientCapabilities` с текстом `Failed to apply ambient capabilities (before UID change): Operation not permitted` (systemd#15811, systemd#33167). Строка в unit остаётся: на более новых systemd она как раз даёт capability без root. На Ubuntu 24.04 её убирают drop-in-ом `AmbientCapabilities=` и выдают бинарю `sudo setcap cap_net_admin,cap_net_raw+ep /usr/bin/yotavpnd`. `setcap` повторяют после замены файла. `NoNewPrivileges=yes` не ставят: он отрезает file capability.
+`CAP_NET_ADMIN` и `CAP_NET_RAW` пакет записывает на сам файл демона: `/opt/yotavpn/yotavpnd` в deb, `/usr/lib/yotavpn/yotavpnd` в pacman, `/usr/libexec/yotavpn/yotavpnd` в rpm. `/usr/bin/yotavpnd` — ссылка, `setcap` на неё не действует. `NoNewPrivileges=yes` не ставят: он отрезает file capability.
 
 Включение, из сессии пользователя, не от root:
 

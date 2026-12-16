@@ -87,7 +87,7 @@ void main() {
     final socket = _active('../packaging/linux/yotavpn.socket').join('\n');
     expect(service, contains('ExecStart=/usr/bin/yotavpnd run'));
     expect(service, contains('Restart=on-failure'));
-    expect(service, contains('AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW'));
+    expect(service, isNot(contains('AmbientCapabilities')));
     expect(service, isNot(contains('User=')));
     expect(service, isNot(contains('NoNewPrivileges')));
     expect(socket, contains('ListenStream=%t/yotavpn/control.sock'));

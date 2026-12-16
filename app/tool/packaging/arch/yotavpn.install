@@ -1,9 +1,14 @@
 post_install() {
   local program=/usr/libexec/yotavpn/yotavpn-tun
+  local daemon=/usr/lib/yotavpn/yotavpnd
   getent group yotavpn >/dev/null || groupadd --system yotavpn || return
   chown root:yotavpn "$program" &&
     chmod 0750 "$program" &&
-    setcap cap_net_admin=ep "$program"
+    setcap cap_net_admin=ep "$program" || return
+  if [[ -f $daemon ]]; then
+    chmod 0755 "$daemon" &&
+      setcap cap_net_admin,cap_net_raw=ep "$daemon"
+  fi
 }
 
 post_upgrade() {

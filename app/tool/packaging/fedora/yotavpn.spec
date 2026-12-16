@@ -36,8 +36,10 @@ sed 's|@YOTAVPN_DESKTOP_EXEC@|%{_bindir}/yotavpn|' "%{SOURCE1}" \
   > "%{buildroot}%{_datadir}/applications/io.yotavpn.yotavpn.desktop"
 : > "%{_builddir}/yotavpn-daemon.files"
 if [ -f yotavpnd ]; then
-  chmod 0755 yotavpnd
-  ln -s "%{_libdir}/yotavpn/yotavpnd" "%{buildroot}%{_bindir}/yotavpnd"
+  rm -f "%{buildroot}%{_libdir}/yotavpn/yotavpnd"
+  install -D -m 0755 yotavpnd "%{buildroot}%{_libexecdir}/yotavpn/yotavpnd"
+  ln -s "%{_libexecdir}/yotavpn/yotavpnd" "%{buildroot}%{_bindir}/yotavpnd"
+  echo '%attr(0755,root,root) %caps(cap_net_admin,cap_net_raw=ep) %{_libexecdir}/yotavpn/yotavpnd' >> "%{_builddir}/yotavpn-daemon.files"
   echo "%{_bindir}/yotavpnd" >> "%{_builddir}/yotavpn-daemon.files"
 fi
 if [ -f yotavpn.service ] && [ -f yotavpn.socket ]; then

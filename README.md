@@ -182,10 +182,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now yotavpn.socket
 ```
 
-Служба получает `CAP_NET_ADMIN` и `CAP_NET_RAW` через `AmbientCapabilities` и не запускается от root.
-На Ubuntu 24.04 (systemd 255) пользовательский менеджер эту строку отвергает. Тогда уберите её drop-in-ом
-`AmbientCapabilities=` и выполните `sudo setcap cap_net_admin,cap_net_raw+ep /usr/bin/yotavpnd`.
-После обновления пакета `setcap` повторяют. На Windows TUN открывает служба `YotaVPND` (`yotavpnd install` от администратора).
+Пакет записывает `CAP_NET_ADMIN` и `CAP_NET_RAW` на сам файл демона. Служба пользовательская и не запускается от root. На Windows TUN открывает служба `YotaVPND` (`yotavpnd install` от администратора).
 Окно из-за этого не перезапускается с повышением прав. Если службы нет, интерфейс пишет «Служба YotaVPN не запущена».
 Старый путь, где библиотека ядра загружена в само окно, остаётся флагом `--dart-define=YOTAVPN_CORE_TRANSPORT=ffi`:
 на Windows он по-прежнему просит права администратора для TUN.
@@ -253,8 +250,7 @@ systemctl --user enable --now yotavpn.socket
 ### Среднесрочные задачи
 
 1. Проверка службы Windows `YotaVPND`: установка, TUN и второй пользователь.
-2. Проверка пользовательского unit Linux на systemd новее 255 и обход через `setcap` на Ubuntu 24.04.
-3. Правила маршрутизации, раздельное туннелирование по приложениям на Android.
+2. Правила маршрутизации, раздельное туннелирование по приложениям на Android.
 
 ### На будущее
 
