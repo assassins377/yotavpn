@@ -41,10 +41,10 @@ if [ -f yotavpnd ]; then
   echo "%{_bindir}/yotavpnd" >> "%{_builddir}/yotavpn-daemon.files"
 fi
 if [ -f yotavpn.service ] && [ -f yotavpn.socket ]; then
-  install -D -m 0644 yotavpn.service "%{buildroot}%{_userunitdir}/yotavpn.service"
-  install -D -m 0644 yotavpn.socket "%{buildroot}%{_userunitdir}/yotavpn.socket"
-  echo "%{_userunitdir}/yotavpn.service" >> "%{_builddir}/yotavpn-daemon.files"
-  echo "%{_userunitdir}/yotavpn.socket" >> "%{_builddir}/yotavpn-daemon.files"
+  install -D -m 0644 yotavpn.service "%{buildroot}/usr/lib/systemd/user/yotavpn.service"
+  install -D -m 0644 yotavpn.socket "%{buildroot}/usr/lib/systemd/user/yotavpn.socket"
+  echo "/usr/lib/systemd/user/yotavpn.service" >> "%{_builddir}/yotavpn-daemon.files"
+  echo "/usr/lib/systemd/user/yotavpn.socket" >> "%{_builddir}/yotavpn-daemon.files"
 fi
 
 %pre
