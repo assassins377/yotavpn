@@ -32,7 +32,10 @@ class ConnectionController {
     required this._onChange,
     required this._onLog,
     Future<int> Function(CoreDiagnostics)? measureConnection,
-  }) {
+    bool? isWindows,
+    bool Function()? isElevated,
+  }) : _isWindowsOverride = isWindows,
+       _isElevated = isElevated ?? isWindowsElevated {
     _recovery = RecoveryController(
       readState: _recoveryState,
       restore: _restoreConnection,
@@ -53,7 +56,9 @@ class ConnectionController {
   late final StreamSubscription<CoreStatus> _statusSub;
 
   final bool isAndroid;
-  bool get isWindows => !isAndroid && Platform.isWindows;
+  final bool? _isWindowsOverride;
+  final bool Function() _isElevated;
+  bool get isWindows => _isWindowsOverride ?? (!isAndroid && Platform.isWindows);
   bool _needsWindowsElevation = false;
   bool get needsWindowsElevation => _needsWindowsElevation;
   bool _restartingElevated = false;
@@ -242,7 +247,7 @@ class ConnectionController {
       final profile = restoring?.profile ?? current.selected;
       if (profile == null) throw StateError('Сначала добавьте профиль');
       final settings = restoring?.settings ?? current.settings.normalizedFor(android: isAndroid);
-      if (isWindows && settings.mode == ConnectionMode.tun && !isWindowsElevated()) {
+      if (isWindows && _core.elevatesWindowsTun && settings.mode == ConnectionMode.tun && !_isElevated()) {
         _needsWindowsElevation = true;
         throw StateError('Для Windows TUN нужны права администратора.');
       }

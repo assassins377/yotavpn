@@ -34,11 +34,23 @@ cp -a share/icons/. "%{buildroot}%{_datadir}/icons/"
 ln -s "%{_libdir}/yotavpn/yotavpn" "%{buildroot}%{_bindir}/yotavpn"
 sed 's|@YOTAVPN_DESKTOP_EXEC@|%{_bindir}/yotavpn|' "%{SOURCE1}" \
   > "%{buildroot}%{_datadir}/applications/io.yotavpn.yotavpn.desktop"
+: > "%{_builddir}/yotavpn-daemon.files"
+if [ -f yotavpnd ]; then
+  chmod 0755 yotavpnd
+  ln -s "%{_libdir}/yotavpn/yotavpnd" "%{buildroot}%{_bindir}/yotavpnd"
+  echo "%{_bindir}/yotavpnd" >> "%{_builddir}/yotavpn-daemon.files"
+fi
+if [ -f yotavpn.service ] && [ -f yotavpn.socket ]; then
+  install -D -m 0644 yotavpn.service "%{buildroot}%{_userunitdir}/yotavpn.service"
+  install -D -m 0644 yotavpn.socket "%{buildroot}%{_userunitdir}/yotavpn.socket"
+  echo "%{_userunitdir}/yotavpn.service" >> "%{_builddir}/yotavpn-daemon.files"
+  echo "%{_userunitdir}/yotavpn.socket" >> "%{_builddir}/yotavpn-daemon.files"
+fi
 
 %pre
 getent group yotavpn >/dev/null || groupadd -r yotavpn
 
-%files
+%files -f %{_builddir}/yotavpn-daemon.files
 %license LICENSE
 %{_bindir}/yotavpn
 %{_libdir}/yotavpn

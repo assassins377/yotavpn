@@ -21,6 +21,14 @@ package() {
   rm "$pkgdir/usr/lib/yotavpn/lib/yotavpn-tun"
   cp -a "$srcdir/yotavpn/share/icons/." "$pkgdir/usr/share/icons/"
   ln -s ../lib/yotavpn/yotavpn "$pkgdir/usr/bin/yotavpn"
+  if [[ -f "$pkgdir/usr/lib/yotavpn/yotavpnd" ]]; then
+    chmod 0755 "$pkgdir/usr/lib/yotavpn/yotavpnd"
+    ln -s ../lib/yotavpn/yotavpnd "$pkgdir/usr/bin/yotavpnd"
+  fi
+  if [[ -f "$pkgdir/usr/lib/yotavpn/yotavpn.service" && -f "$pkgdir/usr/lib/yotavpn/yotavpn.socket" ]]; then
+    install -Dm0644 "$pkgdir/usr/lib/yotavpn/yotavpn.service" "$pkgdir/usr/lib/systemd/user/yotavpn.service"
+    install -Dm0644 "$pkgdir/usr/lib/yotavpn/yotavpn.socket" "$pkgdir/usr/lib/systemd/user/yotavpn.socket"
+  fi
   sed 's|@YOTAVPN_DESKTOP_EXEC@|/usr/bin/yotavpn|' "$srcdir/$app_id.desktop.in" \
     > "$pkgdir/usr/share/applications/$app_id.desktop"
   install -Dm0644 "$srcdir/LICENSE" "$pkgdir/usr/share/licenses/yotavpn/LICENSE"

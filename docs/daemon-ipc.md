@@ -202,7 +202,18 @@
 
 Каталог — режим `0700`, сокет — `0600`, владелец — пользователь демона. После `accept` демон читает `SO_PEERCRED` и оставляет соединение только если UID и PID-credentials клиента совпадают с UID демона. Чужой UID закрывается без ответа.
 
-Демон — пользовательский, не root. systemd user unit `yotavpn.service` и сокет `yotavpn.socket` (socket activation). `AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW`. `Restart=on-failure`.
+Демон — пользовательский, не root. Файлы `packaging/linux/yotavpn.service` и `packaging/linux/yotavpn.socket` ставятся в `/usr/lib/systemd/user/` (в Fedora каталог unit-ов — `%{_userunitdir}`). Сокет активирует службу: `ListenStream=%t/yotavpn/control.sock`, `SocketMode=0600`, `DirectoryMode=0700`, `WantedBy=sockets.target`. В службе `ExecStart=/usr/bin/yotavpnd run`, `Restart=on-failure`, `AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW`. Учётная запись и `NoNewPrivileges` не задаются.
+
+Пользовательский менеджер systemd 255 (Ubuntu 24.04) отклоняет любую `AmbientCapabilities` с текстом `Failed to apply ambient capabilities (before UID change): Operation not permitted` (systemd#15811, systemd#33167). Строка в unit остаётся: на более новых systemd она как раз даёт capability без root. На Ubuntu 24.04 её убирают drop-in-ом `AmbientCapabilities=` и выдают бинарю `sudo setcap cap_net_admin,cap_net_raw+ep /usr/bin/yotavpnd`. `setcap` повторяют после замены файла. `NoNewPrivileges=yes` не ставят: он отрезает file capability.
+
+Включение, из сессии пользователя, не от root:
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now yotavpn.socket
+```
+
+`yotavpnd install` на Linux по-прежнему отказывается и указывает на этот unit. Пакеты deb, pacman и rpm копируют unit-ы и ссылку `/usr/bin/yotavpnd`, если в собранном bundle есть бинарь. Сборка Linux кладёт `app/native/linux/yotavpnd` в bundle, только когда файл уже собран (`make -C core daemon`). Без него пакет UI собирается как раньше.
 
 Если процесс запущен через socket activation (`LISTEN_FDS`), он принимает унаследованный дескриптор и не открывает второй сокет. Иначе использует `--socket` или путь по умолчанию.
 

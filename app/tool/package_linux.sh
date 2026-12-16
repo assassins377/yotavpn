@@ -22,6 +22,15 @@ cp -a "$bundle/." "$installed_bundle/"
 mv "$installed_bundle/share/applications" "$temp/applications"
 cp -a "$installed_bundle/share/icons/." "$package/usr/share/icons/"
 ln -s /opt/yotavpn/yotavpn "$package/usr/bin/yotavpn"
+if [[ -f "$installed_bundle/yotavpnd" ]]; then
+  chmod 0755 "$installed_bundle/yotavpnd"
+  ln -s /opt/yotavpn/yotavpnd "$package/usr/bin/yotavpnd"
+fi
+if [[ -f "$installed_bundle/yotavpn.service" && -f "$installed_bundle/yotavpn.socket" ]]; then
+  install -d "$package/usr/lib/systemd/user"
+  install -m 0644 "$installed_bundle/yotavpn.service" "$installed_bundle/yotavpn.socket" \
+    "$package/usr/lib/systemd/user/"
+fi
 sed 's|^Exec=.*|Exec=/opt/yotavpn/yotavpn|' "$temp/applications/$app_id.desktop" \
   > "$package/usr/share/applications/$app_id.desktop"
 desktop-file-validate "$package/usr/share/applications/$app_id.desktop"

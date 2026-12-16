@@ -42,6 +42,7 @@ jobs:
             core/bin/yotacheck
             core/bin/libyotacore.so
             core/bin/yotavpn-tun
+            core/bin/yotavpnd
 
   app:
     name: Flutter (analyze, test, validate configs)

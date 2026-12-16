@@ -28,15 +28,17 @@ yotavpn/
     cshared/                C ABI для dart:ffi → yotacore.dll / libyotacore.so
     mobile/                 gomobile API для Android → yotacore.aar
     cmd/yotacheck/          CLI: запуск/проверка конфига тем же ядром
+    cmd/yotavpnd/           демон рабочего стола: IPC к UI, сам открывает TUN
     Makefile
   app/                      Flutter (android, windows, linux)
     lib/profiles/           модель Profile, парсеры vless:// hy2:// tuic:// ss:// trojan:// vmess://, подписки base64;
                             метаданные в shared_preferences, пароли — в защищённом хранилище системы
     lib/config/             генератор Profile → JSON-конфиг sing-box 1.14, настройки приложения
-    lib/core/               CoreService: Android (MethodChannel), Windows и Linux-прокси (dart:ffi),
-                            Linux TUN (отдельный процесс с CAP_NET_ADMIN),
+    lib/core/               CoreService: Android (MethodChannel), рабочий стол — клиент yotavpnd,
+                            ffi только с --dart-define=YOTAVPN_CORE_TRANSPORT=ffi
+                            (Windows/Linux-прокси через dart:ffi, Linux TUN — отдельный процесс с CAP_NET_ADMIN),
                             Unavailable (ядро не загрузилось — явная ошибка), Fake (только по явному флагу)
-    lib/platform/           системный прокси Windows (реестр + InternetSetOptionW), GNOME (gsettings)
+    lib/platform/           системный прокси: Windows (реестр + InternetSetOptionW), GNOME (gsettings)
                             и KDE Plasma (KConfig и D-Bus);
                             сохранение и восстановление прежних настроек
     lib/ui/                 экраны: Главная, Профили, Логи, Настройки (Material 3, тема: системная / светлая / тёмная)
@@ -44,6 +46,7 @@ yotavpn/
     android/.../NetworkMonitor.kt   монитор сети по умолчанию через ConnectivityManager
     linux/                          .desktop (генерируется CMake с абсолютным путём) и hicolor-значки
     tool/gen_samples.dart   примеры конфигов для проверки через yotacheck
+  packaging/linux/          пользовательские yotavpn.service и yotavpn.socket
 ```
 
 UI ничего не знает о протоколах: он хранит профили, генерирует из них JSON sing-box и отдаёт ядру
@@ -76,6 +79,7 @@ cd core
 make vet            # go vet с тегами with_quic,with_utls,with_gvisor,with_clash_api
 make test           # тесты Go с теми же настройками проверки linkname, что и сборка
 make check          # bin/yotacheck
+make daemon         # bin/yotavpnd (CGO выключен; в пакет Linux попадает, если скопирован в app/native/linux/)
 make linux          # ../app/native/linux/{libyotacore.so,yotavpn-tun}
 make windows        # ../app/native/windows/yotacore.dll (на Windows с MinGW или кросс-компиляция)
 make android        # ../app/android/app/libs/yotacore.aar (gomobile)
@@ -168,9 +172,34 @@ sudo usermod -aG yotavpn "$USER"
 
 При обновлении переносимой сборки обновите компонент TUN из того же архива.
 
+### Демон рабочего стола
+
+Рабочий стол по умолчанию говорит с демоном `yotavpnd`, а не поднимает TUN внутри окна.
+Протокол описан в [docs/daemon-ipc.md](docs/daemon-ipc.md). На Linux включите пользовательский сокет:
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now yotavpn.socket
+```
+
+Служба получает `CAP_NET_ADMIN` и `CAP_NET_RAW` через `AmbientCapabilities` и не запускается от root.
+На Ubuntu 24.04 (systemd 255) пользовательский менеджер эту строку отвергает. Тогда уберите её drop-in-ом
+`AmbientCapabilities=` и выполните `sudo setcap cap_net_admin,cap_net_raw+ep /usr/bin/yotavpnd`.
+После обновления пакета `setcap` повторяют. На Windows TUN открывает служба `YotaVPND` (`yotavpnd install` от администратора).
+Окно из-за этого не перезапускается с повышением прав. Если службы нет, интерфейс пишет «Служба YotaVPN не запущена».
+Старый путь, где библиотека ядра загружена в само окно, остаётся флагом `--dart-define=YOTAVPN_CORE_TRANSPORT=ffi`:
+на Windows он по-прежнему просит права администратора для TUN.
+
+Для отладки демон можно запустить в терминале: `yotavpnd run` или `yotavpnd run --socket <путь>`.
+Ошибка сокета печатается в stderr. Под systemd те же строки смотрит `journalctl --user -u yotavpn -e`.
+Строки sing-box демон на диск не пишет: они приходят в экран «Логи» событием протокола.
+На Windows службу ставят командой `yotavpnd install` из каталога с `yotavpnd.exe`, а снимают `yotavpnd uninstall`.
+Обе команды пишут ошибку в консоль и сами канал не открывают.
+
 ### Windows TUN и исключения приложений
 
-Выберите TUN в настройках. При первой попытке подключения Windows может потребовать перезапуск приложения с правами администратора. После перезапуска нажмите «Подключить». Драйвер Wintun встроен в используемую сборку sing-tun.
+Выберите TUN в настройках. При обычном запуске туннель открывает служба, и окно остаётся без прав администратора.
+С `--dart-define=YOTAVPN_CORE_TRANSPORT=ffi` первая попытка подключения может потребовать перезапуск приложения с правами администратора. После перезапуска нажмите «Подключить». Драйвер Wintun встроен в используемую сборку sing-tun.
 
 В разделе «Приложения напрямую» выберите файл `.exe`. Если игра и её лаунчер обмениваются трафиком сами, добавьте нужные файлы отдельно. Для вступления изменений в силу переподключитесь. Обычные маршруты для локальной сети и опция «Российские сайты напрямую» продолжают действовать. DNS в TUN обрабатывается правилами DNS приложения.
 
@@ -207,8 +236,8 @@ sudo usermod -aG yotavpn "$USER"
 | Главный экран показывает активный профиль и подсказку о ручном переподключении. Режим виден в диагностике | ✅ с тестами |
 | Тема оформления: системная / светлая / тёмная | ✅ с тестами |
 | Linux: `.desktop` (генерируется CMake, `Exec` — абсолютный путь к бинарнику) и hicolor-значки | ✅ сборка, запуск интерфейса и упаковка проверяются в CI |
-| Desktop: dart:ffi к libyotacore.so / yotacore.dll, режим системного прокси | 🟡 Windows и Linux собираются в CI; подключение на пользовательских системах требует проверки |
-| Windows TUN и исключения приложений по пути к .exe | 🟡 Реализованы запрос прав и генерация правил. Маршрутизация на реальной Windows требует проверки |
+| Рабочий стол: UI без прав говорит с yotavpnd; ffi остаётся по `YOTAVPN_CORE_TRANSPORT=ffi` | 🟡 Клиент и демон покрыты тестами. Живое подключение на Windows и Linux требует проверки |
+| Windows TUN и исключения приложений по пути к .exe | 🟡 Служба открывает TUN без перезапуска окна. С флагом ffi окно по-прежнему просит права администратора. Маршрутизация на реальной Windows требует проверки |
 | Linux TUN | ✅ Отдельное ядро с `CAP_NET_ADMIN`, установка DEB/RPM/pacman и проверка маршрутов в CI |
 | Системный прокси в KDE Plasma 5 и 6 | ✅ Выбор по окружению, откат при ошибке, восстановление после сбоя. KConfig и D-Bus проверяются в CI |
 | Скорость и задержка через активный профиль (Clash API) | ✅ Интерфейс в разделе диагностики |
@@ -223,7 +252,9 @@ sudo usermod -aG yotavpn "$USER"
 
 ### Среднесрочные задачи
 
-1. Правила маршрутизации, раздельное туннелирование по приложениям на Android.
+1. Проверка службы Windows `YotaVPND`: установка, TUN и второй пользователь.
+2. Проверка пользовательского unit Linux на systemd новее 255 и обход через `setcap` на Ubuntu 24.04.
+3. Правила маршрутизации, раздельное туннелирование по приложениям на Android.
 
 ### На будущее
 

@@ -133,6 +133,15 @@ install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../native/linux/libyotacore.so"
 install(PROGRAMS "${CMAKE_CURRENT_SOURCE_DIR}/../native/linux/yotavpn-tun"
   DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime OPTIONAL)
 
+# Privileged daemon (built by `make -C core daemon`). Missing file does not fail
+# the UI bundle: the ffi transport and current CI artifact still package.
+install(PROGRAMS "${CMAKE_CURRENT_SOURCE_DIR}/../native/linux/yotavpnd"
+  DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime OPTIONAL)
+install(FILES
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../packaging/linux/yotavpn.service"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../packaging/linux/yotavpn.socket"
+  DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)
+
 # Desktop integration: application menu entry and hicolor icons.
 # Installed under <prefix>/share, next to the bundle layout used by
 # `flutter build linux` (prefix = build/linux/<mode>/bundle). For a system or

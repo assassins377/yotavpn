@@ -72,6 +72,9 @@ class DaemonCoreService extends CoreServiceBase {
       currentStatus == CoreStatus.running ? _diagnosticsPort : null;
 
   @override
+  bool get elevatesWindowsTun => false;
+
+  @override
   Future<void> start(String configJson) => _start(configJson, 'connect');
 
   @override

@@ -5,7 +5,8 @@ enum CoreStatus { stopped, starting, running, stopping, error }
 final _ansiEscape = RegExp(r'\x1B\[[0-9;]*[A-Za-z]');
 
 /// Removes terminal colour codes such as `\x1B[37mTRACE\x1B[0m`.
-String stripAnsi(String s) => s.contains('\x1B') ? s.replaceAll(_ansiEscape, '') : s;
+String stripAnsi(String s) =>
+    s.contains('\x1B') ? s.replaceAll(_ansiEscape, '') : s;
 
 class CoreLogLine {
   CoreLogLine(this.level, String message, [DateTime? time])
@@ -48,6 +49,10 @@ abstract class CoreService {
 
   /// Latest error line from the core, used when a start fails after [start] has returned.
   String? get recentError => null;
+
+  /// This process opens the Windows TUN adapter, so the UI must be elevated.
+  /// [DaemonCoreService] returns false: the service already holds that right.
+  bool get elevatesWindowsTun => true;
 
   Future<String> version();
   Future<void> dispose();
