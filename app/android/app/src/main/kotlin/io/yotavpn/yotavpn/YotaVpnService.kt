@@ -163,8 +163,20 @@ class YotaVpnService : VpnService(), CorePlatform {
         // Our own app is deliberately NOT excluded (same as sing-box-for-android):
         // core sockets bypass the tunnel via protect(), and excluding the app
         // would route replies of the TUN stack's own sockets past the VPN.
-        cfg.optJSONArray("exclude_package")?.let { a ->
-            for (i in 0 until a.length()) runCatching { b.addDisallowedApplication(a.getString(i)) }
+        // include_package and exclude_package cannot be combined on one Builder.
+        val include = cfg.optJSONArray("include_package")
+        if (include != null && include.length() > 0) {
+            for (i in 0 until include.length()) {
+                val pkg = include.getString(i)
+                if (pkg != packageName) runCatching { b.addAllowedApplication(pkg) }
+            }
+        } else {
+            cfg.optJSONArray("exclude_package")?.let { a ->
+                for (i in 0 until a.length()) {
+                    val pkg = a.getString(i)
+                    if (pkg != packageName) runCatching { b.addDisallowedApplication(pkg) }
+                }
+            }
         }
         val pfd = b.establish() ?: throw IllegalStateException("VPN permission revoked")
         if (!guard.isCurrent(startGen)) {

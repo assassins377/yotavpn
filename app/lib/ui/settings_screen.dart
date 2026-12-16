@@ -6,6 +6,7 @@ import '../config/app_settings.dart';
 import '../config/config_generator.dart';
 import '../platform/system_proxy.dart';
 import '../profiles/profile_store.dart' show ProfileStorageException;
+import 'android_apps_dialog.dart';
 import 'app_state.dart';
 import 'running_apps_dialog.dart';
 
@@ -14,11 +15,16 @@ class SettingsScreen extends StatelessWidget {
     super.key,
     required this.state,
     this.shortcuts = const [],
+    this.loadAndroidApps,
   });
   final AppState state;
   final List<Widget> shortcuts;
 
+  /// Installed launchable apps. Tests inject this; Android uses the platform channel.
+  final Future<List<AndroidApp>> Function()? loadAndroidApps;
+
   static const _windows = MethodChannel('io.yotavpn/windows');
+  static const _android = MethodChannel('io.yotavpn/android');
 
   Future<void> _save(
     BuildContext context,
@@ -79,6 +85,37 @@ class SettingsScreen extends StatelessWidget {
     }
   }
 
+  Future<List<AndroidApp>> _androidApps() async {
+    final injected = loadAndroidApps;
+    if (injected != null) return injected();
+    final rows =
+        await _android.invokeListMethod<dynamic>('listLaunchableApps') ??
+        const [];
+    return [
+      for (final row in rows)
+        if (row is Map)
+          AndroidApp(
+            packageName: row['packageName'] as String? ?? '',
+            label: row['label'] as String? ?? '',
+          ),
+    ];
+  }
+
+  Future<void> _pickAndroidApps(BuildContext context) async {
+    final chosen = await showDialog<List<String>>(
+      context: context,
+      builder: (context) => AndroidAppsDialog(
+        selected: state.settings.androidPackages,
+        loadApps: _androidApps,
+      ),
+    );
+    if (chosen == null || !context.mounted) return;
+    await _save(
+      context,
+      (current) => current.copyWith(androidPackages: chosen),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: state.settingsScreenListenable,
@@ -121,7 +158,7 @@ class SettingsScreen extends StatelessWidget {
                   title: const Text('TUN (весь трафик)'),
                   subtitle: Text(
                     android
-                        ? 'На Android весь трафик всегда идёт через VPN-туннель (TUN)'
+                        ? 'На Android трафик идёт через VPN-туннель. Ниже можно ограничить его отдельными приложениями'
                         : state.isWindows
                         ? 'На Windows нужны права администратора'
                         : 'На Linux нужен компонент TUN и доступ к группе yotavpn',
@@ -184,6 +221,71 @@ class SettingsScreen extends StatelessWidget {
                   icon: const Icon(PhosphorIconsRegular.minusCircle),
                 ),
               ),
+          ],
+          if (android) ...[
+            const ListTile(
+              title: Text('Приложения в туннеле'),
+              subtitle: Text(
+                'Изменения применятся после ручного переподключения.',
+              ),
+            ),
+            RadioGroup<AndroidSplit>(
+              groupValue: s.androidSplit,
+              onChanged: (value) {
+                if (locked || value == null) return;
+                _save(
+                  context,
+                  (current) => current.copyWith(androidSplit: value),
+                );
+              },
+              child: Column(
+                children: [
+                  for (final split in AndroidSplit.values)
+                    RadioListTile<AndroidSplit>(
+                      value: split,
+                      title: Text(split.label),
+                    ),
+                ],
+              ),
+            ),
+            if (s.androidSplit != AndroidSplit.all) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton.icon(
+                    onPressed: locked ? null : () => _pickAndroidApps(context),
+                    icon: const Icon(PhosphorIconsRegular.squaresFour),
+                    label: const Text('Выбрать приложения'),
+                  ),
+                ),
+              ),
+              if (s.androidPackages.isEmpty)
+                const ListTile(
+                  title: Text('Список пуст'),
+                  subtitle: Text(
+                    'Пока список пуст, в туннель попадает весь трафик.',
+                  ),
+                ),
+              for (final package in s.androidPackages)
+                ListTile(
+                  title: Text(package),
+                  trailing: IconButton(
+                    tooltip: 'Убрать приложение',
+                    onPressed: locked
+                        ? null
+                        : () => _save(
+                            context,
+                            (current) => current.copyWith(
+                              androidPackages: current.androidPackages
+                                  .where((value) => value != package)
+                                  .toList(),
+                            ),
+                          ),
+                    icon: const Icon(PhosphorIconsRegular.minusCircle),
+                  ),
+                ),
+            ],
           ],
           const Divider(),
           SwitchListTile(

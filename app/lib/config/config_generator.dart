@@ -15,8 +15,10 @@ class ConfigException implements Exception {
   String toString() => 'ConfigException: $message';
 }
 
-const geoipRuUrl = 'https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-ru.srs';
-const geositeRuUrl = 'https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ru.srs';
+const geoipRuUrl =
+    'https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-ru.srs';
+const geositeRuUrl =
+    'https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ru.srs';
 
 class ConfigGenerator {
   const ConfigGenerator({this.android = false, this.windows = false});
@@ -29,7 +31,11 @@ class ConfigGenerator {
   final bool windows;
 
   /// [all] is used to resolve [Profile.detourId] chains.
-  Map<String, dynamic> generate(Profile selected, AppSettings settings, {List<Profile> all = const []}) {
+  Map<String, dynamic> generate(
+    Profile selected,
+    AppSettings settings, {
+    List<Profile> all = const [],
+  }) {
     final byId = {for (final p in all) p.id: p};
     final outbounds = <Map<String, dynamic>>[];
     final seen = <String>{};
@@ -44,7 +50,9 @@ class ConfigGenerator {
       Profile? next;
       if (current.detourId != null) {
         next = byId[current.detourId];
-        if (next == null) throw ConfigException('Профиль для цепочки не найден');
+        if (next == null) {
+          throw ConfigException('Профиль для цепочки не найден');
+        }
         hop++;
         ob['detour'] = 'hop-$hop';
       }
@@ -59,9 +67,14 @@ class ConfigGenerator {
       {'action': 'sniff'},
       {'protocol': 'dns', 'action': 'hijack-dns'},
       {'port': 53, 'action': 'hijack-dns'},
-      if (windows && !android && settings.mode == ConnectionMode.tun && directPaths.isNotEmpty)
+      if (windows &&
+          !android &&
+          settings.mode == ConnectionMode.tun &&
+          directPaths.isNotEmpty)
         {
-          'process_path_regex': directPaths.map((path) => '(?i)^${RegExp.escape(path)}\$').toList(),
+          'process_path_regex': directPaths
+              .map((path) => '(?i)^${RegExp.escape(path)}\$')
+              .toList(),
           'action': 'route',
           'outbound': 'direct',
         },
@@ -72,7 +85,8 @@ class ConfigGenerator {
     final route = <String, dynamic>{
       'rules': routeRules,
       'final': 'proxy',
-      if (windows && !android && settings.mode == ConnectionMode.tun) 'find_process': true,
+      if (windows && !android && settings.mode == ConnectionMode.tun)
+        'find_process': true,
       'auto_detect_interface': true,
       'default_domain_resolver': 'dns-local',
     };
@@ -82,7 +96,12 @@ class ConfigGenerator {
         // IPv4-only unless IPv6 is enabled: no AAAA answers, no slow v6 fallbacks.
         if (!settings.enableIpv6) 'strategy': 'ipv4_only',
         'servers': [
-          {'type': 'https', 'tag': 'dns-remote', 'server': settings.dohServer, 'detour': 'proxy'},
+          {
+            'type': 'https',
+            'tag': 'dns-remote',
+            'server': settings.dohServer,
+            'detour': 'proxy',
+          },
           {'type': 'local', 'tag': 'dns-local'},
         ],
         'rules': dnsRules,
@@ -113,8 +132,18 @@ class ConfigGenerator {
         },
       ]);
       route['rule_set'] = [
-        {'type': 'remote', 'tag': 'geoip-ru', 'format': 'binary', 'url': geoipRuUrl},
-        {'type': 'remote', 'tag': 'geosite-ru', 'format': 'binary', 'url': geositeRuUrl},
+        {
+          'type': 'remote',
+          'tag': 'geoip-ru',
+          'format': 'binary',
+          'url': geoipRuUrl,
+        },
+        {
+          'type': 'remote',
+          'tag': 'geosite-ru',
+          'format': 'binary',
+          'url': geositeRuUrl,
+        },
       ];
       config['http_clients'] = [
         {'tag': 'rule-set-http', 'detour': 'proxy'},
@@ -124,8 +153,13 @@ class ConfigGenerator {
     return config;
   }
 
-  String generateJson(Profile selected, AppSettings settings, {List<Profile> all = const []}) =>
-      const JsonEncoder.withIndent('  ').convert(generate(selected, settings, all: all));
+  String generateJson(
+    Profile selected,
+    AppSettings settings, {
+    List<Profile> all = const [],
+  }) =>
+      const JsonEncoder.withIndent('  ')
+          .convert(generate(selected, settings, all: all));
 
   Map<String, dynamic> _inbound(AppSettings s) {
     // Android has no system-proxy support: it must always get a TUN inbound,
@@ -135,20 +169,43 @@ class ConfigGenerator {
         return {
           'type': 'tun',
           'tag': 'tun-in',
-          'address': ['172.19.0.1/30', if (s.enableIpv6) 'fdfe:dcba:9876::1/126'],
+          'address': [
+            '172.19.0.1/30',
+            if (s.enableIpv6) 'fdfe:dcba:9876::1/126',
+          ],
           // 1500 on Android: a 9000 TUN MTU makes QUIC-based outbounds (Hysteria2)
           // produce oversized datagrams that get fragmented on cellular links.
           'mtu': android ? 1500 : 9000,
           'auto_route': true,
           'strict_route': true,
           'stack': android ? 'gvisor' : 'mixed',
+          // Android split tunnel is enforced by VpnService, which only delivers
+          // the chosen apps into this TUN. Both lists together are rejected by
+          // the platform, so a mode emits at most one of them.
+          if (android &&
+              s.androidSplit == AndroidSplit.onlySelected &&
+              s.effectiveAndroidPackages.isNotEmpty)
+            'include_package': s.effectiveAndroidPackages,
+          if (android &&
+              s.androidSplit == AndroidSplit.exceptSelected &&
+              s.effectiveAndroidPackages.isNotEmpty)
+            'exclude_package': s.effectiveAndroidPackages,
         };
       case ConnectionMode.systemProxy:
-        return {'type': 'mixed', 'tag': 'mixed-in', 'listen': '127.0.0.1', 'listen_port': s.proxyPort};
+        return {
+          'type': 'mixed',
+          'tag': 'mixed-in',
+          'listen': '127.0.0.1',
+          'listen_port': s.proxyPort,
+        };
     }
   }
 
-  Map<String, dynamic> outbound(Profile p, String tag, [AppSettings settings = const AppSettings()]) {
+  Map<String, dynamic> outbound(
+    Profile p,
+    String tag, [
+    AppSettings settings = const AppSettings(),
+  ]) {
     switch (p.type) {
       case ProfileType.vless:
         return _vless(p, tag);
@@ -177,14 +234,22 @@ class ConfigGenerator {
     if (p.security != 'tls' && p.security != 'reality') return null;
     final tls = <String, dynamic>{
       'enabled': true,
-      'server_name': p.sni.isNotEmpty ? p.sni : (p.hostHeader.isNotEmpty ? p.hostHeader : p.server),
+      'server_name': p.sni.isNotEmpty
+          ? p.sni
+          : (p.hostHeader.isNotEmpty ? p.hostHeader : p.server),
     };
     if (p.alpn.isNotEmpty && p.security != 'reality') tls['alpn'] = p.alpn;
     if (p.insecure) tls['insecure'] = true;
-    final fp = p.fingerprint.isNotEmpty ? p.fingerprint : (p.security == 'reality' ? 'chrome' : '');
+    final fp = p.fingerprint.isNotEmpty
+        ? p.fingerprint
+        : (p.security == 'reality' ? 'chrome' : '');
     if (fp.isNotEmpty) tls['utls'] = {'enabled': true, 'fingerprint': fp};
     if (p.security == 'reality') {
-      tls['reality'] = {'enabled': true, 'public_key': p.publicKey, if (p.shortId.isNotEmpty) 'short_id': p.shortId};
+      tls['reality'] = {
+        'enabled': true,
+        'public_key': p.publicKey,
+        if (p.shortId.isNotEmpty) 'short_id': p.shortId,
+      };
     }
     return tls;
   }
@@ -198,17 +263,24 @@ class ConfigGenerator {
         final t = <String, dynamic>{'type': 'ws'};
         final queryStart = path.indexOf('?');
         final fragmentStart = path.indexOf('#');
-        if (queryStart >= 0 && (fragmentStart < 0 || queryStart < fragmentStart)) {
+        if (queryStart >= 0 &&
+            (fragmentStart < 0 || queryStart < fragmentStart)) {
           final queryEnd = fragmentStart < 0 ? path.length : fragmentStart;
           // Preserve the encoding and order of the other WebSocket parameters.
-          final parameters = path.substring(queryStart + 1, queryEnd).split('&');
+          final parameters = path
+              .substring(queryStart + 1, queryEnd)
+              .split('&');
           final ed = parameters.indexWhere(RegExp(r'^ed=\d+$').hasMatch);
-          final earlyData = ed < 0 ? null : int.tryParse(parameters[ed].substring(3));
+          final earlyData = ed < 0
+              ? null
+              : int.tryParse(parameters[ed].substring(3));
           if (earlyData != null) {
             t['max_early_data'] = earlyData;
             t['early_data_header_name'] = 'Sec-WebSocket-Protocol';
             parameters.removeAt(ed);
-            final endpoint = queryStart == 0 ? '/' : path.substring(0, queryStart);
+            final endpoint = queryStart == 0
+                ? '/'
+                : path.substring(0, queryStart);
             final query = parameters.isEmpty ? '' : '?${parameters.join('&')}';
             path = '$endpoint$query${path.substring(queryEnd)}';
           }
@@ -226,7 +298,8 @@ class ConfigGenerator {
         return {
           'type': 'http',
           'path': p.path.isEmpty ? '/' : p.path,
-          if (p.hostHeader.isNotEmpty) 'host': p.hostHeader.split(',').map((e) => e.trim()).toList(),
+          if (p.hostHeader.isNotEmpty)
+            'host': p.hostHeader.split(',').map((e) => e.trim()).toList(),
         };
     }
     return null;
@@ -266,13 +339,15 @@ class ConfigGenerator {
     return ob;
   }
 
-  Map<String, dynamic> _shadowsocks(Profile p, String tag) => _base(p, 'shadowsocks', tag)
-    ..['method'] = p.method
-    ..['password'] = p.password
-    ..addAll({
-      if (p.plugin.isNotEmpty) 'plugin': p.plugin,
-      if (p.plugin.isNotEmpty && p.pluginOpts.isNotEmpty) 'plugin_opts': p.pluginOpts,
-    });
+  Map<String, dynamic> _shadowsocks(Profile p, String tag) =>
+      _base(p, 'shadowsocks', tag)
+        ..['method'] = p.method
+        ..['password'] = p.password
+        ..addAll({
+          if (p.plugin.isNotEmpty) 'plugin': p.plugin,
+          if (p.plugin.isNotEmpty && p.pluginOpts.isNotEmpty)
+            'plugin_opts': p.pluginOpts,
+        });
 
   Map<String, dynamic> _quicTls(Profile p) => {
     'enabled': true,
@@ -300,10 +375,13 @@ class ConfigGenerator {
     }
     ob['password'] = p.password;
     final up = p.upMbps ?? (settings.hy2UpMbps > 0 ? settings.hy2UpMbps : null);
-    final down = p.downMbps ?? (settings.hy2DownMbps > 0 ? settings.hy2DownMbps : null);
+    final down =
+        p.downMbps ?? (settings.hy2DownMbps > 0 ? settings.hy2DownMbps : null);
     if (up != null && up > 0) ob['up_mbps'] = up;
     if (down != null && down > 0) ob['down_mbps'] = down;
-    if (p.obfs == 'salamander') ob['obfs'] = {'type': 'salamander', 'password': p.obfsPassword};
+    if (p.obfs == 'salamander') {
+      ob['obfs'] = {'type': 'salamander', 'password': p.obfsPassword};
+    }
     ob['tls'] = _quicTls(p);
     return ob;
   }

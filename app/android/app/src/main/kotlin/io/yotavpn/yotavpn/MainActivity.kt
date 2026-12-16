@@ -23,6 +23,12 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         EventChannel(messenger, "io.yotavpn/core/events").setStreamHandler(CoreEvents)
+        MethodChannel(messenger, "io.yotavpn/android").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "listLaunchableApps" -> result.success(launchableApps())
+                else -> result.notImplemented()
+            }
+        }
         MethodChannel(messenger, "io.yotavpn/core").setMethodCallHandler { call, result ->
             when (call.method) {
                 "prepare" -> prepare(result)
@@ -45,6 +51,28 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+    }
+
+    private fun launchableApps(): List<Map<String, String>> {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val activities = if (Build.VERSION.SDK_INT >= 33) {
+            packageManager.queryIntentActivities(
+                intent,
+                PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong()),
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.queryIntentActivities(intent, 0)
+        }
+        val seen = linkedMapOf<String, String>()
+        for (info in activities) {
+            val pkg = info.activityInfo?.packageName ?: continue
+            if (pkg == packageName) continue
+            seen.putIfAbsent(pkg, info.loadLabel(packageManager).toString())
+        }
+        return seen.entries
+            .sortedBy { it.value.lowercase() }
+            .map { mapOf("packageName" to it.key, "label" to it.value) }
     }
 
     private fun prepare(result: MethodChannel.Result) {
