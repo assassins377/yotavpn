@@ -353,7 +353,7 @@ class ScriptedDaemon {
         case 'version':
           link.send({
             'id': id,
-            'result': {'daemon': '0.1.17', 'core': '1.14.9', 'protocol': 1},
+            'result': {'daemon': '0.1.18', 'core': '1.14.9', 'protocol': 1},
           });
         default:
           link.send({
@@ -369,7 +369,7 @@ class ScriptedDaemon {
 
   Map<String, Object?> snapshot() => {
     'proto': 1,
-    'daemon': '0.1.17',
+    'daemon': '0.1.18',
     'core': '1.14.9',
     'platform': 'windows',
     'capabilities': ['tun'],
