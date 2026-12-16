@@ -2,7 +2,7 @@
 
 Документ фиксирует контракт между UI (Flutter, без привилегий) и демоном `yotavpnd` (Go). Это спецификация этапа 0. Код демона и клиента ей следует, но в этом файле его нет.
 
-Базовая точка ветки — тег `v0.1.14`, коммит `5e1ecb9942d029951e4bb98aa0708f06fd233233`. Протокол не описывает Android: там по-прежнему `MethodChannel('io.yotavpn/core')` и `EventChannel('io.yotavpn/core/events')` внутри процесса приложения.
+Базовая точка ветки — тег `v0.1.17`, коммит `dcf21a9d9b6d9fed40cdbf3046b6edeab3fb8574`. Протокол не описывает Android: там по-прежнему `MethodChannel('io.yotavpn/core')` и `EventChannel('io.yotavpn/core/events')` внутри процесса приложения.
 
 ## 1. Роли
 
@@ -16,7 +16,7 @@
 
 Поле `proto` равно `1`. Другое значение клиент и демон отвергают кодом `proto_mismatch`.
 
-Поле `daemon` — версия бинарника `yotavpnd`, та же тройка, что у приложения (на этой ветке `0.1.14`), если сборка не передала другое значение через `-X`. Поле `core` — `yotacore.SingBoxVersion`, сейчас `1.14.9`.
+Поле `daemon` — версия бинарника `yotavpnd`, та же тройка, что у приложения (на этой ветке `0.1.17`), если сборка не передала другое значение через `-X`. Поле `core` — `yotacore.SingBoxVersion`, сейчас `1.14.9`.
 
 Пример `0.2.0` в черновике задания не является обязательной версией демона.
 
@@ -44,7 +44,7 @@
 Успех:
 
 ```json
-{"id":1,"result":{"proto":1,"daemon":"0.1.14","core":"1.14.9","platform":"linux","capabilities":["tun"],"state":"stopped"}}
+{"id":1,"result":{"proto":1,"daemon":"0.1.17","core":"1.14.9","platform":"linux","capabilities":["tun"],"state":"stopped"}}
 ```
 
 Ошибка:
@@ -133,7 +133,7 @@
 
 ### `version`
 
-Без параметров. `result`: `{"daemon":"0.1.14","core":"1.14.9","protocol":1}`.
+Без параметров. `result`: `{"daemon":"0.1.17","core":"1.14.9","protocol":1}`.
 
 Неизвестный `method` — `unknown_method`.
 
@@ -141,7 +141,7 @@
 
 `state`: `stopped`, `starting`, `running`, `stopping`, `error`.
 
-Это состояние демона, а не только строка `yotacore.Status()`. В `yotacore` на `v0.1.14` нет значения `stopping`: `Stop` переходит сразу в `stopped`. Демон сам публикует `stopping` перед вызовом `Stop` и `starting` перед вызовом `Start`.
+Это состояние демона, а не только строка `yotacore.Status()`. В текущем `yotacore` нет значения `stopping`: `Stop` переходит сразу в `stopped`. Демон сам публикует `stopping` перед вызовом `Stop` и `starting` перед вызовом `Start`.
 
 Переходы, которые видит клиент:
 
@@ -163,7 +163,7 @@
 
 Демон не логирует объект `config`, поле `secret` Clash API и пароли профилей. Сообщения sing-box пересылаются как есть после очистки; отдельный журнал на диск демон не ведёт.
 
-Клиент кладёт `level` и `message` в `CoreLogLine`. `CoreStatus` совпадает с `state` один к одному. Текущий `parseCoreStatus` на `v0.1.14` не знает `stopping` и превращает неизвестную строку в `stopped`. Клиент демона отображает `stopping` отдельно и этот хелпер для кадра `stopping` не использует.
+Клиент кладёт `level` и `message` в `CoreLogLine`. `CoreStatus` совпадает с `state` один к одному. Текущий `parseCoreStatus` не знает `stopping` и превращает неизвестную строку в `stopped`. Клиент демона отображает `stopping` отдельно и этот хелпер для кадра `stopping` не использует.
 
 Пока состояние не `running`, геттер `diagnosticsPort` у клиента равен `null`.
 
