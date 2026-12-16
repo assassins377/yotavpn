@@ -161,8 +161,12 @@ jobs:
         run: |
           mkdir -p ../app/native/windows
           CGO_ENABLED=1 go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w $GO_LINKNAME_FLAGS" -buildmode=c-shared -o ../app/native/windows/yotacore.dll ./cshared
+          CGO_ENABLED=0 go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w $GO_LINKNAME_FLAGS -X github.com/assassins377/yotavpn/core/internal/daemon.Version=0.1.17" -o ../app/native/windows/yotavpnd.exe ./cmd/yotavpnd
       - working-directory: app
         run: flutter build windows --release
+      - name: Check the Windows daemon is packaged
+        shell: bash
+        run: test -s app/build/windows/x64/runner/Release/yotavpnd.exe
       - name: Run Flutter tests with the packaged Windows core
         working-directory: app
         env:

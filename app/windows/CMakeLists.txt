@@ -110,3 +110,8 @@ install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
 # Yotavpn core (built by `make -C core windows`), loaded via dart:ffi next to the exe.
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../native/windows/yotacore.dll"
   DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime OPTIONAL)
+
+# Privileged daemon. The UI talks to it over the named pipe. A missing file
+# does not fail a local UI build that has not produced the executable yet.
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../native/windows/yotavpnd.exe"
+  DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime OPTIONAL)
