@@ -34,7 +34,7 @@ jobs:
         run: make test TAGS="$GO_TAGS" LINKNAME_FLAGS="$GO_LINKNAME_FLAGS" GO_TEST_FLAGS="-race -count=1"
       - run: go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w $GO_LINKNAME_FLAGS" -o bin/yotacheck ./cmd/yotacheck
       - run: make linux LINUX_OUT=bin TAGS="$GO_TAGS" LINKNAME_FLAGS="$GO_LINKNAME_FLAGS"
-      - run: CGO_ENABLED=0 go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w $GO_LINKNAME_FLAGS -X github.com/assassins377/yotavpn/core/internal/daemon.Version=0.1.19" -o bin/yotavpnd ./cmd/yotavpnd
+      - run: CGO_ENABLED=0 go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w $GO_LINKNAME_FLAGS -X github.com/assassins377/yotavpn/core/internal/daemon.Version=0.1.20" -o bin/yotavpnd ./cmd/yotavpnd
       - uses: actions/upload-artifact@v4
         with:
           name: core-linux
@@ -161,7 +161,7 @@ jobs:
         run: |
           mkdir -p ../app/native/windows
           CGO_ENABLED=1 go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w $GO_LINKNAME_FLAGS" -buildmode=c-shared -o ../app/native/windows/yotacore.dll ./cshared
-          CGO_ENABLED=0 go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w $GO_LINKNAME_FLAGS -X github.com/assassins377/yotavpn/core/internal/daemon.Version=0.1.19" -o ../app/native/windows/yotavpnd.exe ./cmd/yotavpnd
+          CGO_ENABLED=0 go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w $GO_LINKNAME_FLAGS -X github.com/assassins377/yotavpn/core/internal/daemon.Version=0.1.20" -o ../app/native/windows/yotavpnd.exe ./cmd/yotavpnd
       - working-directory: app
         run: flutter build windows --release
       - name: Check the Windows daemon is packaged
