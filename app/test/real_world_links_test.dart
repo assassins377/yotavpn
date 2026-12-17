@@ -115,12 +115,11 @@ void main() {
       expect(parseLink('vless://$u@example.com?security=none').port, 443);
     });
 
-    test('XHTTP is rejected only for type=xhttp / splithttp', () {
+    test('XHTTP and splithttp are the same transport', () {
       for (final t in ['xhttp', 'XHTTP', 'splithttp']) {
-        expect(
-          () => parseLink('vless://$u@example.com:443?type=$t&path=%2F&mode=auto&security=reality&pbk=$pbk'),
-          throwsA(isA<FormatException>().having((e) => e.message, 'message', contains('XHTTP'))),
-        );
+        final p = parseLink('vless://$u@example.com:443?type=$t&path=%2F&mode=auto&security=reality&pbk=$pbk');
+        expect(p.transport, 'xhttp');
+        expect(p.xhttpMode, 'auto');
       }
     });
 
@@ -352,11 +351,10 @@ void main() {
       expect(p.serviceName, 'svc');
     });
 
-    test('xhttp / kcp are rejected with reason', () {
-      expect(
-        () => parseLink('vmess://${b64(jsonEncode(vm(net: 'xhttp')))}'),
-        throwsA(isA<FormatException>().having((e) => e.message, 'm', contains('XHTTP'))),
-      );
+    test('vmess xhttp is accepted and kcp is rejected', () {
+      final p = parseLink('vmess://${b64(jsonEncode(vm(net: 'xhttp')))}');
+      expect(p.transport, 'xhttp');
+      expect(p.xhttpMode, 'auto');
       expect(() => parseLink('vmess://${b64(jsonEncode(vm(net: 'kcp')))}'), throwsFormatException);
     });
 
@@ -425,17 +423,14 @@ void main() {
       final r = parseMany(
         '$vless\n$xhttp\nhysteria://h.example.com:1?auth=x\nhttps://sub.example.com/sub/token123\nhello world\nwireguard://k@w.example.com:51820',
       );
-      expect(r.profiles, hasLength(1));
-      expect(r.errors, hasLength(5));
-      expect(r.errors[0].index, 2);
-      expect(r.errors[0].reason, contains('XHTTP'));
-      expect(r.errors[0].preview, contains('x.example.com'));
-      expect(r.errors[0].preview, isNot(contains(u)));
-      expect(r.errors[0].toString(), startsWith('Ссылка №2 (vless://***@x.example.com:443 #XH)'));
-      expect(r.errors[1].reason, contains('Hysteria2'));
-      expect(r.errors[2].reason, contains('подписк'));
-      expect(r.errors[3].reason, contains('Не похоже'));
-      expect(r.errors[4].reason, contains('wireguard'));
+      expect(r.profiles, hasLength(2));
+      expect(r.profiles[1].transport, 'xhttp');
+      expect(r.errors, hasLength(4));
+      expect(r.errors[0].index, 3);
+      expect(r.errors[0].reason, contains('Hysteria2'));
+      expect(r.errors[1].reason, contains('подписк'));
+      expect(r.errors[2].reason, contains('Не похоже'));
+      expect(r.errors[3].reason, contains('wireguard'));
     });
 
     test('comments and blank lines are ignored', () {
@@ -444,10 +439,11 @@ void main() {
       expect(r.errors, isEmpty);
     });
 
-    test('a single xhttp link yields exactly one specific error', () {
+    test('a single xhttp link is one profile', () {
       final r = parseMany('vless://$u@x.example.com:443?type=xhttp&security=reality&pbk=$pbk&sni=a.com&sid=ab#only');
-      expect(r.profiles, isEmpty);
-      expect(r.errors.single.reason, contains('Xray-core'));
+      expect(r.errors, isEmpty);
+      expect(r.profiles.single.transport, 'xhttp');
+      expect(r.profiles.single.name, 'only');
     });
   });
 }

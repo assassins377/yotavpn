@@ -83,10 +83,33 @@ void main() {
       expect(() => parseLink('vless://$uuid@example.com:443?security=reality&sni=a.com'), throwsFormatException);
     });
 
-    test('rejects xhttp with explanation', () {
+    test('accepts xhttp reality', () {
+      final extra = base64Url.encode(utf8.encode('{"xPaddingBytes":"100-1000","scMaxEachPostBytes":"1000000","scMinPostsIntervalMs":"30","xmux":{"maxConcurrency":"8-16"}}'));
+      final p = parseLink(
+        'vless://$uuid@example.com:443?type=xhttp&security=reality&pbk=$pbk&mode=stream-one&path=%2Fxh&extra=$extra',
+      );
+      expect(p.transport, 'xhttp');
+      expect(p.xhttpMode, 'stream-one');
+      expect(p.path, '/xh');
+      expect(p.security, 'reality');
+      expect(p.xPaddingBytes, '100-1000');
+      expect(p.scMaxEachPostBytes, '1000000');
+      expect(p.scMinPostsIntervalMs, '30');
+    });
+
+    test('rejects xhttp vision, http3 and split download', () {
       expect(
-        () => parseLink('vless://$uuid@example.com:443?type=xhttp&security=reality&pbk=$pbk'),
-        throwsA(isA<FormatException>().having((e) => e.message, 'message', contains('XHTTP'))),
+        () => parseLink('vless://$uuid@example.com:443?type=xhttp&security=reality&pbk=$pbk&flow=xtls-rprx-vision'),
+        throwsA(isA<FormatException>().having((e) => e.message, 'message', contains('xtls-rprx-vision'))),
+      );
+      expect(
+        () => parseLink('vless://$uuid@example.com:443?type=xhttp&security=tls&alpn=h3'),
+        throwsA(isA<FormatException>().having((e) => e.message, 'message', contains('HTTP/3'))),
+      );
+      final extra = base64Url.encode(utf8.encode('{"downloadSettings":{"address":"other.example.com"}}'));
+      expect(
+        () => parseLink('vless://$uuid@example.com:443?type=xhttp&security=tls&extra=$extra'),
+        throwsA(isA<FormatException>().having((e) => e.message, 'message', contains('Раздельные'))),
       );
     });
 

@@ -22,6 +22,10 @@ class Profile {
     this.serviceName = '',
     this.path = '',
     this.hostHeader = '',
+    this.xhttpMode = '',
+    this.xPaddingBytes = '',
+    this.scMaxEachPostBytes = '',
+    this.scMinPostsIntervalMs = '',
     this.password = '',
     this.obfs = '',
     this.obfsPassword = '',
@@ -59,11 +63,17 @@ class Profile {
   final String shortId;
   final List<String> alpn;
 
-  /// tcp | grpc | ws | httpupgrade | http
+  /// tcp | grpc | ws | httpupgrade | http | xhttp
   final String transport;
   final String serviceName;
   final String path;
   final String hostHeader;
+
+  /// XHTTP mode: auto | packet-up | stream-up | stream-one. Empty outside XHTTP.
+  final String xhttpMode;
+  final String xPaddingBytes;
+  final String scMaxEachPostBytes;
+  final String scMinPostsIntervalMs;
 
   // Hysteria2 / Trojan / TUIC / Shadowsocks secret
   final String password;
@@ -151,6 +161,10 @@ class Profile {
     'serviceName': serviceName,
     'path': path,
     'hostHeader': hostHeader,
+    if (xhttpMode.isNotEmpty) 'xhttpMode': xhttpMode,
+    if (xPaddingBytes.isNotEmpty) 'xPaddingBytes': xPaddingBytes,
+    if (scMaxEachPostBytes.isNotEmpty) 'scMaxEachPostBytes': scMaxEachPostBytes,
+    if (scMinPostsIntervalMs.isNotEmpty) 'scMinPostsIntervalMs': scMinPostsIntervalMs,
     'password': password,
     'obfs': obfs,
     'obfsPassword': obfsPassword,
@@ -213,6 +227,10 @@ class Profile {
     serviceName: j['serviceName'] as String? ?? '',
     path: j['path'] as String? ?? '',
     hostHeader: j['hostHeader'] as String? ?? '',
+    xhttpMode: j['xhttpMode'] as String? ?? '',
+    xPaddingBytes: j['xPaddingBytes'] as String? ?? '',
+    scMaxEachPostBytes: j['scMaxEachPostBytes'] as String? ?? '',
+    scMinPostsIntervalMs: j['scMinPostsIntervalMs'] as String? ?? '',
     password: j['password'] as String? ?? '',
     obfs: j['obfs'] as String? ?? '',
     obfsPassword: j['obfsPassword'] as String? ?? '',

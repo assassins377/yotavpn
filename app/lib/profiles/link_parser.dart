@@ -218,8 +218,6 @@ void _rejectCertPin(_Link l, String link) {
   }
 }
 
-const _xhttpMessage = 'XHTTP не поддерживается ядром sing-box (нужен Xray-core, это в планах)';
-
 /// Fields shared by VLESS / Trojan / VMess (TLS + transport).
 class _Common {
   String security = 'none';
@@ -233,6 +231,10 @@ class _Common {
   String path = '';
   String host = '';
   bool insecure = false;
+  String xhttpMode = '';
+  String xPaddingBytes = '';
+  String scMaxEachPostBytes = '';
+  String scMinPostsIntervalMs = '';
 }
 
 _Common _common(_Link l, String link, {required String defaultSecurity}) {
@@ -250,7 +252,8 @@ _Common _common(_Link l, String link, {required String defaultSecurity}) {
   switch (type) {
     case 'xhttp':
     case 'splithttp':
-      throw LinkParseException(_xhttpMessage, link);
+      c.transport = 'xhttp';
+      _readXhttp(c, l, link);
     case 'tcp':
     case 'ws':
     case 'grpc':
@@ -289,7 +292,66 @@ _Common _common(_Link l, String link, {required String defaultSecurity}) {
   if (c.transport == 'grpc' && c.serviceName.isEmpty && c.path.isNotEmpty && !c.path.startsWith('/')) {
     c.serviceName = c.path;
   }
+  if (c.transport == 'xhttp' && c.alpn.length == 1 && c.alpn.single.toLowerCase() == 'h3') {
+    throw LinkParseException('XHTTP поверх HTTP/3 не поддерживается', link);
+  }
   return c;
+}
+
+const _xhttpModes = {'auto', 'packet-up', 'stream-up', 'stream-one'};
+
+void _readXhttp(_Common c, _Link l, String link) {
+  var mode = l.q('mode').toLowerCase();
+  if (mode.isEmpty) mode = 'auto';
+  if (!_xhttpModes.contains(mode)) {
+    throw LinkParseException('Неизвестный режим XHTTP "$mode"', link);
+  }
+  c.xhttpMode = mode;
+  final raw = l.q('extra');
+  if (raw.isEmpty) return;
+  final text = _decodeExtra(raw);
+  if (text == null) {
+    throw LinkParseException('Поле extra ссылки XHTTP не разбирается', link);
+  }
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(text);
+  } on FormatException {
+    throw LinkParseException('Поле extra ссылки XHTTP не разбирается', link);
+  }
+  if (decoded is! Map) {
+    throw LinkParseException('Поле extra ссылки XHTTP не разбирается', link);
+  }
+  if (decoded.containsKey('downloadSettings')) {
+    throw LinkParseException('Раздельные адреса загрузки и отдачи XHTTP не поддерживаются', link);
+  }
+  c.xPaddingBytes = _extraRange(decoded['xPaddingBytes']);
+  c.scMaxEachPostBytes = _extraRange(decoded['scMaxEachPostBytes']);
+  c.scMinPostsIntervalMs = _extraRange(decoded['scMinPostsIntervalMs']);
+}
+
+String? _decodeExtra(String raw) {
+  final pad = (4 - raw.length % 4) % 4;
+  final padded = raw.padRight(raw.length + pad, '=');
+  for (final codec in [base64Url, base64]) {
+    try {
+      return utf8.decode(codec.decode(padded));
+    } on FormatException {
+      continue;
+    }
+  }
+  return null;
+}
+
+String _extraRange(Object? value) {
+  if (value is Map) {
+    final from = value['from'] ?? value['From'];
+    final to = value['to'] ?? value['To'];
+    if (from != null && to != null) return '$from-$to';
+  }
+  if (value is String) return value;
+  if (value is num) return value.toString();
+  return '';
 }
 
 Profile _applyCommon(
@@ -321,6 +383,10 @@ Profile _applyCommon(
   serviceName: c.serviceName,
   path: c.path,
   hostHeader: c.host,
+  xhttpMode: c.xhttpMode,
+  xPaddingBytes: c.xPaddingBytes,
+  scMaxEachPostBytes: c.scMaxEachPostBytes,
+  scMinPostsIntervalMs: c.scMinPostsIntervalMs,
   insecure: c.insecure,
   cipher: cipher,
   alterId: alterId,
@@ -336,7 +402,11 @@ Profile parseVless(String link) {
     throw LinkParseException('VLESS encryption ($enc) не поддерживается ядром sing-box', link);
   }
   final c = _common(l, link, defaultSecurity: 'none');
-  return _applyCommon(ProfileType.vless, l, link, c, uuid: l.userInfo, flow: l.q('flow'));
+  final flow = l.q('flow');
+  if (c.transport == 'xhttp' && flow.toLowerCase().contains('vision')) {
+    throw LinkParseException('XHTTP не совмещается с flow xtls-rprx-vision', link);
+  }
+  return _applyCommon(ProfileType.vless, l, link, c, uuid: l.userInfo, flow: flow);
 }
 
 Profile parseTrojan(String link) {
