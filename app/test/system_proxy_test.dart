@@ -80,6 +80,21 @@ class FakeGSettings {
   }
 }
 
+class _PortedCore extends FakeCoreService {
+  _PortedCore() : super(delay: Duration.zero);
+
+  @override
+  int? get diagnosticsPort => currentStatus == CoreStatus.running ? 9 : null;
+}
+
+class _AlreadyRunningCore extends _PortedCore {
+  @override
+  Future<CoreStatus?> observe() async {
+    setStatus(CoreStatus.running);
+    return currentStatus;
+  }
+}
+
 class ThrowingProxy implements SystemProxy {
   int disableCalls = 0;
   @override
@@ -420,6 +435,42 @@ void main() {
 
     test('Noop proxy has nothing to recover', () async {
       expect(await NoopSystemProxy().recoverStale(), isFalse);
+    });
+
+    test('AppState.init shows a tunnel the service still holds and puts the proxy back', () async {
+      final secrets = MemorySecretStore();
+      final first = AppState(
+        store: ProfileStore(secrets: secrets),
+        core: _PortedCore(),
+        systemProxy: NoopSystemProxy(),
+        diagnosticsEnabled: true,
+      );
+      await first.load();
+      await first.importText('hy2://pw@hy.example.com:443#H');
+      await first.updateSettings((s) => s.copyWith(mode: ConnectionMode.systemProxy));
+      await first.toggle();
+      final id = first.activeProfile!.id;
+      final secret = first.diagnostics!.secret;
+
+      final reg = FakeRegistry()
+        ..values['ProxyEnable'] = const RegValue('REG_DWORD', '0x0')
+        ..values['ProxyServer'] = const RegValue('REG_SZ', 'corp.example.com:8080');
+      await WindowsSystemProxy(run: reg.run, notify: () {}, currentPid: 1).enable('127.0.0.1', 2080);
+      final state = AppState(
+        store: ProfileStore(secrets: secrets),
+        core: _AlreadyRunningCore(),
+        systemProxy: WindowsSystemProxy(run: reg.run, notify: () {}, currentPid: 2, isPidAlive: (_) => false),
+        diagnosticsEnabled: true,
+      );
+      await state.init();
+
+      expect(state.status, CoreStatus.running);
+      expect(state.isActive, isTrue);
+      expect(state.activeProfile?.id, id);
+      expect(state.diagnostics?.secret, secret);
+      expect(reg.values['ProxyEnable']!.data, '0x1');
+      expect(reg.values['ProxyServer']!.data, '127.0.0.1:2080');
+      expect(state.logs.map((line) => line.message), contains(contains('уже держит туннель')));
     });
 
     test('AppState.init restores stale proxy settings and logs it', () async {

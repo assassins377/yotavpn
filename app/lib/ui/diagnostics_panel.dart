@@ -4,6 +4,8 @@ import 'package:phosphor_icons/phosphor_icons.dart' show PhosphorIconsRegular;
 
 import '../config/app_settings.dart';
 import '../core/core_diagnostics.dart';
+import '../core/performance_log.dart';
+import '../core/traffic_account.dart';
 import '../core/core_service.dart';
 import '../core/profile_check.dart';
 import 'app_state.dart';
@@ -40,6 +42,7 @@ class DiagnosticsScreen extends StatelessWidget {
           if (diagnostics != null)
             DiagnosticsPanel(
               key: ObjectKey(diagnostics),
+              account: state.traffic,
               diagnostics: diagnostics,
             )
           else if (state.canCheckProfile)
@@ -141,7 +144,13 @@ class _ProfileCheckPanelState extends State<_ProfileCheckPanel> {
 }
 
 class DiagnosticsPanel extends StatefulWidget {
-  const DiagnosticsPanel({super.key, required this.diagnostics});
+  const DiagnosticsPanel({
+    super.key,
+    required this.account,
+    required this.diagnostics,
+  });
+
+  final TrafficAccount account;
   final CoreDiagnostics diagnostics;
 
   @override
@@ -149,17 +158,8 @@ class DiagnosticsPanel extends StatefulWidget {
 }
 
 class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
-  late Stream<TrafficSample> _traffic = widget.diagnostics.traffic();
   String? _delay;
   bool _checkingDelay = false;
-
-  static String _rate(int value) {
-    if (value < 1024) return '$value Б/с';
-    if (value < 1024 * 1024) {
-      return '${(value / 1024).toStringAsFixed(1)} КиБ/с';
-    }
-    return '${(value / (1024 * 1024)).toStringAsFixed(1)} МиБ/с';
-  }
 
   Future<void> _checkDelay() async {
     setState(() {
@@ -183,32 +183,30 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      StreamBuilder<TrafficSample>(
-        stream: _traffic,
-        builder: (_, snapshot) {
-          if (snapshot.hasError) {
-            return TextButton(
-              onPressed: () =>
-                  setState(() => _traffic = widget.diagnostics.traffic()),
-              child: const Text('Скорость недоступна · Повторить'),
-            );
-          }
-          final rate = snapshot.data;
-          if (rate == null) return const Text('Измеряем скорость…');
+      ListenableBuilder(
+        listenable: widget.account,
+        builder: (_, _) {
+          final account = widget.account;
           return Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
                 child: _TrafficRate(
-                  label: '↓ Приём',
-                  value: _rate(rate.download),
+                  label: 'Принято',
+                  value: formatBytes(account.downloadTotal),
+                  detail: account.downloadRate == null
+                      ? '—'
+                      : formatRate(account.downloadRate!),
                 ),
               ),
               const SizedBox(width: 12),
               Expanded(
                 child: _TrafficRate(
-                  label: '↑ Передача',
-                  value: _rate(rate.upload),
+                  label: 'Отдано',
+                  value: formatBytes(account.uploadTotal),
+                  detail: account.uploadRate == null
+                      ? '—'
+                      : formatRate(account.uploadRate!),
                 ),
               ),
             ],
@@ -229,29 +227,33 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
 }
 
 class _TrafficRate extends StatelessWidget {
-  const _TrafficRate({required this.label, required this.value});
+  const _TrafficRate({
+    required this.label,
+    required this.value,
+    required this.detail,
+  });
 
   final String label;
   final String value;
+  final String detail;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final muted = theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          label,
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
+        Text(label, style: muted),
         Text(
           value,
           style: theme.textTheme.titleMedium?.copyWith(
             fontWeight: FontWeight.w600,
           ),
         ),
+        Text(detail, style: muted),
       ],
     );
   }

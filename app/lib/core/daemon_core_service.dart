@@ -74,6 +74,21 @@ class DaemonCoreService extends CoreServiceBase {
   @override
   bool get elevatesWindowsTun => false;
 
+  /// Hello carries the daemon session. A refused pipe leaves the local status
+  /// alone and returns null, so opening the window does not log a false error.
+  @override
+  Future<CoreStatus?> observe() async {
+    if (_disposed) return currentStatus;
+    if (!_live) {
+      try {
+        await _connectOnce();
+      } on _ChannelDown {
+        return null;
+      }
+    }
+    return currentStatus;
+  }
+
   @override
   Future<void> start(String configJson) => _start(configJson, 'connect');
 

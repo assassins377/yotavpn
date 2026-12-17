@@ -26,6 +26,7 @@ class MainActivity : FlutterActivity() {
         MethodChannel(messenger, "io.yotavpn/android").setMethodCallHandler { call, result ->
             when (call.method) {
                 "listLaunchableApps" -> result.success(launchableApps())
+                "filesDir" -> result.success(filesDir.absolutePath)
                 else -> result.notImplemented()
             }
         }

@@ -39,6 +39,35 @@ void main() {
     await core.dispose();
   });
 
+  test('observe reads a tunnel the daemon already holds and ignores a missing daemon', () async {
+    final running = ScriptedDaemon()
+      ..state = 'running'
+      ..port = 53211;
+    final live = _client(ScriptedTransport(running));
+    final logs = <String>[];
+    final logSub = live.logs.listen((line) => logs.add(line.message));
+
+    expect(await live.observe(), CoreStatus.running);
+    expect(live.currentStatus, CoreStatus.running);
+    expect(live.diagnosticsPort, 53211);
+    expect(running.requests, isEmpty);
+    expect(logs, isEmpty);
+
+    final absent = _client(ScriptedTransport(ScriptedDaemon(), refuse: true));
+    final absentLogs = <String>[];
+    final absentSub = absent.logs.listen(
+      (line) => absentLogs.add(line.message),
+    );
+    expect(await absent.observe(), isNull);
+    expect(absent.currentStatus, CoreStatus.stopped);
+    expect(absentLogs, isEmpty);
+
+    await logSub.cancel();
+    await absentSub.cancel();
+    await live.dispose();
+    await absent.dispose();
+  });
+
   test(
     'broken config is rejected before a connection and is not logged',
     () async {

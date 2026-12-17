@@ -1,17 +1,21 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui' show AppExitResponse;
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_icons/phosphor_icons.dart' show PhosphorIconsRegular;
 
 import 'config/app_settings.dart';
 import 'core/core_factory.dart';
 import 'core/core_service.dart';
+import 'core/work_log.dart';
 import 'profiles/profile.dart';
 import 'profiles/profile_store.dart' show ProfileStorageException;
 import 'ui/app_state.dart';
 import 'ui/app_theme.dart';
 import 'ui/diagnostics_panel.dart';
+import 'ui/guide_screen.dart';
 import 'ui/home_screen.dart';
 import 'ui/logs_screen.dart';
 import 'ui/profile_picker_sheet.dart';
@@ -19,16 +23,24 @@ import 'ui/profiles_screen.dart';
 import 'ui/routes_screen.dart';
 import 'ui/settings_screen.dart';
 
-void main() {
+void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  final workLog = await WorkLog.tryOpen(androidFilesDir: _androidFilesDir);
   runApp(
     YotaHost(
       stateFactory: () => AppState(
         core: createCoreService(),
         diagnosticsEnabled: !fakeCoreEnabled,
+        workLog: workLog,
       ),
     ),
   );
+}
+
+Future<String?> _androidFilesDir() async {
+  if (!Platform.isAndroid) return null;
+  const channel = MethodChannel('io.yotavpn/android');
+  return channel.invokeMethod<String>('filesDir');
 }
 
 /// Owns the [AppState]: starts it, restores the system proxy when the window is
@@ -108,7 +120,8 @@ enum _Section {
   protection('Защита', 'YotaVPN', PhosphorIconsRegular.shield),
   profiles('Серверы', 'Профили', PhosphorIconsRegular.globeSimple),
   traffic('Трафик', 'Диагностика', PhosphorIconsRegular.chartBar),
-  settings('Настройки', 'Настройки', PhosphorIconsRegular.slidersHorizontal);
+  settings('Настройки', 'Настройки', PhosphorIconsRegular.slidersHorizontal),
+  guide('Справка', 'Справка', PhosphorIconsRegular.question);
 
   const _Section(this.label, this.title, this.icon);
 
@@ -273,6 +286,7 @@ class _RootScreenState extends State<RootScreen> {
                 _Section.profiles => ProfilesScreen(state: state),
                 _Section.traffic => DiagnosticsScreen(state: state),
                 _Section.settings => _settings(context),
+                _Section.guide => const GuideScreen(),
               },
             ),
           ),

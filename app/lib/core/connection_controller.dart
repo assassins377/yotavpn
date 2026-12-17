@@ -11,6 +11,7 @@ import 'connection_snapshot.dart';
 import 'core_diagnostics.dart';
 import 'core_service.dart';
 import 'recovery_controller.dart';
+import 'session_memory.dart';
 
 typedef ConnectionConfiguration = ({
   Profile? selected,
@@ -31,6 +32,7 @@ class ConnectionController {
     required this._readConfiguration,
     required this._onChange,
     required this._onLog,
+    this._session,
     Future<int> Function(CoreDiagnostics)? measureConnection,
     bool? isWindows,
     bool Function()? isElevated,
@@ -52,6 +54,7 @@ class ConnectionController {
   final ConnectionConfiguration Function() _readConfiguration;
   final void Function() _onChange;
   final void Function(CoreLogLine) _onLog;
+  final SessionMemory? _session;
   late final RecoveryController _recovery;
   late final StreamSubscription<CoreStatus> _statusSub;
 
@@ -142,6 +145,48 @@ class ConnectionController {
   Future<void> checkConnection() => _recovery.checkConnection();
 
   Future<void> recoverStaleProxy() => _proxy.recoverStale();
+
+  /// Startup: if the daemon still holds a tunnel, show it as connected and put
+  /// the system proxy back. Otherwise restore a proxy left by a dead window.
+  ///
+  /// [profilesReady] is the in-flight profile load. A stopped daemon does not
+  /// wait for it before restoring the proxy. [ready] is not used here: during
+  /// startup that future includes this call and would deadlock.
+  Future<void> adoptRunning({Future<void>? profilesReady}) async {
+    if (_closed || _active != null) return;
+    final observed = await _core.observe();
+    if (_closed || _active != null) return;
+    if (observed != CoreStatus.running && observed != CoreStatus.starting) {
+      if (observed == CoreStatus.stopped) await _session?.clear();
+      await recoverStaleProxy();
+      await profilesReady;
+      return;
+    }
+    await profilesReady;
+    if (_closed || _active != null) return;
+    final stored = await _session?.load();
+    final current = _readConfiguration();
+    final settings = (stored?.settings ?? current.settings).normalizedFor(android: isAndroid);
+    final profile = stored == null
+        ? current.selected
+        : current.profiles.where((item) => item.id == stored.profileId).firstOrNull ?? current.selected;
+    if (profile != null) {
+      final profiles = List<Profile>.unmodifiable(current.profiles);
+      final config = ConfigGenerator(android: isAndroid, windows: isWindows).generateJson(profile, settings, all: profiles);
+      _active = (profile: profile, settings: settings, profiles: profiles, config: config);
+      if (_diagnosticsEnabled) _diagnosticsSecret = stored?.diagnosticsSecret;
+      _attachDiagnostics();
+      _recovery.watch();
+    }
+    try {
+      await _proxy.apply(settings);
+    } catch (error) {
+      _onLog(CoreLogLine('error', 'Не удалось снова включить системный прокси для работающего туннеля: $error'));
+    }
+    await _remember();
+    _onLog(CoreLogLine('info', 'Служба уже держит туннель. Окно показывает это подключение.'));
+    _notify();
+  }
 
   Future<bool> restartAsAdministrator() async {
     if (_closed || !isWindows || !_needsWindowsElevation || _restartingElevated || isActive) return false;
@@ -266,6 +311,8 @@ class ConnectionController {
       }
       if (_cancelled(generation) || _active != snapshot) return;
       await _applyProxy(settings);
+      if (_cancelled(generation) || _active != snapshot) return;
+      await _remember();
     } catch (error) {
       _lastError = '$error';
       if (error is VpnPermissionRequired || _needsWindowsElevation) _recovery.reset();
@@ -281,6 +328,14 @@ class ConnectionController {
     final experimental = runtime['experimental'] as Map<String, dynamic>;
     experimental['clash_api'] = {'external_controller': CoreDiagnostics.listenAddress, 'secret': secret};
     return jsonEncode(runtime);
+  }
+
+  Future<void> _remember() async {
+    final active = _active;
+    if (active == null) return;
+    await _session?.save(
+      StoredSession(profileId: active.profile.id, settings: active.settings, diagnosticsSecret: _diagnosticsSecret),
+    );
   }
 
   void _attachDiagnostics() {
@@ -312,6 +367,7 @@ class ConnectionController {
     Object? failure;
     try {
       if (_core.currentStatus != CoreStatus.stopped) await _core.stop();
+      await _session?.clear();
     } catch (error) {
       failure = error;
     }
@@ -339,6 +395,7 @@ class ConnectionController {
       if (isActive) {
         try {
           await _core.stop();
+          await _session?.clear();
         } catch (error) {
           _onLog(CoreLogLine('error', 'Не удалось остановить ядро при выходе: $error'));
         }

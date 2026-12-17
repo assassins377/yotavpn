@@ -6,7 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_icons/phosphor_icons.dart' show PhosphorIconsRegular;
 
 import '../config/app_settings.dart';
-import '../core/core_diagnostics.dart';
+import '../core/performance_log.dart';
+import '../core/traffic_account.dart';
 import '../core/core_service.dart';
 import '../core/masked_server_ip.dart';
 import '../profiles/profile.dart';
@@ -181,8 +182,8 @@ class _ConnectionControls extends StatelessWidget {
         _ProfileButton(profile: profile, onPressed: onOpenProfiles),
         const SizedBox(height: 10),
         _TrafficSummary(
-          key: ObjectKey(diagnostics),
-          diagnostics: diagnostics,
+          account: state.traffic,
+          active: running && diagnostics != null,
           delay: running ? state.connectionDelayMs : null,
         ),
         if (state.reconnectNote case final note?) ...[
@@ -456,68 +457,27 @@ class _ServerIpState extends State<_ServerIp> {
   }
 }
 
-class _TrafficSummary extends StatefulWidget {
+class _TrafficSummary extends StatelessWidget {
   const _TrafficSummary({
-    super.key,
-    required this.diagnostics,
+    required this.account,
+    required this.active,
     required this.delay,
   });
 
-  final CoreDiagnostics? diagnostics;
+  final TrafficAccount account;
+  final bool active;
   final int? delay;
-
-  @override
-  State<_TrafficSummary> createState() => _TrafficSummaryState();
-}
-
-class _TrafficSummaryState extends State<_TrafficSummary> {
-  Stream<TrafficSample>? _traffic;
-  var _retrying = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _traffic = widget.diagnostics?.traffic();
-  }
-
-  @override
-  void didUpdateWidget(covariant _TrafficSummary oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.diagnostics != widget.diagnostics) {
-      _retrying = false;
-      _traffic = widget.diagnostics?.traffic();
-    }
-  }
-
-  void _retryTraffic() {
-    if (_retrying || !mounted || widget.diagnostics == null) return;
-    _retrying = true;
-    Future<void>.delayed(const Duration(seconds: 2), () {
-      if (!mounted) return;
-      setState(() {
-        _retrying = false;
-        _traffic = widget.diagnostics?.traffic();
-      });
-    });
-  }
-
-  String _rate(int? bytesPerSecond) {
-    if (bytesPerSecond == null) return '—';
-    final megabits = bytesPerSecond * 8 / 1000000;
-    return '${megabits.toStringAsFixed(1).replaceAll('.', ',')} Мбит/с';
-  }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return StreamBuilder<TrafficSample>(
-      stream: _traffic,
-      builder: (context, snapshot) {
-        if (snapshot.hasError) {
-          WidgetsBinding.instance.addPostFrameCallback((_) => _retryTraffic());
-        }
-        final sample = snapshot.data;
-        final delay = widget.delay;
+    return ListenableBuilder(
+      listenable: account,
+      builder: (context, _) {
+        final down = active ? formatBytes(account.downloadTotal) : '—';
+        final up = active ? formatBytes(account.uploadTotal) : '—';
+        final downRate = active ? _rate(account.downloadRate) : '—';
+        final upRate = active ? _rate(account.uploadRate) : '—';
         return DecoratedBox(
           decoration: BoxDecoration(
             border: Border.all(color: scheme.outlineVariant),
@@ -530,16 +490,14 @@ class _TrafficSummaryState extends State<_TrafficSummary> {
                 children: [
                   Expanded(
                     child: _Metric(
-                      label: 'Приём',
-                      value: _rate(sample?.download),
+                      label: 'Принято',
+                      value: down,
+                      detail: downRate,
                     ),
                   ),
                   const VerticalDivider(width: 12, thickness: 1),
                   Expanded(
-                    child: _Metric(
-                      label: 'Отдача',
-                      value: _rate(sample?.upload),
-                    ),
+                    child: _Metric(label: 'Отдано', value: up, detail: upRate),
                   ),
                   const VerticalDivider(width: 12, thickness: 1),
                   Expanded(
@@ -547,6 +505,7 @@ class _TrafficSummaryState extends State<_TrafficSummary> {
                       key: const Key('ping-metric'),
                       label: 'Пинг',
                       value: delay == null ? '—' : '$delay мс',
+                      detail: ' ',
                     ),
                   ),
                 ],
@@ -557,33 +516,41 @@ class _TrafficSummaryState extends State<_TrafficSummary> {
       },
     );
   }
+
+  String _rate(int? bytesPerSecond) =>
+      bytesPerSecond == null ? '—' : formatRate(bytesPerSecond);
 }
 
 class _Metric extends StatelessWidget {
-  const _Metric({super.key, required this.label, required this.value});
+  const _Metric({
+    super.key,
+    required this.label,
+    required this.value,
+    this.detail,
+  });
 
   final String label;
   final String value;
+  final String? detail;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final muted = theme.textTheme.labelSmall?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          label,
-          style: theme.textTheme.labelSmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
+        Text(label, style: muted),
         Text(
           value,
           style: theme.textTheme.bodyMedium?.copyWith(
             fontWeight: FontWeight.w700,
           ),
         ),
+        if (detail != null) Text(detail!, style: muted),
       ],
     );
   }

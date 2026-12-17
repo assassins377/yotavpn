@@ -56,6 +56,12 @@ abstract class CoreService {
 
   Future<String> version();
   Future<void> dispose();
+
+  /// Status of a tunnel that can outlive this window.
+  ///
+  /// Null means this core dies with the window, so there is nothing to adopt.
+  /// A missing daemon is also null: startup must not look like a failed connect.
+  Future<CoreStatus?> observe() async => null;
 }
 
 CoreStatus parseCoreStatus(String s) {

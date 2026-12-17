@@ -8,6 +8,10 @@ import '../config/config_generator.dart';
 import '../core/connection_controller.dart';
 import '../core/core_diagnostics.dart';
 import '../core/core_service.dart';
+import '../core/performance_log.dart';
+import '../core/session_memory.dart';
+import '../core/traffic_account.dart';
+import '../core/work_log.dart';
 import '../core/masked_server_ip.dart';
 import '../core/profile_check.dart';
 import '../platform/proxy_controller.dart';
@@ -38,11 +42,14 @@ class AppState extends ChangeNotifier {
     this.diagnosticsEnabled = false,
     Future<String> Function(Uri)? fetchSubscription,
     Future<int> Function(CoreDiagnostics)? measureConnection,
+    WorkLog? workLog,
   }) : _fetchSubscription = fetchSubscription ?? downloadSubscription,
+       _workLog = workLog,
        isAndroid = isAndroid ?? (!kIsWeb && Platform.isAndroid),
        store = store ?? ProfileStore(),
        systemProxy = systemProxy ?? SystemProxy.forPlatform() {
-    _logs = LogsController(isDisposed: () => _disposed);
+    _logs = LogsController(isDisposed: () => _disposed, workLog: workLog);
+    _performance = workLog == null ? null : PerformanceLog(workLog);
     _gate = MutationGate(startLoad: load);
     _profiles = ProfilesController(
       store: this.store,
@@ -84,9 +91,11 @@ class AppState extends ChangeNotifier {
       ),
       onChange: _onConnection,
       onLog: _logs.add,
+      session: SessionMemory(),
       measureConnection: measureConnection,
     );
     _logs.listenToCore(core.logs);
+    _performance?.prime(CoreStatus.stopped);
     for (final slice in <Listenable>[
       _profiles,
       _settings,
@@ -110,6 +119,7 @@ class AppState extends ChangeNotifier {
   }
 
   final CoreService core;
+  final WorkLog? _workLog;
   final bool diagnosticsEnabled;
   final bool isAndroid;
   final ProfileStore store;
@@ -118,6 +128,8 @@ class AppState extends ChangeNotifier {
 
   final _signals = _ConnectionSignals();
   late final LogsController _logs;
+  final TrafficAccount _traffic = TrafficAccount();
+  late final PerformanceLog? _performance;
   late final MutationGate _gate;
   late final ProfilesController _profiles;
   late final SettingsController _settings;
@@ -144,6 +156,22 @@ class AppState extends ChangeNotifier {
   /// Log buffer only.
   Listenable get logsListenable => _logs;
 
+  /// Performance samples. Null when the process has no work log.
+  Listenable? get performanceListenable => _performance;
+
+  /// Session download and upload totals, shared by the home screen.
+  TrafficAccount get traffic => _traffic;
+
+  /// Path of `yotavpn.log`, or null when file logging is off.
+  String? get workLogPath => _workLog?.workPath;
+
+  /// Path of `yotavpn-perf.log`, or null when file logging is off.
+  String? get performanceLogPath => _workLog?.performancePath;
+
+  /// Short Russian snapshot of the latest performance sample.
+  String get performanceSummary =>
+      _performance?.summary ?? 'Журнал на диск не пишется';
+
   bool _disposed = false;
 
   void _relay() {
@@ -151,7 +179,17 @@ class AppState extends ChangeNotifier {
   }
 
   void _onConnection() {
-    if (!_disposed) _signals.ping();
+    if (_disposed) return;
+    _signals.ping();
+    final running = _connection.status == CoreStatus.running
+        ? _connection.diagnostics
+        : null;
+    _traffic.follow(running);
+    final performance = _performance;
+    if (performance == null) return;
+    performance.noteStatus(_connection.status);
+    performance.noteDelay(_connection.delayMs);
+    performance.followStream(running == null ? null : _traffic.samples);
   }
 
   CoreDiagnostics? get diagnostics => _connection.diagnostics;
@@ -312,14 +350,14 @@ class AppState extends ChangeNotifier {
   Map<String, String> get subscriptionErrors =>
       _subscriptions.subscriptionErrors;
 
-  /// Startup: loads profiles/settings and restores system proxy settings left
-  /// behind by an earlier unclean exit. Safe to call more than once.
+  /// Startup: loads profiles and settings, then either shows a tunnel the
+  /// service still holds or restores a system proxy left by a dead window.
+  /// Safe to call more than once.
   Future<void> init() => _gate.initFuture ??= _init();
 
   Future<void> _init() async {
     final loading = load();
-    await _connection.recoverStaleProxy();
-    await loading;
+    await _connection.adoptRunning(profilesReady: loading);
     unawaited(_subscriptions.updateDue());
   }
 
@@ -399,6 +437,8 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _performance?.dispose();
+    _traffic.dispose();
     _connection.dispose();
     for (final slice in <ChangeNotifier>[
       _profiles,

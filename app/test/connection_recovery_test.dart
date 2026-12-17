@@ -224,6 +224,8 @@ void main() {
     expect(status, findsOneWidget);
     expect(ping, findsOneWidget);
     expect(find.byIcon(PhosphorIconsRegular.globeSimple), findsOneWidget);
+    expect(find.text('3,8 МБ'), findsOneWidget);
+    expect(find.text('976,6 КБ'), findsOneWidget);
     expect(find.text('32,0 Мбит/с'), findsOneWidget);
     expect(find.text('8,0 Мбит/с'), findsOneWidget);
     expect(tester.getTopLeft(ping).dy, greaterThan(tester.getBottomLeft(status).dy));
