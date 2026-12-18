@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_icons/phosphor_icons.dart' show PhosphorIconsRegular;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:yotavpn/config/app_settings.dart';
 import 'package:yotavpn/core/core_diagnostics.dart';
 import 'package:yotavpn/core/core_service.dart';
@@ -105,6 +106,8 @@ Future<AppState> _ready(_Core core, {bool android = false, Future<int> Function(
 }
 
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
   testWidgets('recovery retries with backoff and restores the connection snapshot', (tester) async {
     final core = _Core();
     final state = await _ready(core);
