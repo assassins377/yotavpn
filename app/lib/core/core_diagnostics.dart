@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -37,18 +38,57 @@ class CoreDiagnostics {
     return response;
   }
 
-  Stream<TrafficSample> traffic() async* {
-    final client = _client();
+  /// Clash `/traffic` stays open. dart:io also reports a socket that closes
+  /// before the headers through the current zone, including after the listen
+  /// is cancelled. Read it in a guarded zone and forward that error once.
+  Stream<TrafficSample> traffic() {
+    late final StreamController<TrafficSample> controller;
+    HttpClient? client;
+    var reported = false;
+    var cancelled = false;
+
+    void report(Object error, StackTrace stack) {
+      if (reported || cancelled || controller.isClosed || !controller.hasListener) return;
+      reported = true;
+      controller.addError(error, stack);
+    }
+
+    controller = StreamController<TrafficSample>(
+      onListen: () {
+        runZonedGuarded(() {
+          final http = _client();
+          client = http;
+          unawaited(_readTraffic(http, controller, report, () => cancelled));
+        }, report);
+      },
+      onCancel: () {
+        cancelled = true;
+        client?.close(force: true);
+      },
+    );
+    return controller.stream;
+  }
+
+  Future<void> _readTraffic(
+    HttpClient client,
+    StreamController<TrafficSample> controller,
+    void Function(Object error, StackTrace stack) report,
+    bool Function() cancelled,
+  ) async {
     try {
       final response = await _get(client, '/traffic');
       final lines = response.transform(utf8.decoder).transform(const LineSplitter());
       await for (final line in lines.timeout(const Duration(seconds: 5))) {
+        if (cancelled() || controller.isClosed) return;
         final data = jsonDecode(line) as Map<String, dynamic>;
-        yield (upload: data['up'] as int, download: data['down'] as int);
+        controller.add((upload: data['up'] as int, download: data['down'] as int));
       }
-      throw const HttpException('Clash API stream closed');
+      report(const HttpException('Clash API stream closed'), StackTrace.current);
+    } catch (error, stack) {
+      report(error, stack);
     } finally {
       client.close(force: true);
+      if (!cancelled() && !controller.isClosed) await controller.close();
     }
   }
 
