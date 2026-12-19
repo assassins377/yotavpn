@@ -5,6 +5,7 @@ import 'package:yotavpn/core/fake_core_service.dart';
 import 'package:yotavpn/platform/system_proxy.dart';
 import 'package:yotavpn/profiles/link_parser.dart';
 import 'package:yotavpn/profiles/profile.dart';
+import 'package:yotavpn/profiles/profile_share.dart';
 import 'package:yotavpn/profiles/profile_store.dart';
 import 'package:yotavpn/profiles/secret_store.dart';
 import 'package:yotavpn/profiles/subscription.dart';
@@ -95,6 +96,23 @@ void main() {
     final copy = parseLink('hy2://one@same.example.com:443#Other name');
     expect(duplicateProfileGroups([a, b]), isEmpty);
     expect(duplicateProfileGroups([a, copy]), hasLength(1));
+  });
+
+  test('a share link round-trips the connection and not a renamed title only', () {
+    const links = [
+      'hy2://pw@a.example.com:443?obfs=salamander&obfs-password=secret#Hy',
+      'vless://11111111-2222-3333-4444-555555555555@vpn.example.com:443?type=tcp&security=reality&pbk=Z84J2IelR9ch3k8VtlVhhs5ycBUlXA7wHBWcBrjqnAw&sid=ab&sni=www.example.org&fp=chrome&flow=xtls-rprx-vision&encryption=none#V',
+      'trojan://pw@t.example.com:443?security=tls&type=ws&path=%2Fsocket&host=t.example.org#T',
+      'tuic://11111111-2222-3333-4444-555555555555:pw@tuic.example.com:443?sni=tuic.example.com&congestion_control=bbr#U',
+      'ss://YWVzLTI1Ni1nY206cHc@s.example.com:8388#S',
+      'vmess://11111111-2222-3333-4444-555555555555@vmess.example.com:443?type=tcp&security=tls&sni=vmess.example.com#M',
+    ];
+    for (final link in links) {
+      final profile = parseLink(link);
+      final again = parseLink(profileShareLink(profile));
+      expect(again.connectionKey, profile.connectionKey, reason: link);
+      expect(again.name, profile.name, reason: link);
+    }
   });
 
   testWidgets('the subscription card shows traffic and leaves the page as text', (tester) async {

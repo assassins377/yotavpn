@@ -1,17 +1,27 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_icons/phosphor_icons.dart' show PhosphorIconsRegular;
+import 'package:qr_flutter/qr_flutter.dart';
 import 'package:flutter/services.dart';
 
 import '../profiles/link_parser.dart';
 import '../profiles/profile.dart';
+import '../profiles/profile_share.dart';
 import '../profiles/profile_store.dart';
 import '../profiles/subscription.dart';
 import 'app_state.dart';
+import 'qr_scan_screen.dart';
 import 'subscriptions_screen.dart';
 
 class ProfilesScreen extends StatelessWidget {
   const ProfilesScreen({super.key, required this.state});
   final AppState state;
+
+  Future<void> _scan(BuildContext context) async {
+    final text = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => const QrScanScreen()),
+    );
+    if (text != null && context.mounted) await _import(context, text);
+  }
 
   Future<void> _paste(BuildContext context) async {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
@@ -201,6 +211,14 @@ class ProfilesScreen extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
+            if (state.isAndroid)
+              FloatingActionButton.small(
+                heroTag: 'scan',
+                tooltip: 'Сканировать QR',
+                onPressed: loading ? null : () => _scan(context),
+                child: const Icon(PhosphorIconsRegular.qrCode),
+              ),
+            if (state.isAndroid) const SizedBox(height: 12),
             FloatingActionButton.small(
               heroTag: 'manual',
               onPressed: loading ? null : () => _manual(context),
@@ -388,6 +406,33 @@ class _ProfileBrowserState extends State<_ProfileBrowser> {
     );
   }
 
+  Future<void> _qr(Profile profile) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('QR-код содержит секрет'),
+        content: const Text(
+          'В коде будут пароль, UUID или ключ этого профиля. '
+          'Не показывайте его и не отправляйте тем, кому не доверяете.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Отмена')),
+          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Показать')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final link = profileShareLink(profile);
+    await showDialog<void>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text(profile.name),
+        content: SizedBox(width: 260, height: 280, child: _QrPreview(link: link)),
+        actions: [TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Закрыть'))],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final profiles = _visible();
@@ -533,12 +578,14 @@ class _ProfileBrowserState extends State<_ProfileBrowser> {
                   onSelected: (value) {
                     if (value == 'edit') _edit(profile);
                     if (value == 'copy') widget.screen._guarded(context, state.copyProfile(profile.id));
+                    if (value == 'qr') _qr(profile);
                     if (value == 'detour') widget.screen._chooseDetour(context, profile.id);
                     if (value == 'delete') widget.screen._guarded(context, state.deleteProfile(profile.id));
                   },
                   itemBuilder: (_) => const [
                     PopupMenuItem(value: 'edit', child: Text('Изменить')),
                     PopupMenuItem(value: 'copy', child: Text('Копировать')),
+                    PopupMenuItem(value: 'qr', child: Text('QR-код')),
                     PopupMenuItem(value: 'detour', child: Text('Каскад…')),
                     PopupMenuItem(value: 'delete', child: Text('Удалить')),
                   ],
@@ -557,6 +604,20 @@ String _protocolName(ProfileType type) => switch (type) {
   ProfileType.trojan => 'Trojan',
   ProfileType.vmess => 'VMess',
 };
+
+class _QrPreview extends StatelessWidget {
+  const _QrPreview({required this.link});
+
+  final String link;
+
+  @override
+  Widget build(BuildContext context) {
+    if (link.length > 1500) {
+      return const Text('Ссылка слишком длинная для QR-кода.');
+    }
+    return QrImageView(data: link, size: 240);
+  }
+}
 
 /// Shown when stored profiles could not be read: nothing can be changed until
 /// a retry succeeds.
