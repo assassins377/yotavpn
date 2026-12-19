@@ -5,15 +5,13 @@ import 'dart:convert';
 
 import '../profiles/profile.dart';
 import 'app_settings.dart';
+import 'config_exception.dart';
+import 'route_build.dart';
+import 'route_rule.dart';
+
+export 'config_exception.dart';
 
 const singBoxVersion = '1.14.9';
-
-class ConfigException implements Exception {
-  ConfigException(this.message);
-  final String message;
-  @override
-  String toString() => 'ConfigException: $message';
-}
 
 const geoipRuUrl =
     'https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-ru.srs';
@@ -21,7 +19,7 @@ const geositeRuUrl =
     'https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ru.srs';
 
 class ConfigGenerator {
-  const ConfigGenerator({this.android = false, this.windows = false});
+  const ConfigGenerator({this.android = false, this.windows = false, this.linux = false});
 
   /// Android (VpnService) target: the TUN uses the gVisor userspace stack.
   /// The `system`/`mixed` stacks terminate TCP in a kernel socket of our own
@@ -30,11 +28,21 @@ class ConfigGenerator {
   final bool android;
   final bool windows;
 
+  /// Linux TUN may emit `process_path`. The default stays off so existing
+  /// tests keep a config that does not search processes.
+  final bool linux;
+
   /// [all] is used to resolve [Profile.detourId] chains.
+  ///
+  /// [ruleSetFiles] and [localRuleSets] default so a call that does not prepare
+  /// databases still emits remote rule-set URLs. A live start passes the files
+  /// it checked and sets [localRuleSets].
   Map<String, dynamic> generate(
     Profile selected,
     AppSettings settings, {
     List<Profile> all = const [],
+    Map<String, String> ruleSetFiles = const {},
+    bool localRuleSets = false,
   }) {
     final byId = {for (final p in all) p.id: p};
     final outbounds = <Map<String, dynamic>>[];
@@ -61,6 +69,29 @@ class ConfigGenerator {
       tag = 'hop-$hop';
     }
     outbounds.add({'type': 'direct', 'tag': 'direct'});
+    if (settings.routeMode != RouteMode.legacy) {
+      final built = buildUserRouting(
+        settings: settings,
+        android: android,
+        windows: windows,
+        linux: linux,
+        inbound: _inbound(settings),
+        ruleSetFiles: ruleSetFiles,
+        localRuleSets: localRuleSets,
+      );
+      final routed = <String, dynamic>{
+        'log': {'level': settings.logLevel, 'timestamp': true},
+        'dns': built.dns,
+        'inbounds': [built.inbound],
+        'outbounds': outbounds,
+        'route': built.route,
+        'experimental': {
+          'cache_file': {'enabled': true},
+        },
+      };
+      if (built.httpClients != null) routed['http_clients'] = built.httpClients;
+      return routed;
+    }
 
     final directPaths = settings.directAppPaths.where(isWindowsExecutablePath);
     final routeRules = <Map<String, dynamic>>[
@@ -136,24 +167,41 @@ class ConfigGenerator {
           'outbound': 'direct',
         },
       ]);
-      route['rule_set'] = [
-        {
-          'type': 'remote',
-          'tag': 'geoip-ru',
-          'format': 'binary',
-          'url': geoipRuUrl,
-        },
-        {
-          'type': 'remote',
-          'tag': 'geosite-ru',
-          'format': 'binary',
-          'url': geositeRuUrl,
-        },
-      ];
-      config['http_clients'] = [
-        {'tag': 'rule-set-http', 'detour': 'proxy'},
-      ];
-      route['default_http_client'] = 'rule-set-http';
+      if (localRuleSets) {
+        String pathFor(String tag) {
+          final path = ruleSetFiles[tag];
+          if (path == null || !isRuleSetFilePath(path)) {
+            throw ConfigException(
+              'Список «$tag» не загружен. Маршрут не заменён на «напрямую», подключение не собрано.',
+            );
+          }
+          return path;
+        }
+
+        route['rule_set'] = [
+          {'type': 'local', 'tag': 'geoip-ru', 'format': 'binary', 'path': pathFor('geoip-ru')},
+          {'type': 'local', 'tag': 'geosite-ru', 'format': 'binary', 'path': pathFor('geosite-ru')},
+        ];
+      } else {
+        route['rule_set'] = [
+          {
+            'type': 'remote',
+            'tag': 'geoip-ru',
+            'format': 'binary',
+            'url': geoipRuUrl,
+          },
+          {
+            'type': 'remote',
+            'tag': 'geosite-ru',
+            'format': 'binary',
+            'url': geositeRuUrl,
+          },
+        ];
+        config['http_clients'] = [
+          {'tag': 'rule-set-http', 'detour': 'proxy'},
+        ];
+        route['default_http_client'] = 'rule-set-http';
+      }
     }
     return config;
   }
