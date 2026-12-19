@@ -13,6 +13,7 @@ import 'package:yotavpn/main.dart';
 import 'package:yotavpn/platform/system_proxy.dart';
 import 'package:yotavpn/profiles/profile_store.dart';
 import 'package:yotavpn/profiles/secret_store.dart';
+import 'package:yotavpn/profiles/subscription.dart';
 import 'package:yotavpn/ui/app_state.dart';
 import 'package:yotavpn/ui/profiles_screen.dart';
 
@@ -167,6 +168,25 @@ void main() {
       // Unreadable stored data must not be overwritten by a new import.
       await expectLater(state.importText(_a), throwsA(isA<ProfilesUnavailableException>()));
       expect(state.profiles, isEmpty);
+    });
+
+    test('unreadable settings and subscriptions are kept and not replaced', () async {
+      SharedPreferences.setMockInitialValues({
+        'settings.v1': '{broken-settings',
+        'subscriptions.v1': '{broken-subscriptions',
+      });
+      final state = _state(MemorySecretStore());
+      await state.init();
+      expect(state.settingsLoadError, isNotNull);
+      expect(state.subscriptionsLoadFailed, isTrue);
+      await expectLater(
+        state.updateSettings((settings) => settings.copyWith(autoReconnect: false)),
+        throwsA(isA<ProfilesUnavailableException>()),
+      );
+      await expectLater(state.addSubscription('https://example.com/sub'), throwsA(isA<SubscriptionException>()));
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('settings.v1'), '{broken-settings');
+      expect(prefs.getString('subscriptions.v1'), '{broken-subscriptions');
     });
 
     testWidgets('profiles screen shows a spinner and disables add/delete while loading', (tester) async {
