@@ -547,6 +547,7 @@ class ConnectionController {
           }
         }
       }
+      if (_cancelled(generation)) return;
       if (search != null && !manual) search.attempts++;
       if (isWindows && _core.elevatesWindowsTun && settings.mode == ConnectionMode.tun && !_isElevated()) {
         _needsWindowsElevation = true;
