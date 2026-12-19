@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../config/app_settings.dart';
 import 'profile.dart';
 import 'secret_store.dart';
+import 'profile_stats.dart';
 import 'subscription.dart';
 
 class ProfileStorageException implements Exception {
@@ -30,6 +31,7 @@ class ProfileStore {
   static const _kSelected = 'selected.v1';
   static const _kSettings = 'settings.v1';
   static const _kSubscriptions = 'subscriptions.v1';
+  static const _kStats = 'profile-stats.v1';
   static const _writeError = ProfileStorageException('Не удалось сохранить данные приложения.');
 
   final SecretStore secrets;
@@ -72,6 +74,23 @@ class ProfileStore {
     final raw = prefs.getString(_kSubscriptions);
     if (raw == null) return [];
     return (jsonDecode(raw) as List).cast<Map<String, dynamic>>().map(ProfileSubscription.fromJson).toList();
+  }
+
+  Future<Map<String, ProfileStat>> loadStats() async {
+    try {
+      final prefs = await _loadPreferences();
+      final raw = prefs.getString(_kStats);
+      if (raw == null || raw.isEmpty) return {};
+      return statsFromJson(jsonDecode(raw));
+    } catch (_) {
+      return {};
+    }
+  }
+
+  /// One write for the whole compact map. Profile secrets are not part of it.
+  Future<void> saveStats(Map<String, ProfileStat> stats) async {
+    final prefs = await _preferencesForWrite();
+    await _saveString(prefs, _kStats, jsonEncode(statsToJson(stats)));
   }
 
   Future<void> saveSubscriptions(List<ProfileSubscription> subscriptions) async {

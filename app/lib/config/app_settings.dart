@@ -12,6 +12,21 @@ enum ThemePreference {
 
 enum ConnectionMode { tun, systemProxy }
 
+/// Where an automatic connect looks for a server. Manual keeps the selected profile.
+enum SmartConnectMode {
+  manual,
+  subscription,
+  group,
+  favorites;
+
+  String get label => switch (this) {
+    SmartConnectMode.manual => 'Вручную',
+    SmartConnectMode.subscription => 'Подписка',
+    SmartConnectMode.group => 'Группа',
+    SmartConnectMode.favorites => 'Избранное',
+  };
+}
+
 /// Which Android apps enter the VPN tunnel. An empty package list keeps every app.
 enum AndroidSplit {
   all,
@@ -54,6 +69,10 @@ class AppSettings {
     this.directAppPaths = const [],
     this.androidSplit = AndroidSplit.all,
     this.androidPackages = const [],
+    this.smartMode = SmartConnectMode.manual,
+    this.smartSubscriptionId,
+    this.smartGroup = '',
+    this.probeParallelism = 3,
   });
 
   /// IPv6 inside the tunnel. Off by default: IPv4-only TUN and DNS (`ipv4_only`)
@@ -91,6 +110,15 @@ class AppSettings {
   /// Android per-app tunnel. [AndroidSplit.all] ignores [androidPackages].
   final AndroidSplit androidSplit;
   final List<String> androidPackages;
+
+  /// Automatic server choice. It does not change the tunnel of an already
+  /// selected profile, so it is not part of [sameConnectionAs].
+  final SmartConnectMode smartMode;
+  final String? smartSubscriptionId;
+  final String smartGroup;
+
+  /// How many profiles a check may dial at once. The default is 3.
+  final int probeParallelism;
 
   /// Packages that actually change the tunnel. The all-apps mode and an empty list do not.
   List<String> get effectiveAndroidPackages => androidSplit == AndroidSplit.all
@@ -138,6 +166,11 @@ class AppSettings {
     List<String>? directAppPaths,
     AndroidSplit? androidSplit,
     List<String>? androidPackages,
+    SmartConnectMode? smartMode,
+    String? smartSubscriptionId,
+    bool clearSmartSubscription = false,
+    String? smartGroup,
+    int? probeParallelism,
   }) => AppSettings(
     enableIpv6: enableIpv6 ?? this.enableIpv6,
     blockQuic: blockQuic ?? this.blockQuic,
@@ -157,6 +190,10 @@ class AppSettings {
     androidPackages: androidPackages == null
         ? this.androidPackages
         : _androidPackages(androidPackages),
+    smartMode: smartMode ?? this.smartMode,
+    smartSubscriptionId: clearSmartSubscription ? null : smartSubscriptionId ?? this.smartSubscriptionId,
+    smartGroup: smartGroup ?? this.smartGroup,
+    probeParallelism: (probeParallelism ?? this.probeParallelism).clamp(1, 8),
   );
 
   Map<String, dynamic> toJson() => {
@@ -174,6 +211,10 @@ class AppSettings {
     if (directAppPaths.isNotEmpty) 'directAppPaths': directAppPaths,
     if (androidSplit != AndroidSplit.all) 'androidSplit': androidSplit.name,
     if (androidPackages.isNotEmpty) 'androidPackages': androidPackages,
+    if (smartMode != SmartConnectMode.manual) 'smartMode': smartMode.name,
+    if (smartSubscriptionId != null) 'smartSubscriptionId': smartSubscriptionId,
+    if (smartGroup.isNotEmpty) 'smartGroup': smartGroup,
+    if (probeParallelism != 3) 'probeParallelism': probeParallelism,
   };
 
   factory AppSettings.fromJson(Map<String, dynamic> j) => AppSettings(
@@ -201,6 +242,19 @@ class AppSettings {
     androidPackages: switch (j['androidPackages']) {
       final List packages => _androidPackages(packages.whereType<String>()),
       _ => const [],
+    },
+    smartMode: SmartConnectMode.values.asNameMap()[j['smartMode']] ?? SmartConnectMode.manual,
+    smartSubscriptionId: switch (j['smartSubscriptionId']) {
+      final String id when id.isNotEmpty && id.length <= 80 => id,
+      _ => null,
+    },
+    smartGroup: switch (j['smartGroup']) {
+      final String name when name.trim().isNotEmpty => name.trim().length <= 80 ? name.trim() : name.trim().substring(0, 80),
+      _ => '',
+    },
+    probeParallelism: switch (j['probeParallelism']) {
+      final int value when value >= 1 && value <= 8 => value,
+      _ => 3,
     },
   );
 

@@ -114,7 +114,8 @@ class Profile {
   /// Name last received from the subscription. Differs from [name] after a rename.
   final String? importedName;
 
-  /// Last measured delay in milliseconds. Smart Connect is not implemented yet.
+  /// Last measured delay in milliseconds. Checks write it through the compact
+  /// stats store; a measurement does not rewrite the whole profile catalog.
   final int? delayMs;
 
   /// When [delayMs] was measured.

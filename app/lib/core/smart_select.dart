@@ -1,0 +1,100 @@
+import '../config/app_settings.dart';
+import '../profiles/profile.dart';
+import '../profiles/profile_stats.dart';
+
+/// How many profiles an automatic connect may try. The rest stay untouched.
+const smartCandidateLimit = 3;
+
+class SmartPlan {
+  const SmartPlan({required this.chain, required this.explanation});
+
+  /// Best candidate first. Empty when the chosen source has nobody to try.
+  final List<Profile> chain;
+  final String explanation;
+
+  Profile? get profile => chain.firstOrNull;
+}
+
+/// Deterministic order. A lower delay helps only inside one health band:
+/// three consecutive errors outweigh any delay bonus.
+int smartScore(Profile profile, ProfileCheckState state, DateTime now) {
+  var score = switch (state) {
+    ProfileCheckState.available => 1000000,
+    ProfileCheckState.stale => 400000,
+    ProfileCheckState.unchecked || ProfileCheckState.offline || ProfileCheckState.checking => 200000,
+    ProfileCheckState.timeout => 80000,
+    ProfileCheckState.unavailable => 0,
+    ProfileCheckState.badConfig || ProfileCheckState.blocked => -100000,
+  };
+  final delay = profile.delayMs;
+  if ((state == ProfileCheckState.available || state == ProfileCheckState.stale) && delay != null) {
+    score += 20000 - delay.clamp(0, 20000);
+  }
+  final connected = profile.connectedAt;
+  if (connected != null) {
+    final ageHours = now.toUtc().difference(connected.toUtc()).inHours;
+    if (ageHours >= 0 && ageHours < 48) score += 15000 - ageHours * 200;
+  }
+  return score - profile.consecutiveErrors * 80000;
+}
+
+SmartPlan chooseSmartPlan({
+  required SmartConnectMode mode,
+  required List<Profile> profiles,
+  required Map<String, ProfileStat> stats,
+  required DateTime now,
+  String? subscriptionId,
+  String? group,
+}) {
+  final pool = switch (mode) {
+    SmartConnectMode.manual => const <Profile>[],
+    SmartConnectMode.subscription => [
+      for (final profile in profiles)
+        if (subscriptionId != null && profile.subscriptionId == subscriptionId) profile,
+    ],
+    SmartConnectMode.group => [
+      for (final profile in profiles)
+        if (group != null && group.isNotEmpty && profile.customGroup == group) profile,
+    ],
+    SmartConnectMode.favorites => [for (final profile in profiles) if (profile.favorite) profile],
+  };
+  if (pool.isEmpty) {
+    final source = switch (mode) {
+      SmartConnectMode.subscription => 'выбранной подписке',
+      SmartConnectMode.group => 'выбранной группе',
+      SmartConnectMode.favorites => 'избранном',
+      SmartConnectMode.manual => 'ручном режиме',
+    };
+    return SmartPlan(chain: const [], explanation: 'Нет профилей в $source.');
+  }
+  final ranked = [
+    for (final profile in pool)
+      (profile: profile, state: effectiveCheckState(profile, stats[profile.id], now)),
+  ];
+  final usable = ranked.where((item) => item.state != ProfileCheckState.badConfig).toList();
+  final source = usable.isEmpty ? ranked : usable;
+  source.sort((a, b) {
+    final byScore = smartScore(b.profile, b.state, now).compareTo(smartScore(a.profile, a.state, now));
+    if (byScore != 0) return byScore;
+    final byDelay = _delay(a.profile).compareTo(_delay(b.profile));
+    if (byDelay != 0) return byDelay;
+    final byConnected = _connected(b.profile).compareTo(_connected(a.profile));
+    if (byConnected != 0) return byConnected;
+    return a.profile.id.compareTo(b.profile.id);
+  });
+  final chain = [for (final item in source.take(smartCandidateLimit)) item.profile];
+  final chosen = source.first;
+  final delay = chosen.profile.delayMs;
+  final delayText = delay == null ? 'задержка ещё не измерялась' : 'задержка $delay мс';
+  return SmartPlan(
+    chain: chain,
+    explanation:
+        'Выбран «${chosen.profile.name}»: $delayText, ошибок подряд ${chosen.profile.consecutiveErrors}, '
+        '${checkStateLabel(chosen.state)}. Учитываются работоспособность, свежесть, задержка, '
+        'последнее успешное подключение и стабильность, а не только минимальная задержка.',
+  );
+}
+
+int _delay(Profile profile) => profile.delayMs ?? 1 << 30;
+
+int _connected(Profile profile) => profile.connectedAt?.millisecondsSinceEpoch ?? 0;
