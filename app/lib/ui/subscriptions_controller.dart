@@ -20,13 +20,11 @@ class SubscriptionsController extends ChangeNotifier {
     required this.isDisposed,
   });
 
-  static const refreshInterval = Duration(hours: 24);
-
   final ProfileStore store;
   final MutationGate gate;
   final ProfilesController profiles;
   final LogsController logs;
-  final Future<String> Function(Uri uri) fetch;
+  final Future<SubscriptionDocument> Function(Uri uri) fetch;
   final bool Function() isDisposed;
 
   List<ProfileSubscription> subscriptions = [];
@@ -34,6 +32,7 @@ class SubscriptionsController extends ChangeNotifier {
   final updatingSubscriptions = <String>{};
   final subscriptionErrors = <String, String>{};
   final pendingImports = <String, SubscriptionImport>{};
+  final pendingNotices = <String, SubscriptionNotice>{};
   final lastImports = <String, SubscriptionImport>{};
   Timer? _timer;
 
@@ -94,13 +93,16 @@ class SubscriptionsController extends ChangeNotifier {
     return id;
   }
 
-  Future<void> setAutoRefresh(String id, bool enabled) => gate.run(() async {
+  Future<void> setRefreshInterval(String id, SubscriptionInterval interval) => gate.run(() async {
     requireLoaded();
     await _save([
       for (final item in subscriptions)
-        item.id == id ? item.copyWith(autoRefresh: enabled) : item,
+        if (item.id == id) item.copyWith(refreshInterval: interval) else item,
     ]);
   });
+
+  Future<void> setAutoRefresh(String id, bool enabled) =>
+      setRefreshInterval(id, enabled ? SubscriptionInterval.daily : SubscriptionInterval.off);
 
   /// [automatic] keeps the previous list when the body is only partly usable.
   /// A manual refresh stores that plan in [pendingImports] until the user
@@ -112,6 +114,7 @@ class SubscriptionsController extends ChangeNotifier {
     }
     subscriptionErrors.remove(id);
     pendingImports.remove(id);
+    pendingNotices.remove(id);
     publish();
     try {
       requireLoaded();
@@ -119,23 +122,25 @@ class SubscriptionsController extends ChangeNotifier {
       if (url == null) {
         throw const SubscriptionException('Ссылка подписки недоступна в защищённом хранилище.');
       }
-      final body = await fetch(subscriptionUri(url));
+      final document = await fetch(subscriptionUri(url));
       return await gate.run(() async {
         if (isDisposed() || !subscriptions.any((item) => item.id == id)) return null;
         requireLoaded();
-        final plan = planSubscriptionImport(id, profiles.profiles, body);
+        final plan = planSubscriptionImport(id, profiles.profiles, document.body);
         lastImports[id] = plan;
         if (plan.partial && automatic) {
           subscriptionErrors[id] =
               'Автообновление не применено: неподдерживаемых ${plan.unsupported}, '
               'повреждённых ${plan.damaged}. Сохранён предыдущий список.';
+          await _stampFailure(id, notice: document.notice);
           return plan;
         }
         if (plan.partial) {
           pendingImports[id] = plan;
+          pendingNotices[id] = document.notice;
           return plan;
         }
-        await _apply(id, plan);
+        await _apply(id, plan, document.notice);
         return plan;
       });
     } catch (error) {
@@ -145,6 +150,11 @@ class SubscriptionsController extends ChangeNotifier {
           ProfileStorageException(:final message) => message,
           _ => 'Не удалось обновить подписку.',
         };
+        try {
+          await _stampFailure(id);
+        } catch (_) {
+          // The previous list stays. The next check may simply happen sooner.
+        }
       }
       return null;
     } finally {
@@ -156,12 +166,15 @@ class SubscriptionsController extends ChangeNotifier {
   Future<void> applyPending(String id) => gate.run(() async {
     requireLoaded();
     final plan = pendingImports[id];
+    final notice = pendingNotices[id] ?? const SubscriptionNotice();
     if (plan == null || !subscriptions.any((item) => item.id == id)) return;
-    await _apply(id, plan);
+    await _apply(id, plan, notice);
     pendingImports.remove(id);
+    pendingNotices.remove(id);
   });
 
   void discardPending(String id) {
+    pendingNotices.remove(id);
     if (pendingImports.remove(id) == null) return;
     if (subscriptions.any((item) => item.id == id)) {
       subscriptionErrors[id] = 'Обновление не применено. Сохранён предыдущий список.';
@@ -169,11 +182,40 @@ class SubscriptionsController extends ChangeNotifier {
     publish();
   }
 
-  Future<void> _apply(String id, SubscriptionImport plan) async {
+  Future<void> _apply(String id, SubscriptionImport plan, SubscriptionNotice notice) async {
     await profiles.replaceSaved(plan.profiles);
     final updated = DateTime.now();
-    await _save([for (final item in subscriptions) item.id == id ? item.copyWith(lastUpdated: updated) : item]);
+    await _save([
+      for (final item in subscriptions)
+        if (item.id == id)
+          item.copyWith(
+            lastUpdated: updated,
+            lastAttempt: updated,
+            consecutiveFailures: 0,
+            notice: notice,
+            applyNotice: true,
+          )
+        else
+          item,
+    ]);
     subscriptionErrors.remove(id);
+  }
+
+  Future<void> _stampFailure(String id, {SubscriptionNotice? notice}) async {
+    if (!subscriptions.any((item) => item.id == id)) return;
+    final now = DateTime.now();
+    await _save([
+      for (final item in subscriptions)
+        if (item.id == id)
+          item.copyWith(
+            lastAttempt: now,
+            consecutiveFailures: item.consecutiveFailures + 1,
+            notice: notice,
+            applyNotice: notice != null,
+          )
+        else
+          item,
+    ]);
   }
 
   Future<void> delete(String id) => gate.run(() async {
@@ -186,16 +228,17 @@ class SubscriptionsController extends ChangeNotifier {
     await store.deleteSubscriptionUrl(id);
     subscriptionErrors.remove(id);
     pendingImports.remove(id);
+    pendingNotices.remove(id);
     lastImports.remove(id);
   });
 
   Future<void> updateDue() async {
-    final cutoff = DateTime.now().subtract(refreshInterval);
-    for (final item in subscriptions) {
+    final now = DateTime.now();
+    for (final item in List<ProfileSubscription>.of(subscriptions)) {
       if (isDisposed()) return;
-      if (item.autoRefresh && (item.lastUpdated?.isBefore(cutoff) ?? true)) {
-        await refresh(item.id, automatic: true);
-      }
+      final stamp = item.lastAttempt ?? item.lastUpdated;
+      final due = item.autoRefresh && (stamp == null || now.difference(stamp) >= item.retryAfter);
+      if (due) await refresh(item.id, automatic: true);
     }
   }
 

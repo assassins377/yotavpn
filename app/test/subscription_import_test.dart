@@ -52,7 +52,7 @@ void main() {
         if (failFetch?.call() ?? false) {
           throw const SubscriptionException('Не удалось загрузить подписку.');
         }
-        return body();
+        return SubscriptionDocument(body());
       },
     );
     addTearDown(state.dispose);
@@ -128,7 +128,9 @@ void main() {
       core: FakeCoreService(delay: Duration.zero),
       store: store,
       systemProxy: NoopSystemProxy(),
-      fetchSubscription: (_) async => '$first\nnot a link\nwireguard://$secret@wg.example.com:1#W',
+      fetchSubscription: (_) async => SubscriptionDocument(
+        '$first\nnot a link\nwireguard://$secret@wg.example.com:1#W',
+      ),
     );
     addTearDown(state.dispose);
     await state.init();
@@ -333,7 +335,7 @@ void main() {
 
   test('a second refresh of the same subscription does not start another download', () async {
     var text = first;
-    final hold = Completer<String>();
+    final hold = Completer<SubscriptionDocument>();
     var holdNext = false;
     var calls = 0;
     final state = AppState(
@@ -343,7 +345,7 @@ void main() {
       fetchSubscription: (_) {
         calls++;
         if (holdNext) return hold.future;
-        return Future<String>.value(text);
+        return Future<SubscriptionDocument>.value(SubscriptionDocument(text));
       },
     );
     addTearDown(state.dispose);
@@ -354,7 +356,7 @@ void main() {
     final firstRefresh = state.refreshSubscription(id);
     final secondRefresh = state.refreshSubscription(id);
     expect(await secondRefresh, isNull);
-    hold.complete(text);
+    hold.complete(SubscriptionDocument(text));
     await firstRefresh;
     expect(calls, 2);
     expect(state.profiles.where((profile) => profile.subscriptionId == id), hasLength(1));

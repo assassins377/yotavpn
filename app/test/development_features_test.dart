@@ -67,7 +67,7 @@ void main() {
       systemProxy: NoopSystemProxy(),
       fetchSubscription: (_) async {
         if (fail) throw const SubscriptionException('Не удалось загрузить подписку.');
-        return body;
+        return SubscriptionDocument(body);
       },
     );
     addTearDown(state.dispose);
@@ -117,7 +117,7 @@ void main() {
       core: FakeCoreService(delay: Duration.zero),
       store: store,
       systemProxy: NoopSystemProxy(),
-      fetchSubscription: (_) async => original,
+      fetchSubscription: (_) async => SubscriptionDocument(original),
     );
     addTearDown(state.dispose);
     state.addListener(() {

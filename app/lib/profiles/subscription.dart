@@ -5,34 +5,323 @@ import 'dart:typed_data';
 import 'link_parser.dart';
 import 'profile.dart';
 
+enum SubscriptionInterval {
+  off,
+  hourly,
+  every6Hours,
+  every12Hours,
+  daily,
+  every3Days,
+  provider;
+
+  static SubscriptionInterval parse(String? name) {
+    for (final value in values) {
+      if (value.name == name) return value;
+    }
+    return SubscriptionInterval.off;
+  }
+
+  String get label => switch (this) {
+    SubscriptionInterval.off => 'Выключено',
+    SubscriptionInterval.hourly => 'Каждый час',
+    SubscriptionInterval.every6Hours => 'Каждые 6 часов',
+    SubscriptionInterval.every12Hours => 'Каждые 12 часов',
+    SubscriptionInterval.daily => 'Каждые 24 часа',
+    SubscriptionInterval.every3Days => 'Каждые 3 дня',
+    SubscriptionInterval.provider => 'По рекомендации поставщика',
+  };
+
+  Duration duration(int? providerHours) {
+    switch (this) {
+      case SubscriptionInterval.off:
+        return Duration.zero;
+      case SubscriptionInterval.hourly:
+        return const Duration(hours: 1);
+      case SubscriptionInterval.every6Hours:
+        return const Duration(hours: 6);
+      case SubscriptionInterval.every12Hours:
+        return const Duration(hours: 12);
+      case SubscriptionInterval.daily:
+        return const Duration(hours: 24);
+      case SubscriptionInterval.every3Days:
+        return const Duration(days: 3);
+      case SubscriptionInterval.provider:
+        final hours = (providerHours ?? 24).clamp(1, 24 * 30).toInt();
+        return Duration(hours: hours);
+    }
+  }
+}
+
+/// Account data from the subscription response. External links are stored only.
+class SubscriptionNotice {
+  const SubscriptionNotice({
+    this.title,
+    this.uploadBytes,
+    this.downloadBytes,
+    this.totalBytes,
+    this.expireAt,
+    this.updateIntervalHours,
+    this.supportUrl,
+    this.webPageUrl,
+  });
+
+  final String? title;
+  final int? uploadBytes;
+  final int? downloadBytes;
+  final int? totalBytes;
+  final DateTime? expireAt;
+  final int? updateIntervalHours;
+  final String? supportUrl;
+  final String? webPageUrl;
+
+  int? get usedBytes {
+    if (uploadBytes == null && downloadBytes == null) return null;
+    return (uploadBytes ?? 0) + (downloadBytes ?? 0);
+  }
+
+  /// Null when the server did not send a positive limit.
+  int? get remainingBytes {
+    final total = totalBytes;
+    final used = usedBytes;
+    if (total == null || total <= 0 || used == null) return null;
+    final left = total - used;
+    return left < 0 ? 0 : left;
+  }
+}
+
+class SubscriptionDocument {
+  const SubscriptionDocument(this.body, {this.notice = const SubscriptionNotice()});
+
+  final String body;
+  final SubscriptionNotice notice;
+}
+
 class ProfileSubscription {
-  const ProfileSubscription({required this.id, required this.host, this.autoRefresh = false, this.lastUpdated});
+  ProfileSubscription({
+    required this.id,
+    required this.host,
+    bool autoRefresh = false,
+    SubscriptionInterval? refreshInterval,
+    this.lastUpdated,
+    this.lastAttempt,
+    this.consecutiveFailures = 0,
+    this.title,
+    this.uploadBytes,
+    this.downloadBytes,
+    this.totalBytes,
+    this.expireAt,
+    this.providerIntervalHours,
+    this.supportUrl,
+    this.webPageUrl,
+  }) : refreshInterval =
+           refreshInterval ?? (autoRefresh ? SubscriptionInterval.daily : SubscriptionInterval.off);
 
   final String id;
   final String host;
-  final bool autoRefresh;
+  final SubscriptionInterval refreshInterval;
   final DateTime? lastUpdated;
+  final DateTime? lastAttempt;
+  final int consecutiveFailures;
+  final String? title;
+  final int? uploadBytes;
+  final int? downloadBytes;
+  final int? totalBytes;
+  final DateTime? expireAt;
+  final int? providerIntervalHours;
+  final String? supportUrl;
+  final String? webPageUrl;
 
-  ProfileSubscription copyWith({bool? autoRefresh, DateTime? lastUpdated}) => ProfileSubscription(
-    id: id,
-    host: host,
-    autoRefresh: autoRefresh ?? this.autoRefresh,
-    lastUpdated: lastUpdated ?? this.lastUpdated,
-  );
+  bool get autoRefresh => refreshInterval != SubscriptionInterval.off;
 
-  factory ProfileSubscription.fromJson(Map<String, dynamic> json) => ProfileSubscription(
-    id: json['id'] as String,
-    host: json['host'] as String,
-    autoRefresh: json['autoRefresh'] == true,
-    lastUpdated: DateTime.tryParse(json['lastUpdated'] as String? ?? ''),
-  );
+  String get displayName {
+    final value = title?.trim();
+    return value == null || value.isEmpty ? host : value;
+  }
+
+  Duration get retryAfter {
+    final base = refreshInterval.duration(providerIntervalHours);
+    if (consecutiveFailures <= 0 || base == Duration.zero) return base;
+    var scale = 1;
+    final steps = consecutiveFailures > 5 ? 5 : consecutiveFailures;
+    for (var i = 0; i < steps; i++) {
+      scale *= 2;
+    }
+    final grown = base * scale;
+    const cap = Duration(days: 7);
+    return grown > cap ? cap : grown;
+  }
+
+  DateTime? get nextUpdateAt {
+    if (!autoRefresh) return null;
+    final stamp = lastAttempt ?? lastUpdated;
+    if (stamp == null) return null;
+    return stamp.add(retryAfter);
+  }
+
+  int? get usedBytes => SubscriptionNotice(uploadBytes: uploadBytes, downloadBytes: downloadBytes).usedBytes;
+
+  int? get remainingBytes => SubscriptionNotice(
+    uploadBytes: uploadBytes,
+    downloadBytes: downloadBytes,
+    totalBytes: totalBytes,
+  ).remainingBytes;
+
+  ProfileSubscription copyWith({
+    bool? autoRefresh,
+    SubscriptionInterval? refreshInterval,
+    DateTime? lastUpdated,
+    DateTime? lastAttempt,
+    int? consecutiveFailures,
+    SubscriptionNotice? notice,
+    bool applyNotice = false,
+  }) {
+    final interval =
+        refreshInterval ??
+        (autoRefresh == null
+            ? this.refreshInterval
+            : (autoRefresh ? SubscriptionInterval.daily : SubscriptionInterval.off));
+    return ProfileSubscription(
+      id: id,
+      host: host,
+      refreshInterval: interval,
+      lastUpdated: lastUpdated ?? this.lastUpdated,
+      lastAttempt: lastAttempt ?? this.lastAttempt,
+      consecutiveFailures: consecutiveFailures ?? this.consecutiveFailures,
+      title: applyNotice ? notice?.title : title,
+      uploadBytes: applyNotice ? notice?.uploadBytes : uploadBytes,
+      downloadBytes: applyNotice ? notice?.downloadBytes : downloadBytes,
+      totalBytes: applyNotice ? notice?.totalBytes : totalBytes,
+      expireAt: applyNotice ? notice?.expireAt : expireAt,
+      providerIntervalHours: applyNotice ? notice?.updateIntervalHours : providerIntervalHours,
+      supportUrl: applyNotice ? notice?.supportUrl : supportUrl,
+      webPageUrl: applyNotice ? notice?.webPageUrl : webPageUrl,
+    );
+  }
+
+  factory ProfileSubscription.fromJson(Map<String, dynamic> json) {
+    final named = json['refreshInterval'] as String?;
+    return ProfileSubscription(
+      id: json['id'] as String,
+      host: json['host'] as String,
+      refreshInterval: named == null
+          ? (json['autoRefresh'] == true ? SubscriptionInterval.daily : SubscriptionInterval.off)
+          : SubscriptionInterval.parse(named),
+      lastUpdated: DateTime.tryParse(json['lastUpdated'] as String? ?? ''),
+      lastAttempt: DateTime.tryParse(json['lastAttempt'] as String? ?? ''),
+      consecutiveFailures: _headerInt(json['consecutiveFailures']) ?? 0,
+      title: json['title'] as String?,
+      uploadBytes: _headerInt(json['uploadBytes']),
+      downloadBytes: _headerInt(json['downloadBytes']),
+      totalBytes: _headerInt(json['totalBytes']),
+      expireAt: DateTime.tryParse(json['expireAt'] as String? ?? ''),
+      providerIntervalHours: _hours(json['providerIntervalHours']?.toString()),
+      supportUrl: _httpsUrl(json['supportUrl'] as String?),
+      webPageUrl: _httpsUrl(json['webPageUrl'] as String?),
+    );
+  }
 
   Map<String, dynamic> toJson() => {
     'id': id,
     'host': host,
     'autoRefresh': autoRefresh,
+    'refreshInterval': refreshInterval.name,
     if (lastUpdated != null) 'lastUpdated': lastUpdated!.toUtc().toIso8601String(),
+    if (lastAttempt != null) 'lastAttempt': lastAttempt!.toUtc().toIso8601String(),
+    if (consecutiveFailures != 0) 'consecutiveFailures': consecutiveFailures,
+    if (title != null) 'title': title,
+    if (uploadBytes != null) 'uploadBytes': uploadBytes,
+    if (downloadBytes != null) 'downloadBytes': downloadBytes,
+    if (totalBytes != null) 'totalBytes': totalBytes,
+    if (expireAt != null) 'expireAt': expireAt!.toUtc().toIso8601String(),
+    if (providerIntervalHours != null) 'providerIntervalHours': providerIntervalHours,
+    if (supportUrl != null) 'supportUrl': supportUrl,
+    if (webPageUrl != null) 'webPageUrl': webPageUrl,
   };
+}
+
+int? _headerInt(Object? raw) {
+  final value = raw is int ? raw : int.tryParse('${raw ?? ''}');
+  if (value == null || value < 0) return null;
+  return value;
+}
+
+int? _hours(String? raw) {
+  final value = int.tryParse(raw?.trim() ?? '');
+  if (value == null || value < 1 || value > 24 * 30) return null;
+  return value;
+}
+
+String? _httpsUrl(String? raw) {
+  final text = raw?.trim() ?? '';
+  if (text.isEmpty || text.length > 500) return null;
+  final uri = Uri.tryParse(text);
+  if (uri == null || uri.scheme != 'https' || uri.host.isEmpty || uri.userInfo.isNotEmpty) return null;
+  return uri.toString();
+}
+
+String? _headerTitle(String? raw) {
+  if (raw == null) return null;
+  final cleaned = raw.replaceAll(RegExp(r'[\u0000-\u001F\u007F]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (cleaned.isEmpty) return null;
+  return cleaned.length > 80 ? cleaned.substring(0, 80) : cleaned;
+}
+
+DateTime? _headerExpire(int? raw) {
+  if (raw == null || raw <= 0) return null;
+  final millis = raw > 100000000000 ? raw : raw * 1000;
+  final date = DateTime.fromMillisecondsSinceEpoch(millis, isUtc: true);
+  if (date.year < 2000 || date.year > 2100) return null;
+  return date;
+}
+
+/// Reads the common subscription headers. Invalid fields are dropped.
+SubscriptionNotice parseSubscriptionHeaders(Map<String, String> headers) {
+  final folded = <String, String>{};
+  for (final entry in headers.entries) {
+    folded[entry.key.toLowerCase().trim()] = entry.value.trim();
+  }
+  final user = _userinfo(folded['subscription-userinfo']);
+  return SubscriptionNotice(
+    title: _headerTitle(folded['profile-title']),
+    uploadBytes: user.$1,
+    downloadBytes: user.$2,
+    totalBytes: user.$3,
+    expireAt: _headerExpire(user.$4),
+    updateIntervalHours: _hours(folded['profile-update-interval']),
+    supportUrl: _httpsUrl(folded['support-url']),
+    webPageUrl: _httpsUrl(folded['profile-web-page-url']),
+  );
+}
+
+(int?, int?, int?, int?) _userinfo(String? header) {
+  int? upload;
+  int? download;
+  int? total;
+  int? expire;
+  if (header == null || header.isEmpty) return (upload, download, total, expire);
+  for (final part in header.split(';')) {
+    final eq = part.indexOf('=');
+    if (eq <= 0) continue;
+    final key = part.substring(0, eq).trim().toLowerCase();
+    final value = _headerInt(part.substring(eq + 1).trim());
+    if (key == 'upload') upload = value;
+    if (key == 'download') download = value;
+    if (key == 'total') total = value;
+    if (key == 'expire') expire = value;
+  }
+  return (upload, download, total, expire);
+}
+
+String formatTraffic(int bytes) {
+  const units = ['Б', 'КиБ', 'МиБ', 'ГиБ', 'ТиБ'];
+  var value = bytes.toDouble();
+  var unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  final digits = unit == 0 || value >= 100 ? 0 : 1;
+  return '${value.toStringAsFixed(digits)} ${units[unit]}';
 }
 
 class SubscriptionException implements Exception {
@@ -55,7 +344,7 @@ const subscriptionTotalTimeout = Duration(seconds: 20);
 const maxSubscriptionRedirects = 3;
 const maxSubscriptionBytes = 2 * 1024 * 1024;
 
-Future<String> downloadSubscription(Uri uri) async {
+Future<SubscriptionDocument> downloadSubscription(Uri uri) async {
   final client = HttpClient()..connectionTimeout = subscriptionConnectTimeout;
   try {
     return await _readSubscription(client, subscriptionUri(uri.toString())).timeout(subscriptionTotalTimeout);
@@ -90,7 +379,7 @@ Future<String> readBoundedBody(Stream<List<int>> body, {int contentLength = -1})
   }
 }
 
-Future<String> _readSubscription(HttpClient client, Uri uri) async {
+Future<SubscriptionDocument> _readSubscription(HttpClient client, Uri uri) async {
   for (var redirects = 0; redirects <= maxSubscriptionRedirects; redirects++) {
     final request = await client.getUrl(uri);
     request.followRedirects = false;
@@ -106,7 +395,12 @@ Future<String> _readSubscription(HttpClient client, Uri uri) async {
     if (status != HttpStatus.ok) {
       throw SubscriptionException('Сервер подписки вернул HTTP $status.');
     }
-    return readBoundedBody(response, contentLength: response.contentLength);
+    final body = await readBoundedBody(response, contentLength: response.contentLength);
+    final headers = <String, String>{};
+    response.headers.forEach((name, values) {
+      if (values.isNotEmpty) headers[name] = values.first;
+    });
+    return SubscriptionDocument(body, notice: parseSubscriptionHeaders(headers));
   }
   throw const SubscriptionException('Слишком много перенаправлений подписки.');
 }

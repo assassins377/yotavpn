@@ -361,3 +361,16 @@ class Profile {
     return parsed;
   }
 }
+
+/// Groups profiles whose connection parameters match. Address and port alone
+/// do not. Callers must not merge rows from different subscriptions.
+List<List<Profile>> duplicateProfileGroups(List<Profile> profiles) {
+  final grouped = <String, List<Profile>>{};
+  for (final profile in profiles) {
+    (grouped[profile.connectionKey] ??= []).add(profile);
+  }
+  return [
+    for (final group in grouped.values)
+      if (group.length > 1) group,
+  ];
+}

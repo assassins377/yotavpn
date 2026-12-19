@@ -3,6 +3,7 @@ import 'package:phosphor_icons/phosphor_icons.dart' show PhosphorIconsRegular;
 import 'package:flutter/services.dart';
 
 import '../profiles/link_parser.dart';
+import '../profiles/profile.dart';
 import '../profiles/profile_store.dart';
 import '../profiles/subscription.dart';
 import 'app_state.dart';
@@ -234,43 +235,328 @@ class ProfilesScreen extends StatelessWidget {
         ),
       );
     }
-    return ListView(
-      children: [
-        for (final p in state.profiles)
-          ListTile(
-            leading: Icon(
-              p.id == state.selected?.id
-                  ? PhosphorIconsRegular.radioButton
-                  : PhosphorIconsRegular.circle,
-            ),
-            title: Text(p.name),
-            subtitle: Text(
-              [
-                '${p.protocolLabel} • ${p.displayAddress}',
-                if (p.detourId != null)
-                  'через ${state.profiles.where((o) => o.id == p.detourId).map((o) => o.name).firstOrNull ?? '?'}',
-                // Connected through another profile: this one applies after reconnecting.
-                if (state.isActive && p.id == state.activeProfile?.id)
-                  'Подключено',
-              ].join('\n'),
-            ),
-            onTap: () => _guarded(context, state.select(p.id)),
-            trailing: PopupMenuButton<String>(
-              icon: const Icon(PhosphorIconsRegular.dotsThreeVertical),
-              onSelected: (v) {
-                if (v == 'delete') _guarded(context, state.deleteProfile(p.id));
-                if (v == 'detour') _chooseDetour(context, p.id);
-              },
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 'detour', child: Text('Каскад…')),
-                PopupMenuItem(value: 'delete', child: Text('Удалить')),
-              ],
-            ),
+    return _ProfileBrowser(screen: this);
+  }
+}
+
+enum _ProfileSort { name, delay }
+
+enum _ProfileGrouping { subscription, custom, flat }
+
+class _ProfileBrowser extends StatefulWidget {
+  const _ProfileBrowser({required this.screen});
+
+  final ProfilesScreen screen;
+
+  @override
+  State<_ProfileBrowser> createState() => _ProfileBrowserState();
+}
+
+class _ProfileBrowserState extends State<_ProfileBrowser> {
+  final _search = TextEditingController();
+  ProfileType? _protocol;
+  _ProfileSort _sort = _ProfileSort.name;
+  _ProfileGrouping _grouping = _ProfileGrouping.subscription;
+  var _bulk = false;
+  final _picked = <String>{};
+
+  AppState get state => widget.screen.state;
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  List<Profile> _visible() {
+    final query = _search.text.trim().toLowerCase();
+    final list = state.profiles.where((profile) {
+      if (query.isNotEmpty && !profile.name.toLowerCase().contains(query)) return false;
+      if (_protocol != null && profile.type != _protocol) return false;
+      return true;
+    }).toList();
+    list.sort(_compare);
+    return list;
+  }
+
+  int _compare(Profile a, Profile b) {
+    if (a.favorite != b.favorite) return a.favorite ? -1 : 1;
+    if (_sort == _ProfileSort.delay) {
+      final byDelay = (a.delayMs ?? 1 << 30).compareTo(b.delayMs ?? 1 << 30);
+      if (byDelay != 0) return byDelay;
+    }
+    return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+  }
+
+  String _subscriptionName(String? id) {
+    if (id == null) return 'Без подписки';
+    for (final source in state.subscriptions) {
+      if (source.id == id) return source.displayName;
+    }
+    return 'Подписка';
+  }
+
+  Map<String, List<Profile>> _groups(List<Profile> profiles) {
+    final groups = <String, List<Profile>>{};
+    for (final profile in profiles) {
+      final key = switch (_grouping) {
+        _ProfileGrouping.subscription => _subscriptionName(profile.subscriptionId),
+        _ProfileGrouping.custom => profile.customGroup.isEmpty ? 'Без группы' : profile.customGroup,
+        _ProfileGrouping.flat => '',
+      };
+      (groups[key] ??= []).add(profile);
+    }
+    return groups;
+  }
+
+  Future<void> _edit(Profile profile) async {
+    final name = TextEditingController(text: profile.name);
+    final group = TextEditingController(text: profile.customGroup);
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Профиль'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(controller: name, decoration: const InputDecoration(labelText: 'Название')),
+            TextField(controller: group, decoration: const InputDecoration(labelText: 'Своя группа')),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Отмена')),
+          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Сохранить')),
+        ],
+      ),
+    );
+    final nextName = name.text.trim();
+    final nextGroup = group.text.trim();
+    name.dispose();
+    group.dispose();
+    if (saved != true || !mounted) return;
+    await widget.screen._guarded(
+      context,
+      state.updateProfile(profile.id, name: nextName.isEmpty ? profile.name : nextName, customGroup: nextGroup),
+    );
+  }
+
+  Future<void> _deletePicked() async {
+    final count = _picked.length;
+    if (count == 0) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text('Удалить выбранные профили: $count?'),
+        content: const Text('Это действие нельзя отменить.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Отмена')),
+          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Удалить')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final ids = _picked.toList();
+    await widget.screen._guarded(context, state.deleteProfiles(ids));
+    if (mounted) setState(_picked.clear);
+  }
+
+  Future<void> _duplicates() async {
+    final groups = duplicateProfileGroups(state.profiles);
+    await showDialog<void>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text(groups.isEmpty ? 'Дубликатов нет' : 'Похожие профили: ${groups.length}'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              const Text(
+                'Совпадают параметры подключения, а не только адрес и порт. '
+                'Профили разных подписок не объединяются: иначе обновление одной сотрёт другую.',
+              ),
+              for (final group in groups)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Text(group.map((profile) => '${profile.name} (${_subscriptionName(profile.subscriptionId)})').join('\n')),
+                ),
+            ],
           ),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Закрыть'))],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final profiles = _visible();
+    final groups = _groups(profiles);
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 0),
+          child: Column(
+            children: [
+              TextField(
+                controller: _search,
+                decoration: const InputDecoration(
+                  isDense: true,
+                  hintText: 'Поиск по названию',
+                  prefixIcon: Icon(PhosphorIconsRegular.magnifyingGlass),
+                ),
+                onChanged: (_) => setState(() {}),
+              ),
+              Wrap(
+                spacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  DropdownButton<ProfileType?>(
+                    value: _protocol,
+                    items: [
+                      const DropdownMenuItem(value: null, child: Text('Все протоколы')),
+                      for (final type in ProfileType.values)
+                        DropdownMenuItem(value: type, child: Text(_protocolName(type))),
+                    ],
+                    onChanged: (value) => setState(() => _protocol = value),
+                  ),
+                  DropdownButton<_ProfileSort>(
+                    value: _sort,
+                    items: const [
+                      DropdownMenuItem(value: _ProfileSort.name, child: Text('По названию')),
+                      DropdownMenuItem(value: _ProfileSort.delay, child: Text('По задержке')),
+                    ],
+                    onChanged: (value) {
+                      if (value == null) return;
+                      setState(() => _sort = value);
+                    },
+                  ),
+                  DropdownButton<_ProfileGrouping>(
+                    value: _grouping,
+                    items: const [
+                      DropdownMenuItem(value: _ProfileGrouping.subscription, child: Text('По подпискам')),
+                      DropdownMenuItem(value: _ProfileGrouping.custom, child: Text('Свои группы')),
+                      DropdownMenuItem(value: _ProfileGrouping.flat, child: Text('Списком')),
+                    ],
+                    onChanged: (value) {
+                      if (value == null) return;
+                      setState(() => _grouping = value);
+                    },
+                  ),
+                  TextButton(onPressed: _duplicates, child: const Text('Дубликаты')),
+                  TextButton(
+                    onPressed: () => setState(() {
+                      _bulk = !_bulk;
+                      if (!_bulk) _picked.clear();
+                    }),
+                    child: Text(_bulk ? 'Готово' : 'Выбрать'),
+                  ),
+                  if (_bulk)
+                    TextButton(onPressed: _picked.isEmpty ? null : _deletePicked, child: const Text('Удалить выбранные')),
+                ],
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: profiles.isEmpty
+              ? const Center(child: Text('Ничего не найдено.'))
+              : ListView(
+                  children: [
+                    for (final entry in groups.entries) ...[
+                      if (entry.key.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                          child: Text(entry.key),
+                        ),
+                      for (final profile in entry.value) _tile(profile),
+                    ],
+                  ],
+                ),
+        ),
       ],
     );
   }
+
+  Widget _tile(Profile profile) {
+    final picked = _picked.contains(profile.id);
+    return ListTile(
+      leading: _bulk
+          ? Checkbox(
+              value: picked,
+              onChanged: (value) => setState(() {
+                if (value ?? false) {
+                  _picked.add(profile.id);
+                } else {
+                  _picked.remove(profile.id);
+                }
+              }),
+            )
+          : Icon(
+              profile.id == state.selected?.id ? PhosphorIconsRegular.radioButton : PhosphorIconsRegular.circle,
+            ),
+      title: Text(profile.name),
+      subtitle: Text(
+        [
+          '${profile.protocolLabel} • ${profile.displayAddress}',
+          if (profile.delayMs != null) '${profile.delayMs} мс',
+          if (profile.detourId != null)
+            'через ${state.profiles.where((other) => other.id == profile.detourId).map((other) => other.name).firstOrNull ?? '?'}',
+          if (state.isActive && profile.id == state.activeProfile?.id) 'Подключено',
+        ].join('\n'),
+      ),
+      onTap: () {
+        if (_bulk) {
+          setState(() => picked ? _picked.remove(profile.id) : _picked.add(profile.id));
+          return;
+        }
+        widget.screen._guarded(context, state.select(profile.id));
+      },
+      trailing: _bulk
+          ? null
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  tooltip: profile.favorite ? 'Убрать из избранного' : 'В избранное',
+                  onPressed: () => widget.screen._guarded(
+                    context,
+                    state.updateProfile(profile.id, favorite: !profile.favorite),
+                  ),
+                  icon: Icon(
+                    PhosphorIconsRegular.star,
+                    color: profile.favorite ? Theme.of(context).colorScheme.primary : null,
+                  ),
+                ),
+                PopupMenuButton<String>(
+                  icon: const Icon(PhosphorIconsRegular.dotsThreeVertical),
+                  onSelected: (value) {
+                    if (value == 'edit') _edit(profile);
+                    if (value == 'copy') widget.screen._guarded(context, state.copyProfile(profile.id));
+                    if (value == 'detour') widget.screen._chooseDetour(context, profile.id);
+                    if (value == 'delete') widget.screen._guarded(context, state.deleteProfile(profile.id));
+                  },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: 'edit', child: Text('Изменить')),
+                    PopupMenuItem(value: 'copy', child: Text('Копировать')),
+                    PopupMenuItem(value: 'detour', child: Text('Каскад…')),
+                    PopupMenuItem(value: 'delete', child: Text('Удалить')),
+                  ],
+                ),
+              ],
+            ),
+    );
+  }
 }
+
+String _protocolName(ProfileType type) => switch (type) {
+  ProfileType.vless => 'VLESS',
+  ProfileType.hysteria2 => 'Hysteria2',
+  ProfileType.tuic => 'TUIC',
+  ProfileType.shadowsocks => 'Shadowsocks',
+  ProfileType.trojan => 'Trojan',
+  ProfileType.vmess => 'VMess',
+};
 
 /// Shown when stored profiles could not be read: nothing can be changed until
 /// a retry succeeds.

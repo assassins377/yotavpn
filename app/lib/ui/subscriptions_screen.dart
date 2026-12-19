@@ -177,7 +177,7 @@ class SubscriptionsScreen extends StatelessWidget {
                       child: Column(
                         children: [
                           ListTile(
-                            title: Text(source.host),
+                            title: Text(source.displayName),
                             subtitle: Text(_status(context, source)),
                             trailing: Row(
                               mainAxisSize: MainAxisSize.min,
@@ -199,18 +199,31 @@ class SubscriptionsScreen extends StatelessWidget {
                               ],
                             ),
                           ),
-                          SwitchListTile(
-                            title: const Text('Автообновление'),
-                            subtitle: const Text(
-                              'Раз в сутки, пока приложение запущено',
-                            ),
-                            value: source.autoRefresh,
-                            onChanged: (enabled) => _run(
-                              context,
-                              () => state.setSubscriptionAutoRefresh(
-                                source.id,
-                                enabled,
-                              ),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                DropdownButton<SubscriptionInterval>(
+                                  isExpanded: true,
+                                  value: source.refreshInterval,
+                                  items: [
+                                    for (final interval in SubscriptionInterval.values)
+                                      DropdownMenuItem(value: interval, child: Text(interval.label)),
+                                  ],
+                                  onChanged: (interval) {
+                                    if (interval == null) return;
+                                    _run(context, () => state.setSubscriptionInterval(source.id, interval));
+                                  },
+                                ),
+                                const Text(
+                                  'Проверка раз в 15 минут и только пока приложение открыто. '
+                                  'Закрытое окно на Android, Windows и Linux подписку не обновляет. '
+                                  'После ошибки следующая попытка ждёт дольше.',
+                                ),
+                                const SizedBox(height: 8),
+                                ..._details(context, source),
+                              ],
                             ),
                           ),
                         ],
@@ -227,13 +240,38 @@ class SubscriptionsScreen extends StatelessWidget {
     },
   );
 
+  List<Widget> _details(BuildContext context, ProfileSubscription source) {
+    final servers = state.profiles.where((profile) => profile.subscriptionId == source.id).length;
+    final next = source.nextUpdateAt?.toLocal();
+    final lines = <String>[
+      'Серверов: $servers',
+      if (source.usedBytes != null) 'Использовано: ${formatTraffic(source.usedBytes!)}',
+      if (source.totalBytes == 0) 'Лимит: без ограничения',
+      if (source.totalBytes != null && source.totalBytes! > 0) 'Лимит: ${formatTraffic(source.totalBytes!)}',
+      if (source.remainingBytes != null) 'Осталось: ${formatTraffic(source.remainingBytes!)}',
+      if (source.expireAt != null) 'Действует до ${_when(context, source.expireAt!.toLocal())}',
+      if (!source.autoRefresh) 'Следующее обновление: выключено',
+      if (source.autoRefresh && next != null) 'Следующее обновление: ${_when(context, next)}',
+      if (source.autoRefresh && next == null) 'Следующее обновление: при ближайшей проверке',
+    ];
+    return [
+      for (final line in lines) Text(line),
+      if (source.supportUrl != null) SelectableText('Поддержка: ${source.supportUrl}'),
+      if (source.webPageUrl != null) SelectableText('Страница: ${source.webPageUrl}'),
+    ];
+  }
+
+  String _when(BuildContext context, DateTime value) {
+    final localization = MaterialLocalizations.of(context);
+    return '${localization.formatShortDate(value)} ${localization.formatTimeOfDay(TimeOfDay.fromDateTime(value))}';
+  }
+
   String _status(BuildContext context, ProfileSubscription source) {
     if (state.updatingSubscriptions.contains(source.id)) return 'Обновление…';
     final error = state.subscriptionErrors[source.id];
     if (error != null) return error;
     final updated = source.lastUpdated?.toLocal();
     if (updated == null) return 'Ожидает первого обновления';
-    final localization = MaterialLocalizations.of(context);
-    return 'Обновлено ${localization.formatShortDate(updated)} · ${localization.formatTimeOfDay(TimeOfDay.fromDateTime(updated))}';
+    return 'Обновлено ${_when(context, updated)}';
   }
 }

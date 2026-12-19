@@ -40,7 +40,7 @@ class AppState extends ChangeNotifier {
     SystemProxy? systemProxy,
     bool? isAndroid,
     this.diagnosticsEnabled = false,
-    Future<String> Function(Uri)? fetchSubscription,
+    Future<SubscriptionDocument> Function(Uri)? fetchSubscription,
     Future<int> Function(CoreDiagnostics)? measureConnection,
     WorkLog? workLog,
   }) : _fetchSubscription = fetchSubscription ?? downloadSubscription,
@@ -124,7 +124,7 @@ class AppState extends ChangeNotifier {
   final bool isAndroid;
   final ProfileStore store;
   final SystemProxy systemProxy;
-  final Future<String> Function(Uri) _fetchSubscription;
+  final Future<SubscriptionDocument> Function(Uri) _fetchSubscription;
 
   final _signals = _ConnectionSignals();
   late final LogsController _logs;
@@ -446,12 +446,15 @@ class AppState extends ChangeNotifier {
   Future<String> addSubscription(String text) => _subscriptions.add(text);
   Future<void> setSubscriptionAutoRefresh(String id, bool enabled) =>
       _subscriptions.setAutoRefresh(id, enabled);
+  Future<void> setSubscriptionInterval(String id, SubscriptionInterval interval) =>
+      _subscriptions.setRefreshInterval(id, interval);
   Future<SubscriptionImport?> refreshSubscription(String id) => _subscriptions.refresh(id);
   SubscriptionImport? pendingSubscription(String id) => _subscriptions.pendingFor(id);
   SubscriptionImport? lastSubscriptionImport(String id) => _subscriptions.lastImportFor(id);
   Future<void> applyPendingSubscription(String id) => _subscriptions.applyPending(id);
   void discardPendingSubscription(String id) => _subscriptions.discardPending(id);
   Future<void> deleteSubscription(String id) => _subscriptions.delete(id);
+  Future<void> refreshDueSubscriptions() => _subscriptions.updateDue();
 
   Future<void> updateSettings(
     AppSettings Function(AppSettings current) update,
