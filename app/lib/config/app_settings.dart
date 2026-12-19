@@ -1,3 +1,8 @@
+import 'platform_rules.dart';
+import 'route_rule.dart';
+
+export 'platform_rules.dart';
+
 enum ThemePreference {
   system,
   light,
@@ -40,19 +45,6 @@ enum AndroidSplit {
   };
 }
 
-/// This process must stay inside the tunnel: its sockets are protected, and
-/// excluding it sends the TUN stack's own replies around the VPN.
-const yotaVpnAndroidPackage = 'io.yotavpn.yotavpn';
-
-final _androidPackage = RegExp(
-  r'^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$',
-);
-
-bool isAndroidPackageName(String name) =>
-    name != yotaVpnAndroidPackage &&
-    name.length <= 200 &&
-    _androidPackage.hasMatch(name);
-
 class AppSettings {
   const AppSettings({
     this.mode = ConnectionMode.tun,
@@ -73,6 +65,10 @@ class AppSettings {
     this.smartSubscriptionId,
     this.smartGroup = '',
     this.probeParallelism = 3,
+    this.routeMode = RouteMode.legacy,
+    this.customDefault = RouteAction.vpn,
+    this.rules = const [],
+    this.categories = const [],
   });
 
   /// IPv6 inside the tunnel. Off by default: IPv4-only TUN and DNS (`ipv4_only`)
@@ -120,6 +116,26 @@ class AppSettings {
   /// How many profiles a check may dial at once. The default is 3.
   final int probeParallelism;
 
+  /// [RouteMode.legacy] reproduces the routing used before split tunneling.
+  final RouteMode routeMode;
+
+  /// Default action when [routeMode] is [RouteMode.custom].
+  final RouteAction customDefault;
+
+  /// User rules. Ignored by the generator while [routeMode] is legacy or all.
+  final List<RouteRule> rules;
+
+  /// Optional sing-geosite categories. Russian sites stay on [ruDirect].
+  final List<CategoryChoice> categories;
+
+  bool get needsPreparedRuleSets {
+    if (routeMode == RouteMode.all) return false;
+    if (routeMode == RouteMode.legacy) return ruDirect;
+    return ruDirect ||
+        categories.any((choice) => choice.enabled) ||
+        rules.any((rule) => rule.enabled && rule.condition == RouteCondition.ruleSet);
+  }
+
   /// Packages that actually change the tunnel. The all-apps mode and an empty list do not.
   List<String> get effectiveAndroidPackages => androidSplit == AndroidSplit.all
       ? const []
@@ -142,7 +158,11 @@ class AppSettings {
               directAppPaths.indexed.every(
                 (item) => item.$2 == o.directAppPaths[item.$1],
               ))) &&
-      _samePackages(effectiveAndroidPackages, o.effectiveAndroidPackages);
+      _samePackages(effectiveAndroidPackages, o.effectiveAndroidPackages) &&
+      routeMode == o.routeMode &&
+      customDefault == o.customDefault &&
+      _sameRules(rules, o.rules) &&
+      _sameCategories(categories, o.categories);
 
   /// Android always routes through the VpnService TUN: a local proxy (system
   /// proxy mode) would leave other apps' traffic outside any tunnel, so a
@@ -171,6 +191,10 @@ class AppSettings {
     bool clearSmartSubscription = false,
     String? smartGroup,
     int? probeParallelism,
+    RouteMode? routeMode,
+    RouteAction? customDefault,
+    List<RouteRule>? rules,
+    List<CategoryChoice>? categories,
   }) => AppSettings(
     enableIpv6: enableIpv6 ?? this.enableIpv6,
     blockQuic: blockQuic ?? this.blockQuic,
@@ -194,6 +218,10 @@ class AppSettings {
     smartSubscriptionId: clearSmartSubscription ? null : smartSubscriptionId ?? this.smartSubscriptionId,
     smartGroup: smartGroup ?? this.smartGroup,
     probeParallelism: (probeParallelism ?? this.probeParallelism).clamp(1, 8),
+    routeMode: routeMode ?? this.routeMode,
+    customDefault: customDefault ?? this.customDefault,
+    rules: rules == null ? this.rules : List.unmodifiable(rules),
+    categories: categories == null ? this.categories : List.unmodifiable(categories),
   );
 
   Map<String, dynamic> toJson() => {
@@ -215,11 +243,17 @@ class AppSettings {
     if (smartSubscriptionId != null) 'smartSubscriptionId': smartSubscriptionId,
     if (smartGroup.isNotEmpty) 'smartGroup': smartGroup,
     if (probeParallelism != 3) 'probeParallelism': probeParallelism,
+    'routeMode': routeMode.name,
+    if (customDefault != RouteAction.vpn) 'customDefault': customDefault.name,
+    if (rules.isNotEmpty) 'rules': [for (final rule in rules) rule.toJson()],
+    if (categories.isNotEmpty) 'categories': [for (final choice in categories) choice.toJson()],
   };
 
-  factory AppSettings.fromJson(Map<String, dynamic> j) => AppSettings(
+  factory AppSettings.fromJson(Map<String, dynamic> j) {
+    final routing = migrateRouting(j);
+    return AppSettings(
     mode: ConnectionMode.values.asNameMap()[j['mode']] ?? ConnectionMode.tun,
-    ruDirect: j['ruDirect'] as bool? ?? false,
+    ruDirect: routing.ruDirect,
     dohServer: j['dohServer'] as String? ?? '1.1.1.1',
     logLevel: j['logLevel'] as String? ?? 'info',
     proxyPort: j['proxyPort'] as int? ?? 2080,
@@ -256,12 +290,47 @@ class AppSettings {
       final int value when value >= 1 && value <= 8 => value,
       _ => 3,
     },
-  );
+    routeMode: routing.mode,
+    customDefault: routing.customDefault,
+    rules: routing.rules,
+    categories: routing.categories,
+    );
+  }
 
   static int _nonNegative(Object? v) => v is num && v > 0 ? v.toInt() : 0;
 
   static bool _samePackages(List<String> a, List<String> b) =>
       a.length == b.length && a.indexed.every((item) => item.$2 == b[item.$1]);
+
+  static bool _sameRules(List<RouteRule> a, List<RouteRule> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      final left = a[i];
+      final right = b[i];
+      if (left.id != right.id ||
+          left.name != right.name ||
+          left.enabled != right.enabled ||
+          left.condition != right.condition ||
+          left.action != right.action ||
+          left.priority != right.priority ||
+          left.description != right.description ||
+          left.values.length != right.values.length) {
+        return false;
+      }
+      for (var v = 0; v < left.values.length; v++) {
+        if (left.values[v] != right.values[v]) return false;
+      }
+    }
+    return true;
+  }
+
+  static bool _sameCategories(List<CategoryChoice> a, List<CategoryChoice> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].id != b[i].id || a[i].enabled != b[i].enabled || a[i].action != b[i].action) return false;
+    }
+    return true;
+  }
 
   static List<String> _androidPackages(Iterable<String> packages) {
     final seen = <String>{};
@@ -275,11 +344,4 @@ class AppSettings {
   }
 }
 
-/// Accept local or UNC Windows executable paths. Reject relative paths and
-/// wildcard input so a saved rule always identifies one executable.
-bool isWindowsExecutablePath(String path) {
-  final absolute = RegExp(r'^(?:[A-Za-z]:\\|\\\\[^\\]+\\[^\\]+\\)');
-  return absolute.hasMatch(path) &&
-      path.toLowerCase().endsWith('.exe') &&
-      !RegExp(r'[<>|?*"\x00-\x1f]').hasMatch(path);
-}
+
