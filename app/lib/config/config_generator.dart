@@ -67,6 +67,11 @@ class ConfigGenerator {
       {'action': 'sniff'},
       {'protocol': 'dns', 'action': 'hijack-dns'},
       {'port': 53, 'action': 'hijack-dns'},
+      // VpnService routes only a family that has a TUN address. Without an
+      // IPv6 address, Android sends IPv6 around the tunnel. Desktop
+      // strict_route already blackholes the missing family, so the address
+      // and this drop stay Android-only. DNS stays ipv4_only below.
+      if (android && !settings.enableIpv6) {'ip_version': 6, 'action': 'reject'},
       if (windows &&
           !android &&
           settings.mode == ConnectionMode.tun &&
@@ -171,7 +176,7 @@ class ConfigGenerator {
           'tag': 'tun-in',
           'address': [
             '172.19.0.1/30',
-            if (s.enableIpv6) 'fdfe:dcba:9876::1/126',
+            if (s.enableIpv6 || android) 'fdfe:dcba:9876::1/126',
           ],
           // 1500 on Android: a 9000 TUN MTU makes QUIC-based outbounds (Hysteria2)
           // produce oversized datagrams that get fragmented on cellular links.

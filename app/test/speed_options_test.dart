@@ -24,17 +24,28 @@ void main() {
   const desktop = ConfigGenerator();
 
   group('IPv6', () {
-    test('default is IPv4-only: one TUN address, dns strategy ipv4_only', () {
+    test('default keeps IPv4 DNS; Android still captures IPv6 and drops it', () {
       const s = AppSettings();
       expect(s.enableIpv6, isFalse);
       final c = android.generate(hy2, s);
-      expect(tun(c)['address'], ['172.19.0.1/30']);
+      expect(tun(c)['address'], ['172.19.0.1/30', 'fdfe:dcba:9876::1/126']);
       expect(c['dns']['strategy'], 'ipv4_only');
+      final routeRules = rules(c);
+      final drop = routeRules.indexWhere((rule) => rule['ip_version'] == 6);
+      final hijack = routeRules.lastIndexWhere((rule) => rule['action'] == 'hijack-dns');
+      final private = routeRules.indexWhere((rule) => rule['ip_is_private'] == true);
+      expect(routeRules[drop], {'ip_version': 6, 'action': 'reject'});
+      expect(hijack, lessThan(drop));
+      expect(drop, lessThan(private));
+      final desk = desktop.generate(hy2, s);
+      expect(tun(desk)['address'], ['172.19.0.1/30']);
+      expect(rules(desk).any((rule) => rule['ip_version'] == 6), isFalse);
     });
-    test('enabled: dual-stack TUN, no dns strategy', () {
+    test('enabled: dual-stack TUN, no dns strategy, IPv6 is not rejected', () {
       final c = android.generate(hy2, const AppSettings(enableIpv6: true));
       expect(tun(c)['address'], ['172.19.0.1/30', 'fdfe:dcba:9876::1/126']);
       expect((c['dns'] as Map).containsKey('strategy'), isFalse);
+      expect(rules(c).any((rule) => rule['ip_version'] == 6), isFalse);
     });
   });
 

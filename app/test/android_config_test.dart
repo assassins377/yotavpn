@@ -34,11 +34,12 @@ void main() {
     expect(rules.any((r) => r['port'] == 53 && r['action'] == 'hijack-dns'), isTrue);
     final sniff = rules.indexWhere((r) => r['action'] == 'sniff');
     final hijack = rules.indexWhere((r) => r['action'] == 'hijack-dns');
+    final dropV6 = rules.indexWhere((r) => r['ip_version'] == 6 && r['action'] == 'reject');
     final private = rules.indexWhere((r) => r['ip_is_private'] == true);
     expect(
-      sniff < hijack && hijack < private,
+      sniff < hijack && hijack < dropV6 && dropV6 < private,
       isTrue,
-      reason: 'DNS to 172.19.0.2 must be hijacked before private->direct',
+      reason: 'DNS is hijacked first; disabled IPv6 is dropped before private->direct',
     );
     final servers = (c['dns']['servers'] as List).cast<Map>();
     final remote = servers.firstWhere((s) => s['tag'] == 'dns-remote');
