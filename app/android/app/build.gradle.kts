@@ -7,8 +7,9 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
-// Optional owner keystore. Absent in CI and in the repository, so those
-// builds stay on the debug key. Never commit key.properties or the keystore.
+// Optional owner keystore. Never commit key.properties or the keystore.
+// A stable release fails without it. A preview build may use the debug key
+// only when YOTAVPN_PREVIEW=true or -Pyotavpn.preview=true is set explicitly.
 val keystorePropertiesFile = rootProject.file("key.properties")
 val keystoreProperties = Properties()
 val hasReleaseKeystore = keystorePropertiesFile.isFile
@@ -23,6 +24,8 @@ fun keystoreProperty(name: String): String {
 }
 
 val coreAar = file("libs/yotacore.aar")
+val previewRequested = providers.gradleProperty("yotavpn.preview").orNull == "true" ||
+    System.getenv("YOTAVPN_PREVIEW") == "true"
 
 android {
     namespace = "io.yotavpn.yotavpn"
@@ -78,8 +81,10 @@ android {
         release {
             signingConfig = if (hasReleaseKeystore) {
                 signingConfigs.getByName("release")
-            } else {
+            } else if (previewRequested) {
                 signingConfigs.getByName("debug")
+            } else {
+                null
             }
             isMinifyEnabled = true
             isShrinkResources = true
@@ -97,6 +102,18 @@ kotlin {
 dependencies {
     if (coreAar.exists()) implementation(files(coreAar))
     testImplementation("junit:junit:4.13.2")
+}
+
+tasks.configureEach {
+    if (name == "assembleRelease" || name == "bundleRelease") {
+        doFirst {
+            if (!hasReleaseKeystore && !previewRequested) {
+                throw GradleException(
+                    "Stable release is not signed with the debug key. Add key.properties, or set YOTAVPN_PREVIEW=true for an explicitly marked preview.",
+                )
+            }
+        }
+    }
 }
 
 flutter {
