@@ -11,6 +11,7 @@
 //	char* YotaPollLogs(void)            // buffered "level\tmessage\n" lines, may be ""
 //	char* YotaVersion(void)             // pinned sing-box version
 //	char* YotaCheck(const char* config) // NULL if config is valid
+//	char* YotaCheckRuleSet(const char* data, int length) // NULL if the .srs parses
 //	void  YotaFree(char* p)
 //
 // Logs are polled instead of pushed so Dart never gets called back on a
@@ -100,6 +101,15 @@ func YotaVersion() *C.char {
 //export YotaCheck
 func YotaCheck(config *C.char) *C.char {
 	return errString(yotacore.Check(C.GoString(config)))
+}
+
+//export YotaCheckRuleSet
+func YotaCheckRuleSet(data *C.char, length C.int) *C.char {
+	if data == nil || length <= 0 {
+		return C.CString("empty rule-set")
+	}
+	buf := C.GoBytes(unsafe.Pointer(data), length)
+	return errString(yotacore.CheckRuleSet(buf))
 }
 
 //export YotaFree

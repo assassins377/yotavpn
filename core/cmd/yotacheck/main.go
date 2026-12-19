@@ -19,9 +19,23 @@ func main() {
 	path := flag.String("c", "config.json", "path to sing-box config")
 	checkOnly := flag.Bool("check", false, "validate config and exit")
 	version := flag.Bool("version", false, "print sing-box version")
+	ruleSet := flag.String("ruleset", "", "validate a sing-box .srs file and print a summary")
 	flag.Parse()
 	if *version {
 		fmt.Println("sing-box", yotacore.SingBoxVersion)
+		return
+	}
+	if *ruleSet != "" {
+		data, err := os.ReadFile(*ruleSet)
+		if err != nil {
+			fatal(err)
+		}
+		info, err := yotacore.InspectRuleSet(data)
+		if err != nil {
+			fatal(err)
+		}
+		fmt.Printf("ok bytes=%d decoded=%d version=%d rules=%d domains=%d suffixes=%d keywords=%d ip=%d samples=%q\n",
+			len(data), info.Decoded, info.Version, info.Rules, info.Domains, info.Suffixes, info.Keywords, info.IPs, info.Samples)
 		return
 	}
 	data, err := os.ReadFile(*path)
