@@ -1,6 +1,6 @@
 # Аудит YotaVPN
 
-Дата: 2026-12-19. Объект: `origin/main` на коммите `848c2c7` (`Release YotaVPN v0.1.20`, версия `0.1.20+21` в `app/pubspec.yaml:19`). Рабочий код приложения в этом проходе не менялся.
+Дата: 2026-12-19. Объект исходного аудита: `origin/main` на коммите `848c2c7` (`Release YotaVPN v0.1.20`, версия `0.1.20+21` в `app/pubspec.yaml:19`). На `feature/xhttp-integration` ссылка XHTTP уже принимается как эксперимент. Строки ниже про отказ XHTTP описывают `848c2c7` и `docs/audit`. Текущее поведение этой ветки — в `XHTTP_AUDIT.md`.
 
 Отдельно отмечена неслитая ветка `xhttp` (`ddac53b` поверх того же `848c2c7`). Её нет в опубликованном релизе.
 
@@ -59,7 +59,7 @@ Xray-core в дереве `main` не подключён. `README.md:265-267` п
 - Hysteria 1 (`hysteria`, `hy`) отклоняется отдельным текстом.
 - Остальные схемы из широкого шаблона строки 32 (`ssr`, `anytls`, `wireguard`, `socks`, `mieru`, `naive+https`) попадают в общую ошибку «пока не поддерживается».
 
-На `main` `type=xhttp` и `splithttp` дают текст про Xray-core (`link_parser.dart:221`, ветка `case 'xhttp'` около строки 251). Тесты: `app/test/link_parser_test.dart:86`, `app/test/real_world_links_test.dart:118`.
+На `848c2c7` и на `docs/audit` `type=xhttp` и `splithttp` дают отказ. На `feature/xhttp-integration` те же схемы принимаются как эксперимент, а HTTP/3, vision, `stream-one` без TLS, раздельные адреса и неизвестный `extra` отвергаются текстом парсера. Тесты: `app/test/link_parser_test.dart`, `app/test/real_world_links_test.dart`.
 
 Уже отвергаются, с причиной на русском: `pinSHA256`, VLESS `encryption` кроме `none`, mKCP, QUIC-транспорт, TCP с HTTP-обфускацией (`README.md:269`, разбор в `link_parser.dart`).
 
