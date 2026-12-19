@@ -22,6 +22,8 @@ import 'package:yotavpn/ui/profiles_screen.dart';
 class _Core extends CoreServiceBase {
   final started = <String>[];
   var succeed = 100;
+  bool Function(String configJson)? reject;
+  Completer<void>? startGate;
 
   @override
   int? diagnosticsPort = 9;
@@ -30,7 +32,9 @@ class _Core extends CoreServiceBase {
   Future<void> start(String configJson) async {
     started.add(configJson);
     setStatus(CoreStatus.starting);
-    if (succeed <= 0) {
+    final gate = startGate;
+    if (gate != null) await gate.future;
+    if ((reject?.call(configJson) ?? false) || succeed <= 0) {
       setStatus(CoreStatus.error);
       throw StateError('down');
     }
@@ -262,20 +266,27 @@ void main() {
     late _Core core;
     Completer<int>? gate;
 
-    Future<AppState> open(List<Profile> profiles, {SmartConnectMode mode = SmartConnectMode.manual, _StatsStore? store}) async {
+    Future<AppState> open(
+      List<Profile> profiles, {
+      SmartConnectMode mode = SmartConnectMode.manual,
+      _StatsStore? store,
+      DateTime Function()? clock,
+      bool Function(String configJson)? reject,
+    }) async {
       online = true;
       calls = 0;
       inFlight = 0;
       maxInFlight = 0;
       gate = null;
-      core = _Core();
+      core = _Core()..reject = reject;
       final state = AppState(
         core: core,
         store: store ?? ProfileStore(secrets: MemorySecretStore()),
         systemProxy: NoopSystemProxy(),
         diagnosticsEnabled: true,
         hasInternet: () async => online,
-        clock: () => now,
+        clock: clock ?? () => now,
+        measureConnection: (_) async => 30,
         measureTag: (CoreDiagnostics diagnostics, String tag) {
           calls++;
           inFlight++;
@@ -307,7 +318,9 @@ void main() {
       expect(state.checkState(state.profiles.single), ProfileCheckState.available);
       expect(state.profiles.single.delayMs, 40);
       final config = jsonDecode(core.started.single) as Map<String, dynamic>;
-      expect(config['inbounds'], isNot(contains(containsPair('type', 'tun'))));
+      expect(config.containsKey('inbounds'), isFalse);
+      expect(jsonEncode(config), isNot(contains('47821')));
+      expect(jsonEncode(config), isNot(contains('0.0.0.0')));
       expect((config['route'] as Map)['final'], 'direct');
       expect(jsonEncode(config['outbounds']), contains('alpha.example.com'));
       final saved = (await SharedPreferences.getInstance()).getString('profile-stats.v1')!;
@@ -464,12 +477,15 @@ void main() {
       core.setStatus(CoreStatus.error);
       await tester.pump();
       expect(state.reconnecting, isTrue);
+      for (var step = 0; step < 3; step++) {
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+      }
+      expect(state.recoveryExhausted, isFalse);
+      expect(core.started.any((config) => config.contains('d.example.com')), isFalse);
       await tester.pump(const Duration(seconds: 2));
       await tester.pump();
-      await tester.pump(const Duration(seconds: 2));
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 2));
-      await tester.pump();
+      expect(core.started.any((config) => config.contains('d.example.com')), isTrue);
       expect(state.reconnecting, isFalse);
       expect(state.recoveryExhausted, isTrue);
       expect(state.failoverReason, contains('не переведено на прямое'));
@@ -500,19 +516,23 @@ void main() {
       expect(state.profiles.firstWhere((profile) => profile.id == 'a').consecutiveErrors, 0);
     });
 
-    testWidgets('one dead control page restarts the same server and then stops restarting it', (tester) async {
+    testWidgets('a dead control page does not replace a running server', (tester) async {
       final profiles = [
         _profile('A', id: 'a', group: 'eu', delayMs: 30, checkedAt: now),
         _profile('B', id: 'b', group: 'eu', delayMs: 400, checkedAt: now),
       ];
       var healthy = true;
       final localCore = _Core();
+      var lookups = 0;
       final local = AppState(
         core: localCore,
         store: ProfileStore(secrets: MemorySecretStore()),
         systemProxy: NoopSystemProxy(),
         diagnosticsEnabled: true,
-        hasInternet: () async => true,
+        hasInternet: () async {
+          lookups++;
+          return true;
+        },
         clock: () => now,
         measureConnection: (_) async {
           if (!healthy) throw TimeoutException('page');
@@ -525,20 +545,141 @@ void main() {
       local.profiles = profiles;
       await local.updateSettings((current) => current.copyWith(smartMode: SmartConnectMode.group, smartGroup: 'eu'));
       await local.connect();
+      final lookupsAfterConnect = lookups;
       await local.checkConnection();
       healthy = false;
       await local.checkConnection();
       expect(local.reconnecting, isFalse);
       await tester.pump(const Duration(seconds: 5));
-      expect(local.reconnecting, isTrue);
+      await tester.pump();
+      expect(local.reconnecting, isFalse);
+      expect(local.activeProfile?.id, 'a');
+      expect(local.failoverReason, contains('не заменяем'));
+      expect(localCore.started, hasLength(1));
+      expect(lookups, lookupsAfterConnect);
+      await tester.pump(const Duration(seconds: 45));
+      expect(local.reconnecting, isFalse);
+      expect(local.activeProfile?.id, 'a');
+    });
+
+    testWidgets('an empty subscription reaches the fourth profile and then stops', (tester) async {
+      final profiles = [
+        for (var i = 0; i < 100; i++)
+          _profile(
+            'N${i.toString().padLeft(3, '0')}',
+            id: 'n${i.toString().padLeft(3, '0')}',
+            subscriptionId: 'sub',
+          ),
+      ];
+      final down = {'n000.example.com', 'n001.example.com', 'n002.example.com'};
+      final state = await open(
+        profiles,
+        mode: SmartConnectMode.subscription,
+        reject: (config) => down.any(config.contains),
+      );
+      await state.updateSettings((current) => current.copyWith(smartSubscriptionId: 'sub'));
+      await state.connect();
+      expect(state.activeProfile, isNull);
+      for (var step = 0; step < 4; step++) {
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+      }
+      expect(state.activeProfile?.id, 'n003');
+      expect(state.reconnecting, isFalse);
+      expect(core.started, hasLength(lessThanOrEqualTo(smartAttemptLimit)));
+      expect(core.started.any((config) => config.contains('n004.example.com')), isFalse);
+      expect(core.started.any((config) => config.contains('n099.example.com')), isFalse);
+      expect(core.started.where((config) => config.contains('n000.example.com')), hasLength(2));
+      expect(state.profiles.every((profile) => profile.consecutiveErrors == 0), isTrue);
+    });
+
+    testWidgets('the search keeps its subscription when the setting changes', (tester) async {
+      final profiles = [
+        for (var i = 0; i < 6; i++)
+          _profile(
+            'N${i.toString().padLeft(3, '0')}',
+            id: 'n${i.toString().padLeft(3, '0')}',
+            subscriptionId: 'sub-a',
+          ),
+        _profile('Best', id: 'best', subscriptionId: 'sub-b', delayMs: 1, checkedAt: now),
+      ];
+      final down = {'n000.example.com', 'n001.example.com', 'n002.example.com'};
+      final state = await open(
+        profiles,
+        mode: SmartConnectMode.subscription,
+        reject: (config) => down.any(config.contains),
+      );
+      await state.updateSettings((current) => current.copyWith(smartSubscriptionId: 'sub-a'));
+      await state.connect();
+      await state.updateSettings((current) => current.copyWith(smartSubscriptionId: 'sub-b'));
+      for (var step = 0; step < 4; step++) {
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+      }
+      expect(state.activeProfile?.id, 'n003');
+      expect(core.started.any((config) => config.contains('best.example.com')), isFalse);
+    });
+
+    testWidgets('a moved clock stops the search without another start', (tester) async {
+      var clock = now;
+      final state = await open(
+        [_profile('Alpha', id: 'a', group: 'eu')],
+        mode: SmartConnectMode.group,
+        clock: () => clock,
+      );
+      core.succeed = 0;
+      await state.connect();
+      expect(core.started, hasLength(1));
+      clock = now.add(const Duration(minutes: 3));
       await tester.pump(const Duration(seconds: 2));
       await tester.pump();
-      expect(local.activeProfile?.id, 'a');
-      await tester.pump(const Duration(seconds: 5));
-      await tester.pump(const Duration(seconds: 5));
-      expect(local.activeProfile?.id, 'a');
-      expect(local.failoverReason, contains('Контрольный сайт'));
-      expect(local.reconnecting, isFalse);
+      expect(state.recoveryExhausted, isTrue);
+      expect(state.failoverReason, contains('Лимит попыток или времени'));
+      expect(core.started, hasLength(1));
+    });
+
+    testWidgets('disconnect cancels the rest of the search', (tester) async {
+      final state = await open(
+        [_profile('Alpha', id: 'a', group: 'eu'), _profile('Beta', id: 'b', group: 'eu')],
+        mode: SmartConnectMode.group,
+      );
+      core.succeed = 0;
+      await state.connect();
+      final starts = core.started.length;
+      expect(state.reconnecting, isTrue);
+      await state.disconnect();
+      await tester.pump(const Duration(minutes: 1));
+      expect(core.started, hasLength(starts));
+      expect(state.reconnecting, isFalse);
+    });
+
+    testWidgets('failed candidates are not started again and the attempt count stays bounded', (tester) async {
+      final profiles = [
+        for (var i = 0; i < 100; i++)
+          _profile(
+            'N${i.toString().padLeft(3, '0')}',
+            id: 'n${i.toString().padLeft(3, '0')}',
+            subscriptionId: 'sub',
+          ),
+      ];
+      final state = await open(profiles, mode: SmartConnectMode.subscription, reject: (_) => true);
+      await state.updateSettings((current) => current.copyWith(smartSubscriptionId: 'sub'));
+      await state.connect();
+      for (var step = 0; step < 12; step++) {
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+        if (state.recoveryExhausted) break;
+      }
+      expect(state.recoveryExhausted, isTrue);
+      expect(core.started.length, greaterThan(3));
+      expect(core.started.length, lessThanOrEqualTo(smartAttemptLimit));
+      expect(core.started.any((config) => config.contains('n009.example.com')), isFalse);
+      final seen = <String>[];
+      for (final config in core.started) {
+        final id = RegExp(r'n\d\d\d').firstMatch(config)?.group(0);
+        if (id != null) seen.add(id);
+      }
+      expect(seen.where((id) => id != 'n000').toSet().length, seen.where((id) => id != 'n000').length);
     });
 
     test('parallel checks stay at the configured width', () async {

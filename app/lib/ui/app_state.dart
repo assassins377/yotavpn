@@ -103,6 +103,8 @@ class AppState extends ChangeNotifier {
       measureConnection: measureConnection,
       measureTag: measureTag,
       hasInternet: () => _hasInternet(),
+      clock: _clock,
+      readStats: () => _stats,
       onConnected: _rememberConnection,
     );
     _probe = ProfileProbe(measure: _connection.measureBatch, now: _clock);
@@ -568,7 +570,12 @@ class AppState extends ChangeNotifier {
       return;
     }
     if (epoch != _autoEpoch) return;
-    _connection.armChain(plan.chain);
+    _connection.armSearch(
+      mode: settings.smartMode,
+      subscriptionId: settings.smartSubscriptionId,
+      group: settings.smartGroup,
+      chain: plan.chain,
+    );
     await _connection.connect();
   }
 
@@ -594,7 +601,11 @@ class AppState extends ChangeNotifier {
 
   Future<void> cancelChecks() => _probe.cancel();
   Future<void> checkConnection() => _connection.checkConnection();
-  Future<void> shutdown() => _connection.shutdown();
+  Future<void> shutdown() async {
+    final pending = _probe.cancel();
+    await _connection.shutdown();
+    await pending;
+  }
 
   Profile _displayProfile(Profile profile) {
     final stat = _stats[profile.id];

@@ -3,9 +3,6 @@ import '../config/config_generator.dart';
 import '../profiles/profile.dart';
 import '../profiles/profile_stats.dart';
 
-/// Loopback port of a check that is not the system proxy and not a TUN.
-const probeListenPort = 47821;
-
 class ProbePlan {
   const ProbePlan({required this.config, required this.tagById, required this.immediate});
 
@@ -17,9 +14,10 @@ class ProbePlan {
 
 /// One sing-box document for a handful of real outbounds.
 ///
-/// There is no TUN inbound, and the route ends at `direct`, so starting this
-/// document does not capture the device. Clash delay still dials each outbound
-/// with its own transport and detour chain.
+/// Clash `GET /proxies/{tag}/delay` dials the outbound itself. A mixed inbound
+/// is not part of that path. Leaving it out means the check opens no local
+/// proxy port, does not listen on an external interface, and cannot accept a
+/// connection that the route would send directly.
 ProbePlan buildProbePlan(
   List<Profile> profiles,
   AppSettings settings, {
@@ -52,9 +50,6 @@ ProbePlan buildProbePlan(
         ],
         'final': 'dns-local',
       },
-      'inbounds': [
-        {'type': 'mixed', 'tag': 'probe-in', 'listen': '127.0.0.1', 'listen_port': probeListenPort},
-      ],
       'outbounds': outbounds,
       'route': {'final': 'direct', 'auto_detect_interface': true},
       'experimental': {

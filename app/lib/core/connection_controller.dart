@@ -15,6 +15,7 @@ import 'probe_config.dart';
 import 'profile_probe.dart';
 import 'recovery_controller.dart';
 import 'session_memory.dart';
+import 'smart_select.dart';
 
 typedef ConnectionConfiguration = ({
   Profile? selected,
@@ -23,6 +24,42 @@ typedef ConnectionConfiguration = ({
   String? profilesLoadError,
   String? settingsLoadError,
 });
+
+/// One automatic connect. The source is frozen here so a settings change
+/// mid-search cannot widen the pool. Tried ids are not persisted.
+class _AutoSearch {
+  _AutoSearch({
+    required this.mode,
+    required this.subscriptionId,
+    required this.group,
+    required this.deadline,
+  });
+
+  final SmartConnectMode mode;
+  final String? subscriptionId;
+  final String? group;
+  DateTime deadline;
+  DateTime? pausedAt;
+  final Set<String> tried = <String>{};
+  int groups = 0;
+  int attempts = 0;
+
+  bool expired(DateTime now) => pausedAt == null && !now.isBefore(deadline);
+
+  void pause(DateTime now) => pausedAt ??= now;
+
+  /// Connected time does not spend the search budget. The wait after a drop does.
+  void resume(DateTime now) {
+    final paused = pausedAt;
+    if (paused == null) return;
+    deadline = deadline.add(now.difference(paused));
+    pausedAt = null;
+  }
+}
+
+const _searchLimitReason =
+    'Лимит попыток или времени исчерпан. Соединение не переведено на прямое. '
+    'Пока нет Kill Switch, без VPN трафик не защищён.';
 
 /// Owns the active session and serializes manual operations and recovery.
 class ConnectionController {
@@ -39,12 +76,16 @@ class ConnectionController {
     Future<int> Function(CoreDiagnostics)? measureConnection,
     this._measureTag,
     Future<bool> Function()? hasInternet,
+    DateTime Function()? clock,
+    Map<String, ProfileStat> Function()? readStats,
     this._onConnected,
     bool? isWindows,
     bool Function()? isElevated,
   }) : _isWindowsOverride = isWindows,
        _isElevated = isElevated ?? isWindowsElevated,
-       _hasInternet = hasInternet ?? (() async => true) {
+       _hasInternet = hasInternet ?? (() async => true),
+       _clock = clock ?? DateTime.now,
+       _readStats = readStats ?? (() => const <String, ProfileStat>{}) {
     _recovery = RecoveryController(
       readState: _recoveryState,
       restore: _restoreConnection,
@@ -65,6 +106,8 @@ class ConnectionController {
   final SessionMemory? _session;
   final Future<int> Function(CoreDiagnostics diagnostics, String tag)? _measureTag;
   final Future<bool> Function() _hasInternet;
+  final DateTime Function() _clock;
+  final Map<String, ProfileStat> Function() _readStats;
   final void Function(Profile profile)? _onConnected;
   late final RecoveryController _recovery;
   late final StreamSubscription<CoreStatus> _statusSub;
@@ -97,12 +140,43 @@ class ConnectionController {
   bool get coreHeldForProbe => _held;
   bool _internet = true;
   List<Profile>? _chain;
+  _AutoSearch? _search;
 
   void noteInternet(bool online) => _internet = online;
 
-  void armChain(List<Profile> chain) => _chain = List<Profile>.unmodifiable(chain);
+  /// Starts one search. [chain] is the first window. Later windows come from [extend].
+  void armSearch({
+    required SmartConnectMode mode,
+    required String? subscriptionId,
+    required String? group,
+    required List<Profile> chain,
+  }) {
+    final started = _clock();
+    _search = _AutoSearch(
+      mode: mode,
+      subscriptionId: subscriptionId,
+      group: group,
+      deadline: started.add(smartSearchBudget),
+    );
+    _rememberWindow(chain);
+  }
 
-  void clearChain() => _chain = null;
+  void _rememberWindow(List<Profile> chain, {Iterable<String> alsoTried = const <String>[]}) {
+    final search = _search;
+    if (search != null) {
+      search.groups++;
+      for (final profile in chain) {
+        search.tried.add(profile.id);
+      }
+      search.tried.addAll(alsoTried);
+    }
+    _chain = List<Profile>.unmodifiable(chain);
+  }
+
+  void clearChain() {
+    _chain = null;
+    _search = null;
+  }
 
   RecoveryPolicy _policy() {
     final settings = _readConfiguration().settings;
@@ -110,7 +184,59 @@ class ConnectionController {
       manual: settings.smartMode == SmartConnectMode.manual,
       internet: _internet,
       fallback: _fallback,
+      extend: _extend,
     );
+  }
+
+  ConnectionSnapshot? _extend(ConnectionSnapshot failed) {
+    final search = _search;
+    if (search == null) return null;
+    final now = _clock();
+    search.resume(now);
+    if (search.groups >= smartGroupLimit || search.attempts >= smartAttemptLimit || search.expired(now)) {
+      return null;
+    }
+    final current = _readConfiguration();
+    final plan = chooseSmartPlan(
+      mode: search.mode,
+      profiles: current.profiles,
+      stats: _readStats(),
+      now: now,
+      subscriptionId: search.subscriptionId,
+      group: search.group,
+      exclude: search.tried,
+    );
+    if (plan.chain.isEmpty) return null;
+    final viable = <Profile>[];
+    ConnectionSnapshot? chosen;
+    final skipped = <String>[];
+    for (final candidate in plan.chain) {
+      final live = current.profiles.where((profile) => profile.id == candidate.id).firstOrNull;
+      if (live == null) {
+        skipped.add(candidate.id);
+        continue;
+      }
+      if (chosen != null) {
+        viable.add(live);
+        continue;
+      }
+      try {
+        final config = ConfigGenerator(
+          android: isAndroid,
+          windows: isWindows,
+        ).generateJson(live, failed.settings, all: failed.profiles);
+        chosen = (profile: live, settings: failed.settings, profiles: failed.profiles, config: config);
+        viable.add(live);
+      } on ConfigException {
+        skipped.add(live.id);
+      }
+    }
+    if (chosen == null) {
+      if (skipped.isNotEmpty) _rememberWindow(const <Profile>[], alsoTried: skipped);
+      return null;
+    }
+    _rememberWindow(viable, alsoTried: skipped);
+    return chosen;
   }
 
   ConnectionSnapshot? _fallback(ConnectionSnapshot failed) {
@@ -164,6 +290,7 @@ class ConnectionController {
       _lastError = detail == null || detail.isEmpty ? 'Не удалось подключить VPN.' : detail;
     }
     if (next == CoreStatus.stopped || next == CoreStatus.error) {
+      _search?.resume(_clock());
       final lost = _active;
       _clearActive();
       if (!isBusy && _mayRecover) {
@@ -199,12 +326,17 @@ class ConnectionController {
   }
 
   Future<void> checkConnection() async {
-    if (!_policy().manual) _internet = await _hasInternet();
+    // A direct lookup while the tunnel is up can leave the VPN. Refresh the
+    // cache only when nothing is connected. Health of a live tunnel stays on
+    // the in-tunnel Clash calls.
+    if (!_policy().manual && !isActive && recovering == null) _internet = await _hasInternet();
     await _recovery.checkConnection();
   }
 
   /// A connect that should not start and should not mark a server as failed.
   void failIdle(String message) {
+    _search = null;
+    _chain = null;
     _lastError = message;
     _recovery.reset();
     _notify();
@@ -288,6 +420,8 @@ class ConnectionController {
     if (_requestedConnected == false) return _lifecycle!;
     _requestedConnected = false;
     _generation++; // Cancel starts that have not applied their proxy yet.
+    _search = null;
+    _chain = null;
     _recovery.reset();
     return _serialize(_stop);
   }
@@ -355,13 +489,25 @@ class ConnectionController {
         _clearActive();
         return;
       }
-      if (restoring != null && !_policy().manual) {
+      final manual = _policy().manual;
+      final search = _search;
+      if (search != null && !manual) {
+        final now = _clock();
+        search.resume(now);
+        if (search.attempts >= smartAttemptLimit || search.expired(now)) {
+          _search = null;
+          _recovery.giveUp(_searchLimitReason);
+          return;
+        }
+      }
+      if (restoring != null && !manual) {
         _internet = await _hasInternet();
         if (!_internet) {
           _recovery.noteOffline();
           return;
         }
       }
+      if (search != null && !manual) search.attempts++;
       final profile = restoring?.profile ?? _profileForConnect(current);
       if (profile == null) throw StateError('Сначала добавьте профиль');
       final settings = restoring?.settings ?? current.settings.normalizedFor(android: isAndroid);
@@ -388,6 +534,7 @@ class ConnectionController {
       await _remember();
       if (_cancelled(generation) || _active != snapshot) return;
       _onConnected?.call(profile);
+      _search?.pause(_clock());
     } catch (error) {
       _lastError = '$error';
       final blocked = error is VpnPermissionRequired || _needsWindowsElevation;
@@ -543,15 +690,20 @@ class ConnectionController {
     try {
       final measure = _measureTag;
       final session = diagnostics!;
-      final delay = await (measure == null ? session.measureDelay(tag: tag) : measure(session, tag)).timeout(
-        const Duration(seconds: 10),
-      );
+      final delay = await (measure == null ? session.measureHealth(tag: tag, dnsProbe: false) : measure(session, tag))
+          .timeout(const Duration(seconds: 20));
       if (cancelled()) return plain(ProfileCheckState.unchecked);
       if (delay < 0) return plain(ProfileCheckState.unavailable);
       return plain(ProfileCheckState.available, delayMs: delay);
+    } on TunnelProbeException catch (error) {
+      if (cancelled()) return plain(ProfileCheckState.unchecked);
+      if (error.kind == TunnelProbeKind.timedOut) return plain(ProfileCheckState.timeout);
+      return plain(ProfileCheckState.unavailable);
     } on TimeoutException {
+      if (cancelled()) return plain(ProfileCheckState.unchecked);
       return plain(ProfileCheckState.timeout);
     } catch (_) {
+      if (cancelled()) return plain(ProfileCheckState.unchecked);
       return plain(ProfileCheckState.unavailable);
     }
   }
@@ -621,6 +773,7 @@ class ConnectionController {
   /// The desktop exit path restores the proxy before stopping the core.
   Future<void> shutdown() {
     _closing = true;
+    _search = null;
     _recovery.reset();
     return _serialize(() async {
       try {

@@ -14,11 +14,14 @@ typedef RecoveryState = ({
 
 /// Automatic failover stays inside this controller. Manual mode ignores it.
 class RecoveryPolicy {
-  const RecoveryPolicy({required this.manual, required this.internet, this.fallback});
+  const RecoveryPolicy({required this.manual, required this.internet, this.fallback, this.extend});
 
   final bool manual;
   final bool internet;
   final ConnectionSnapshot? Function(ConnectionSnapshot failed)? fallback;
+
+  /// Next group after [fallback] has nowhere left inside the current window.
+  final ConnectionSnapshot? Function(ConnectionSnapshot failed)? extend;
 }
 
 /// Owns the retry policy and health probes. Actual restarts use the same
@@ -30,7 +33,7 @@ class RecoveryController {
     required this._onChange,
     this._readPolicy,
     Future<int> Function(CoreDiagnostics)? measureConnection,
-  }) : _measureConnection = measureConnection ?? _measureDelay;
+  }) : _measureConnection = measureConnection ?? _measureHealth;
 
   final RecoveryState Function() _readState;
   final Future<void> Function(ConnectionSnapshot) _restore;
@@ -50,9 +53,8 @@ class RecoveryController {
   int? _delayMs;
   int? get delayMs => _delayMs;
   int _sameServerAttempts = 0;
-  int _switches = 0;
-  int _healthRestarts = 0;
   bool _confirmed = false;
+  TunnelProbeKind _probeKind = TunnelProbeKind.controlUnreachable;
   bool _exhausted = false;
   bool _stickyReason = false;
   String? _reason;
@@ -62,7 +64,7 @@ class RecoveryController {
   /// A failed restart is a confirmed break. A dead control page alone is not.
   void confirmFailure() => _confirmed = true;
 
-  static Future<int> _measureDelay(CoreDiagnostics session) => session.measureDelay();
+  static Future<int> _measureHealth(CoreDiagnostics session) => session.measureHealth();
 
   bool _canProbe(RecoveryState state) => state.idle && state.status == CoreStatus.running && state.active != null;
 
@@ -74,9 +76,8 @@ class RecoveryController {
     _healthFailures = 0;
     _hasSuccessfulProbe = false;
     _sameServerAttempts = 0;
-    _switches = 0;
-    _healthRestarts = 0;
     _confirmed = false;
+    _probeKind = TunnelProbeKind.controlUnreachable;
     _exhausted = false;
     _stickyReason = false;
     _reason = null;
@@ -107,7 +108,6 @@ class RecoveryController {
     _cancelRetry();
     _snapshot = null;
     _sameServerAttempts = 0;
-    _switches = 0;
     _confirmed = false;
     _exhausted = false;
     _retryCount = 0;
@@ -129,10 +129,12 @@ class RecoveryController {
     _checkingConnection = true;
     int? delay;
     try {
-      final measured = await _measureConnection(session).timeout(const Duration(seconds: 18));
+      final measured = await _measureConnection(session).timeout(const Duration(seconds: 20));
       if (measured >= 0) delay = measured;
+    } on TunnelProbeException catch (error) {
+      _probeKind = error.kind;
     } catch (_) {
-      // Only count failures after a successful probe through this connection.
+      _probeKind = TunnelProbeKind.controlUnreachable;
     } finally {
       _checkingConnection = false;
     }
@@ -148,7 +150,7 @@ class RecoveryController {
         _hasSuccessfulProbe = true;
         _healthFailures = 0;
         _retryCount = 0;
-        _healthRestarts = 0;
+        _probeKind = TunnelProbeKind.reachable;
         if (!_stickyReason && _reason != null) {
           _reason = null;
           _onChange();
@@ -164,17 +166,22 @@ class RecoveryController {
           _onChange();
           return;
         }
-        // One restart can recover a stuck tunnel. Another dead probe of the
-        // same page is not a reason to replace a server that is still up.
-        if (!manual && _healthRestarts >= 1) {
+        // The core is still running. A dead page or a DNS miss inside the
+        // tunnel is not a reason to tear that tunnel down.
+        if (!manual) {
           _healthFailures = 0;
           _stickyReason = false;
-          _reason = 'Контрольный сайт недоступен. Работающий сервер не заменяем: это не доказывает отказ VPN.';
+          _reason = switch (_probeKind) {
+            TunnelProbeKind.dnsFailed =>
+              'Ошибка DNS через VPN. Работающий сервер не заменяем: это не отказ сервера.',
+            TunnelProbeKind.timedOut =>
+              'Превышено время ожидания контрольных сайтов. Работающий сервер не заменяем: это не доказывает отказ VPN.',
+            _ => 'Контрольные сайты недоступны. Работающий сервер не заменяем: это не доказывает отказ VPN.',
+          };
           _scheduleProbe(const Duration(seconds: 45));
           _onChange();
           return;
         }
-        if (!manual) _healthRestarts++;
         begin(active);
         _onChange();
         return;
@@ -182,6 +189,16 @@ class RecoveryController {
     }
     _scheduleProbe(Duration(seconds: _healthFailures > 0 ? 5 : 45));
     if (delayChanged) _onChange();
+  }
+
+  void giveUp(String reason) {
+    _cancelRetry();
+    _cancelProbe();
+    _snapshot = null;
+    _exhausted = true;
+    _stickyReason = true;
+    _reason = reason;
+    _onChange();
   }
 
   void begin(ConnectionSnapshot lost, {bool confirmed = false}) {
@@ -235,7 +252,9 @@ class RecoveryController {
       return;
     }
     if (_confirmed && _sameServerAttempts >= 1) {
-      final next = _switches >= 2 ? null : policy.fallback?.call(interrupted);
+      final followed = policy.fallback?.call(interrupted);
+      final opened = followed == null ? policy.extend?.call(interrupted) : null;
+      final next = followed ?? opened;
       if (next == null) {
         _exhausted = true;
         _snapshot = null;
@@ -246,7 +265,6 @@ class RecoveryController {
         _onChange();
         return;
       }
-      _switches++;
       _snapshot = next;
       _sameServerAttempts = 0;
       _retryCount = 0;
