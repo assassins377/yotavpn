@@ -412,6 +412,33 @@ class AppState extends ChangeNotifier {
 
   Future<ParseResult> importText(String text) => _profiles.importText(text);
   Future<void> deleteProfile(String id) => _profiles.deleteProfile(id);
+  Future<void> deleteProfiles(Iterable<String> ids) => _profiles.deleteProfiles(ids);
+  Future<void> copyProfile(String id) => _profiles.copyProfile(id);
+  Future<void> updateProfile(
+    String id, {
+    String? name,
+    String? customGroup,
+    bool? favorite,
+    int? delayMs,
+    bool clearDelay = false,
+    DateTime? checkedAt,
+    bool clearCheckedAt = false,
+    DateTime? connectedAt,
+    bool clearConnectedAt = false,
+    int? consecutiveErrors,
+  }) => _profiles.updateProfile(
+    id,
+    name: name,
+    customGroup: customGroup,
+    favorite: favorite,
+    delayMs: delayMs,
+    clearDelay: clearDelay,
+    checkedAt: checkedAt,
+    clearCheckedAt: clearCheckedAt,
+    connectedAt: connectedAt,
+    clearConnectedAt: clearConnectedAt,
+    consecutiveErrors: consecutiveErrors,
+  );
   Future<void> setDetour(String id, String? detourId) =>
       _profiles.setDetour(id, detourId);
   Future<void> select(String id) => _profiles.select(id);

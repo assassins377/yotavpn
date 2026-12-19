@@ -40,6 +40,13 @@ class Profile {
     this.subscriptionId,
     this.upMbps,
     this.downMbps,
+    this.favorite = false,
+    this.customGroup = '',
+    this.importedName,
+    this.delayMs,
+    this.checkedAt,
+    this.connectedAt,
+    this.consecutiveErrors = 0,
   }) : id = id ?? newId();
 
   final String id;
@@ -98,6 +105,27 @@ class Profile {
   final int? upMbps;
   final int? downMbps;
 
+  /// User flag. A subscription refresh must not clear it.
+  final bool favorite;
+
+  /// User-defined group name. Empty means the profile is not in a custom group.
+  final String customGroup;
+
+  /// Name last received from the subscription. Differs from [name] after a rename.
+  final String? importedName;
+
+  /// Last measured delay in milliseconds. Smart Connect is not implemented yet.
+  final int? delayMs;
+
+  /// When [delayMs] was measured.
+  final DateTime? checkedAt;
+
+  /// When this profile last connected successfully.
+  final DateTime? connectedAt;
+
+  /// Failed checks in a row. Reset only by a later successful check.
+  final int consecutiveErrors;
+
   static String newId() {
     final r = Random.secure();
     return List.generate(8, (_) => r.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
@@ -142,13 +170,74 @@ class Profile {
     }
   }
 
-  Profile copyWith({String? name, String? detourId, bool clearDetour = false}) {
+  Profile copyWith({
+    String? name,
+    String? detourId,
+    bool clearDetour = false,
+    bool? favorite,
+    String? customGroup,
+    String? importedName,
+    bool clearImportedName = false,
+    int? delayMs,
+    bool clearDelay = false,
+    DateTime? checkedAt,
+    bool clearCheckedAt = false,
+    DateTime? connectedAt,
+    bool clearConnectedAt = false,
+    int? consecutiveErrors,
+    bool clearSubscription = false,
+  }) {
     final j = toJson();
     if (name != null) j['name'] = name;
     if (clearDetour) {
       j.remove('detourId');
     } else if (detourId != null) {
       j['detourId'] = detourId;
+    }
+    if (favorite != null) {
+      if (favorite) {
+        j['favorite'] = true;
+      } else {
+        j.remove('favorite');
+      }
+    }
+    if (customGroup != null) {
+      if (customGroup.isEmpty) {
+        j.remove('customGroup');
+      } else {
+        j['customGroup'] = customGroup;
+      }
+    }
+    if (clearImportedName) {
+      j.remove('importedName');
+    } else if (importedName != null) {
+      j['importedName'] = importedName;
+    }
+    if (clearDelay) {
+      j.remove('delayMs');
+    } else if (delayMs != null) {
+      j['delayMs'] = delayMs;
+    }
+    if (clearCheckedAt) {
+      j.remove('checkedAt');
+    } else if (checkedAt != null) {
+      j['checkedAt'] = checkedAt.toUtc().toIso8601String();
+    }
+    if (clearConnectedAt) {
+      j.remove('connectedAt');
+    } else if (connectedAt != null) {
+      j['connectedAt'] = connectedAt.toUtc().toIso8601String();
+    }
+    if (consecutiveErrors != null) {
+      if (consecutiveErrors == 0) {
+        j.remove('consecutiveErrors');
+      } else {
+        j['consecutiveErrors'] = consecutiveErrors;
+      }
+    }
+    if (clearSubscription) {
+      j.remove('subscriptionId');
+      j.remove('importedName');
     }
     return Profile.fromJson(j);
   }
@@ -188,6 +277,13 @@ class Profile {
     if (subscriptionId != null) 'subscriptionId': subscriptionId,
     if (upMbps != null) 'upMbps': upMbps,
     if (downMbps != null) 'downMbps': downMbps,
+    if (favorite) 'favorite': true,
+    if (customGroup.isNotEmpty) 'customGroup': customGroup,
+    if (importedName != null) 'importedName': importedName,
+    if (delayMs != null) 'delayMs': delayMs,
+    if (checkedAt != null) 'checkedAt': checkedAt!.toUtc().toIso8601String(),
+    if (connectedAt != null) 'connectedAt': connectedAt!.toUtc().toIso8601String(),
+    if (consecutiveErrors != 0) 'consecutiveErrors': consecutiveErrors,
   };
 
   /// Fields that are credentials and must never be written to
@@ -250,5 +346,18 @@ class Profile {
     subscriptionId: j['subscriptionId'] as String?,
     upMbps: (j['upMbps'] as num?)?.toInt(),
     downMbps: (j['downMbps'] as num?)?.toInt(),
+    favorite: j['favorite'] == true,
+    customGroup: j['customGroup'] as String? ?? '',
+    importedName: j['importedName'] as String?,
+    delayMs: _nonNegative(j['delayMs']),
+    checkedAt: DateTime.tryParse(j['checkedAt'] as String? ?? ''),
+    connectedAt: DateTime.tryParse(j['connectedAt'] as String? ?? ''),
+    consecutiveErrors: _nonNegative(j['consecutiveErrors']) ?? 0,
   );
+
+  static int? _nonNegative(Object? value) {
+    final parsed = (value as num?)?.toInt();
+    if (parsed == null || parsed < 0) return null;
+    return parsed;
+  }
 }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -236,6 +237,141 @@ void main() {
     expect(state.selected?.id, isNot(firstId));
     expect(state.status, CoreStatus.running);
     expect(state.activeProfile?.id, firstId);
+  });
+
+  test('a renamed favorite keeps its local fields when the subscription renames the server', () async {
+    var text = first;
+    final state = await open(body: () => text);
+    final id = state.profiles.singleWhere((profile) => profile.name == 'First').id;
+    final checked = DateTime.utc(2026, 1, 2, 3, 4, 5);
+    await state.updateProfile(
+      id,
+      name: 'Мой',
+      favorite: true,
+      customGroup: 'Дом',
+      delayMs: 42,
+      checkedAt: checked,
+      connectedAt: checked,
+      consecutiveErrors: 2,
+    );
+    text = 'hy2://$secret@first.example.com:443#Renamed';
+    final plan = await state.refreshSubscription(subId(state));
+    expect(plan!.updated, 1);
+    final profile = state.profiles.singleWhere((item) => item.id == id);
+    expect(profile.name, 'Мой');
+    expect(profile.importedName, 'Renamed');
+    expect(profile.favorite, isTrue);
+    expect(profile.customGroup, 'Дом');
+    expect(profile.delayMs, 42);
+    expect(profile.checkedAt, checked);
+    expect(profile.connectedAt, checked);
+    expect(profile.consecutiveErrors, 2);
+
+    final stored = (await state.store.loadProfiles()).singleWhere((item) => item.id == id);
+    expect(stored.name, 'Мой');
+    expect(stored.favorite, isTrue);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('profiles.v1'), isNot(contains(secret)));
+  });
+
+  test('an old profile document without the new fields still loads', () async {
+    final legacy = Profile.fromJson({
+      'id': '0123456789abcdef',
+      'name': 'Old',
+      'type': 'hysteria2',
+      'server': 'a.example.com',
+      'port': 443,
+    });
+    expect(legacy.favorite, isFalse);
+    expect(legacy.customGroup, isEmpty);
+    expect(legacy.importedName, isNull);
+    expect(legacy.delayMs, isNull);
+    expect(legacy.checkedAt, isNull);
+    expect(legacy.connectedAt, isNull);
+    expect(legacy.consecutiveErrors, 0);
+
+    final secrets = MemorySecretStore();
+    await secrets.write(ProfileStore.secretKey(legacy.id), jsonEncode({'password': secret}));
+    SharedPreferences.setMockInitialValues({
+      'profiles.v1': jsonEncode([
+        {'id': legacy.id, 'name': 'Old', 'type': 'hysteria2', 'server': 'a.example.com', 'port': 443},
+      ]),
+    });
+    final loaded = await ProfileStore(secrets: secrets).loadProfiles();
+    expect(loaded.single.name, 'Old');
+    expect(loaded.single.password, secret);
+    expect(loaded.single.favorite, isFalse);
+    expect(jsonDecode(secrets.values[ProfileStore.secretKey(legacy.id)]!), {'password': secret});
+    expect((await SharedPreferences.getInstance()).getString('profiles.v1'), isNot(contains(secret)));
+  });
+
+  test('more than 4096 profiles and an oversized body are refused without replacing the list', () async {
+    var text = first;
+    final state = await open(body: () => text);
+    final snapshot = state.profiles.map((profile) => profile.id).toList();
+    text = [for (var i = 0; i < maxSubscriptionProfiles + 1; i++) 'hy2://$secret@s$i.example.com:443#S$i'].join('\n');
+    expect(await state.refreshSubscription(subId(state)), isNull);
+    expect(state.subscriptionErrors[subId(state)], contains('4096'));
+    expect(state.profiles.map((profile) => profile.id), snapshot);
+
+    await expectLater(
+      readBoundedBody(Stream<List<int>>.value(List<int>.filled(maxSubscriptionBytes + 1, 65))),
+      throwsA(isA<SubscriptionException>()),
+    );
+    expect(
+      () => followSubscriptionRedirect(Uri.parse('https://cdn.example/a'), 'http://cdn.example/b'),
+      throwsA(isA<SubscriptionException>()),
+    );
+    expect(
+      followSubscriptionRedirect(Uri.parse('https://cdn.example/a'), '/b'),
+      Uri.parse('https://cdn.example/b'),
+    );
+    expect(maxSubscriptionRedirects, 3);
+    expect(subscriptionConnectTimeout, const Duration(seconds: 8));
+    expect(subscriptionTotalTimeout, const Duration(seconds: 20));
+  });
+
+  test('a second refresh of the same subscription does not start another download', () async {
+    var text = first;
+    final hold = Completer<String>();
+    var holdNext = false;
+    var calls = 0;
+    final state = AppState(
+      core: FakeCoreService(delay: Duration.zero),
+      store: ProfileStore(secrets: MemorySecretStore()),
+      systemProxy: NoopSystemProxy(),
+      fetchSubscription: (_) {
+        calls++;
+        if (holdNext) return hold.future;
+        return Future<String>.value(text);
+      },
+    );
+    addTearDown(state.dispose);
+    await state.init();
+    await state.addSubscription(url);
+    final id = subId(state);
+    holdNext = true;
+    final firstRefresh = state.refreshSubscription(id);
+    final secondRefresh = state.refreshSubscription(id);
+    expect(await secondRefresh, isNull);
+    hold.complete(text);
+    await firstRefresh;
+    expect(calls, 2);
+    expect(state.profiles.where((profile) => profile.subscriptionId == id), hasLength(1));
+  });
+
+  test('a copied profile stays manual when the subscription drops the original', () async {
+    var text = '$first\n$second';
+    final state = await open(body: () => text);
+    final id = state.profiles.singleWhere((profile) => profile.name == 'First').id;
+    await state.copyProfile(id);
+    text = second;
+    await state.refreshSubscription(subId(state));
+    final copy = state.profiles.singleWhere((profile) => profile.name == 'First (копия)');
+    expect(copy.subscriptionId, isNull);
+    expect(copy.password, secret);
+    expect(state.profiles.any((profile) => profile.id == id), isFalse);
+    expect(state.profiles.map((profile) => profile.name), contains('Second'));
   });
 }
 

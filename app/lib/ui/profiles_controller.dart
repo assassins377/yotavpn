@@ -92,6 +92,73 @@ class ProfilesController extends ChangeNotifier {
     return result;
   });
 
+  Future<void> updateProfile(
+    String id, {
+    String? name,
+    String? customGroup,
+    bool? favorite,
+    int? delayMs,
+    bool clearDelay = false,
+    DateTime? checkedAt,
+    bool clearCheckedAt = false,
+    DateTime? connectedAt,
+    bool clearConnectedAt = false,
+    int? consecutiveErrors,
+  }) => gate.run(() async {
+    requireLoaded();
+    final next = [
+      for (final profile in profiles)
+        if (profile.id != id)
+          profile
+        else
+          profile.copyWith(
+            name: name,
+            importedName: name != null && name != profile.name && profile.subscriptionId != null && profile.importedName == null
+                ? profile.name
+                : null,
+            customGroup: customGroup,
+            favorite: favorite,
+            delayMs: delayMs,
+            clearDelay: clearDelay,
+            checkedAt: checkedAt,
+            clearCheckedAt: clearCheckedAt,
+            connectedAt: connectedAt,
+            clearConnectedAt: clearConnectedAt,
+            consecutiveErrors: consecutiveErrors,
+          ),
+    ];
+    await _saveProfiles(next, nextSelection: selectedId);
+  });
+
+  /// Independent copy. It leaves the subscription, so a later refresh cannot
+  /// delete it or merge it back.
+  Future<void> copyProfile(String id) => gate.run(() async {
+    requireLoaded();
+    final source = profiles.where((profile) => profile.id == id).firstOrNull;
+    if (source == null) return;
+    final copy = Profile.fromJson(source.toJson()..['id'] = Profile.newId()..['name'] = _copyName(source.name))
+        .copyWith(clearSubscription: true, clearDetour: true);
+    await _saveProfiles([...profiles, copy], nextSelection: selectedId);
+  });
+
+  Future<void> deleteProfiles(Iterable<String> ids) => gate.run(() async {
+    requireLoaded();
+    final drop = ids.toSet();
+    if (drop.isEmpty) return;
+    final next = profiles
+        .where((profile) => !drop.contains(profile.id))
+        .map(
+          (profile) => profile.detourId != null && drop.contains(profile.detourId)
+              ? profile.copyWith(clearDetour: true)
+              : profile,
+        )
+        .toList();
+    await _saveProfiles(
+      next,
+      nextSelection: drop.contains(selectedId) ? next.firstOrNull?.id : selectedId,
+    );
+  });
+
   Future<void> deleteProfile(String id) => gate.run(() async {
     requireLoaded();
     final next = profiles
@@ -140,6 +207,12 @@ class ProfilesController extends ChangeNotifier {
   Future<void> _saveSelectedId(String? id) async {
     await store.saveSelectedId(id);
     selectedId = id;
+  }
+
+  String _copyName(String name) {
+    final base = name.trim().isEmpty ? 'Профиль' : name.trim();
+    final next = '$base (копия)';
+    return next.length > 120 ? next.substring(0, 120) : next;
   }
 
   /// Writes the list first. A failed selection write keeps the new list and

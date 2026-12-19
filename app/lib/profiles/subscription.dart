@@ -50,10 +50,15 @@ Uri subscriptionUri(String text) {
   return uri;
 }
 
+const subscriptionConnectTimeout = Duration(seconds: 8);
+const subscriptionTotalTimeout = Duration(seconds: 20);
+const maxSubscriptionRedirects = 3;
+const maxSubscriptionBytes = 2 * 1024 * 1024;
+
 Future<String> downloadSubscription(Uri uri) async {
-  final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+  final client = HttpClient()..connectionTimeout = subscriptionConnectTimeout;
   try {
-    return await _readSubscription(client, subscriptionUri(uri.toString())).timeout(const Duration(seconds: 20));
+    return await _readSubscription(client, subscriptionUri(uri.toString())).timeout(subscriptionTotalTimeout);
   } on SubscriptionException {
     rethrow;
   } catch (_) {
@@ -63,9 +68,30 @@ Future<String> downloadSubscription(Uri uri) async {
   }
 }
 
+/// Next hop of a subscription redirect. An HTTP target is rejected, including
+/// when the current URL is HTTPS.
+Uri followSubscriptionRedirect(Uri current, String location) => subscriptionUri(current.resolve(location).toString());
+
+Future<String> readBoundedBody(Stream<List<int>> body, {int contentLength = -1}) async {
+  if (contentLength > maxSubscriptionBytes) {
+    throw const SubscriptionException('Список подписки превышает 2 МиБ.');
+  }
+  final bytes = BytesBuilder(copy: false);
+  await for (final chunk in body) {
+    if (chunk.length > maxSubscriptionBytes - bytes.length) {
+      throw const SubscriptionException('Список подписки превышает 2 МиБ.');
+    }
+    bytes.add(chunk);
+  }
+  try {
+    return utf8.decode(bytes.takeBytes());
+  } on FormatException {
+    throw const SubscriptionException('Подписка содержит повреждённый текст.');
+  }
+}
+
 Future<String> _readSubscription(HttpClient client, Uri uri) async {
-  const maxBytes = 2 * 1024 * 1024;
-  for (var redirects = 0; redirects <= 3; redirects++) {
+  for (var redirects = 0; redirects <= maxSubscriptionRedirects; redirects++) {
     final request = await client.getUrl(uri);
     request.followRedirects = false;
     final response = await request.close();
@@ -74,23 +100,13 @@ Future<String> _readSubscription(HttpClient client, Uri uri) async {
       final location = response.headers.value(HttpHeaders.locationHeader);
       if (location == null) break;
       await response.listen(null).cancel();
-      uri = subscriptionUri(uri.resolve(location).toString());
+      uri = followSubscriptionRedirect(uri, location);
       continue;
     }
     if (status != HttpStatus.ok) {
       throw SubscriptionException('Сервер подписки вернул HTTP $status.');
     }
-    if (response.contentLength > maxBytes) {
-      throw const SubscriptionException('Список подписки превышает 2 МиБ.');
-    }
-    final bytes = BytesBuilder(copy: false);
-    await for (final chunk in response) {
-      if (chunk.length > maxBytes - bytes.length) {
-        throw const SubscriptionException('Список подписки превышает 2 МиБ.');
-      }
-      bytes.add(chunk);
-    }
-    return utf8.decode(bytes.takeBytes());
+    return readBoundedBody(response, contentLength: response.contentLength);
   }
   throw const SubscriptionException('Слишком много перенаправлений подписки.');
 }
@@ -200,12 +216,23 @@ SubscriptionImport planSubscriptionImport(String sourceId, List<Profile> profile
   );
 }
 
-Profile _carrySubscriptionProfile(Profile? old, Profile incoming, String sourceId) => Profile.fromJson({
-  ...incoming.toJson(),
-  'id': old?.id ?? incoming.id,
-  'subscriptionId': sourceId,
-  'detourId': ?old?.detourId,
-});
+Profile _carrySubscriptionProfile(Profile? old, Profile incoming, String sourceId) {
+  final renamed = old != null && old.importedName != null && old.name != old.importedName;
+  return Profile.fromJson({
+    ...incoming.toJson(),
+    'id': old?.id ?? incoming.id,
+    'name': renamed ? old.name : incoming.name,
+    'subscriptionId': sourceId,
+    'importedName': incoming.name,
+    'detourId': ?old?.detourId,
+    if (old?.favorite ?? false) 'favorite': true,
+    if (old != null && old.customGroup.isNotEmpty) 'customGroup': old.customGroup,
+    if (old?.delayMs != null) 'delayMs': old!.delayMs,
+    if (old?.checkedAt != null) 'checkedAt': old!.checkedAt!.toUtc().toIso8601String(),
+    if (old?.connectedAt != null) 'connectedAt': old!.connectedAt!.toUtc().toIso8601String(),
+    if (old != null && old.consecutiveErrors != 0) 'consecutiveErrors': old.consecutiveErrors,
+  });
+}
 
 List<Profile> removeMissingDetours(List<Profile> profiles) {
   final ids = profiles.map((profile) => profile.id).toSet();
