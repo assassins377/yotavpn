@@ -23,7 +23,8 @@ import (
 	"github.com/sagernet/sing/service/filemanager"
 )
 
-// SingBoxVersion is the sing-box release this module is pinned to (see go.mod).
+// SingBoxVersion is the upstream sing-box release this module is pinned to.
+// The replaced module adds the XHTTP client on top of that release.
 const SingBoxVersion = "1.14.9"
 
 // Status values reported by Status().

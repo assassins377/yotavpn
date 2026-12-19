@@ -3,6 +3,7 @@ module github.com/assassins377/yotavpn/core
 go 1.27.3
 
 require (
+	github.com/miekg/dns v1.1.72
 	github.com/sagernet/netlink v0.0.0-20261125120807-b006b90aa077
 	github.com/sagernet/sing v0.9.7-0.20261206004712-46da6330808e
 	github.com/sagernet/sing-box v1.14.9
@@ -10,6 +11,8 @@ require (
 	golang.org/x/mobile v0.0.0-20261210021432-8278c22f72ca
 	golang.org/x/sys v0.51.0
 )
+
+replace github.com/sagernet/sing-box => github.com/assassins377/sing-box v1.14.9-yotavpn.1
 
 require (
 	filippo.io/edwards25519 v1.2.0 // indirect
@@ -78,7 +81,6 @@ require (
 	github.com/mdlayher/socket v0.6.0 // indirect
 	github.com/metacubex/utls v1.9.0-alpha.1 // indirect
 	github.com/mholt/acmez/v3 v3.1.6 // indirect
-	github.com/miekg/dns v1.1.72 // indirect
 	github.com/mitchellh/go-ps v1.0.0 // indirect
 	github.com/openai/openai-go/v3 v3.26.0 // indirect
 	github.com/pierrec/lz4/v4 v4.1.26 // indirect
