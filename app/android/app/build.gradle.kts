@@ -1,7 +1,25 @@
+import java.io.FileInputStream
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+// Optional owner keystore. Absent in CI and in the repository, so those
+// builds stay on the debug key. Never commit key.properties or the keystore.
+val keystorePropertiesFile = rootProject.file("key.properties")
+val keystoreProperties = Properties()
+val hasReleaseKeystore = keystorePropertiesFile.isFile
+if (hasReleaseKeystore) {
+    keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+}
+
+fun keystoreProperty(name: String): String {
+    val value = keystoreProperties.getProperty(name)?.trim().orEmpty()
+    if (value.isEmpty()) error("key.properties is missing $name")
+    return value
 }
 
 val coreAar = file("libs/yotacore.aar")
@@ -44,10 +62,25 @@ android {
         jniLibs { useLegacyPackaging = true }
     }
 
+    if (hasReleaseKeystore) {
+        signingConfigs {
+            create("release") {
+                keyAlias = keystoreProperty("keyAlias")
+                keyPassword = keystoreProperty("keyPassword")
+                storePassword = keystoreProperty("storePassword")
+                // Path is relative to this module (android/app), or absolute.
+                storeFile = file(keystoreProperty("storeFile"))
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // Debug signing is fine for test builds; use a real keystore for publishing.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseKeystore) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
