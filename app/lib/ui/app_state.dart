@@ -416,10 +416,14 @@ class AppState extends ChangeNotifier {
       _profiles.setDetour(id, detourId);
   Future<void> select(String id) => _profiles.select(id);
 
-  Future<void> addSubscription(String text) => _subscriptions.add(text);
+  Future<String> addSubscription(String text) => _subscriptions.add(text);
   Future<void> setSubscriptionAutoRefresh(String id, bool enabled) =>
       _subscriptions.setAutoRefresh(id, enabled);
-  Future<void> refreshSubscription(String id) => _subscriptions.refresh(id);
+  Future<SubscriptionImport?> refreshSubscription(String id) => _subscriptions.refresh(id);
+  SubscriptionImport? pendingSubscription(String id) => _subscriptions.pendingFor(id);
+  SubscriptionImport? lastSubscriptionImport(String id) => _subscriptions.lastImportFor(id);
+  Future<void> applyPendingSubscription(String id) => _subscriptions.applyPending(id);
+  void discardPendingSubscription(String id) => _subscriptions.discardPending(id);
   Future<void> deleteSubscription(String id) => _subscriptions.delete(id);
 
   Future<void> updateSettings(

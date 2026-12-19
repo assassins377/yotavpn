@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math';
 
 enum ProfileType { vless, hysteria2, tuic, shadowsocks, trojan, vmess }
@@ -103,6 +104,25 @@ class Profile {
   }
 
   String get displayAddress => server.contains(':') ? '[$server]:$port' : '$server:$port';
+
+  /// Local fields. They do not make two connections different.
+  static const connectionIgnoredFields = {
+    'id',
+    'name',
+    'detourId',
+    'subscriptionId',
+    'favorite',
+    'customGroup',
+    'importedName',
+    'delayMs',
+    'checkedAt',
+    'connectedAt',
+    'consecutiveErrors',
+  };
+
+  /// Identity of the connection. The same address and port with a different
+  /// password, UUID or transport are different profiles.
+  String get connectionKey => jsonEncode(toJson()..removeWhere((key, _) => connectionIgnoredFields.contains(key)));
 
   String get protocolLabel {
     switch (type) {

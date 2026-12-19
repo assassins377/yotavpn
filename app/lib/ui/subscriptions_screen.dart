@@ -55,9 +55,73 @@ class SubscriptionsScreen extends StatelessWidget {
         ],
       ),
     );
-    if (result != null && context.mounted) {
-      await _run(context, () => state.addSubscription(result));
+    if (result == null || !context.mounted) return;
+    String? id;
+    await _run(context, () async {
+      id = await state.addSubscription(result);
+    });
+    if (id != null && context.mounted) await _afterRefresh(context, id!);
+  }
+
+  Future<void> _refresh(BuildContext context, String id) async {
+    await _run(context, () => state.refreshSubscription(id));
+    if (context.mounted) await _afterRefresh(context, id);
+  }
+
+  Future<void> _afterRefresh(BuildContext context, String id) async {
+    final pending = state.pendingSubscription(id);
+    if (pending != null) {
+      final apply = await _confirmPartial(context, pending);
+      if (!context.mounted) return;
+      if (apply) {
+        await _run(context, () => state.applyPendingSubscription(id));
+        if (context.mounted && state.subscriptionErrors[id] == null) {
+          _showSummary(context, pending.summary);
+        }
+      } else {
+        state.discardPendingSubscription(id);
+      }
+      return;
     }
+    final error = state.subscriptionErrors[id];
+    if (error != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+      return;
+    }
+    final done = state.lastSubscriptionImport(id);
+    if (done != null) _showSummary(context, done.summary);
+  }
+
+  Future<bool> _confirmPartial(BuildContext context, SubscriptionImport plan) async {
+    final choice = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Подписка разобрана не полностью'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              Text('${plan.summary}\n\nРабочие профили можно сохранить. Остальные ссылки пропущены.'),
+              for (final error in plan.errors.take(30))
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: SelectableText('№${error.index}  ${error.preview}\n${error.reason}'),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Оставить как было')),
+          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Сохранить рабочие')),
+        ],
+      ),
+    );
+    return choice == true;
+  }
+
+  void _showSummary(BuildContext context, String summary) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(summary)));
   }
 
   Future<void> _delete(BuildContext context, ProfileSubscription source) async {
@@ -120,14 +184,9 @@ class SubscriptionsScreen extends StatelessWidget {
                               children: [
                                 IconButton(
                                   tooltip: 'Обновить подписку',
-                                  onPressed:
-                                      state.updatingSubscriptions.contains(
-                                        source.id,
-                                      )
+                                  onPressed: state.updatingSubscriptions.contains(source.id)
                                       ? null
-                                      : () => state.refreshSubscription(
-                                          source.id,
-                                        ),
+                                      : () => _refresh(context, source.id),
                                   icon: const Icon(
                                     PhosphorIconsRegular.arrowClockwise,
                                   ),

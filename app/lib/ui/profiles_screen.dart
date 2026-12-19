@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import '../profiles/link_parser.dart';
 import '../profiles/profile_store.dart';
+import '../profiles/subscription.dart';
 import 'app_state.dart';
 import 'subscriptions_screen.dart';
 
@@ -64,14 +65,13 @@ class ProfilesScreen extends StatelessWidget {
     await showDialog<void>(
       context: context,
       builder: (c) => AlertDialog(
-        title: Text(
-          'Добавлено: ${r.profiles.length}, не принято: ${r.errors.length}',
-        ),
+        title: const Text('Импорт ссылок'),
         content: SizedBox(
           width: double.maxFinite,
           child: ListView(
             shrinkWrap: true,
             children: [
+              Text(manualImportSummary(r)),
               if (warning != null)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),

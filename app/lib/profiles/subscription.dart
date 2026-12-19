@@ -95,46 +95,117 @@ Future<String> _readSubscription(HttpClient client, Uri uri) async {
   throw const SubscriptionException('Слишком много перенаправлений подписки.');
 }
 
-/// Replaces one source and keeps IDs, cascade links and manually added profiles.
-List<Profile> replaceSubscriptionProfiles(String sourceId, List<Profile> profiles, String body) {
+/// Upper bound for one subscription. A larger body is refused whole.
+const maxSubscriptionProfiles = 4096;
+
+/// Counts for one parse of a subscription body, plus the list that would be
+/// saved if the caller applies it. [profiles] is the full saved list, not only
+/// the rows from this source.
+class SubscriptionImport {
+  const SubscriptionImport({
+    required this.profiles,
+    required this.processed,
+    required this.added,
+    required this.updated,
+    required this.unsupported,
+    required this.damaged,
+    required this.duplicates,
+    required this.errors,
+  });
+
+  final List<Profile> profiles;
+  final int processed;
+  final int added;
+  final int updated;
+  final int unsupported;
+  final int damaged;
+  final int duplicates;
+  final List<LinkError> errors;
+
+  /// A usable list that also contains rejected links.
+  bool get partial => unsupported > 0 || damaged > 0;
+
+  String get summary =>
+      'Обработано: $processed. Добавлено: $added. Обновлено: $updated. '
+      'Неподдерживаемых: $unsupported. Повреждённых: $damaged. Дубликатов: $duplicates.';
+}
+
+/// A known scheme or transport the core does not implement, as opposed to a
+/// broken line.
+bool isUnsupportedLinkReason(String reason) {
+  final text = reason.toLowerCase();
+  return text.contains('не поддержива') || text.contains('неизвестн');
+}
+
+String manualImportSummary(ParseResult result) {
+  final unsupported = result.errors.where((error) => isUnsupportedLinkReason(error.reason)).length;
+  return 'Обработано: ${result.profiles.length}. Добавлено: ${result.profiles.length}. '
+      'Обновлено: 0. Неподдерживаемых: $unsupported. '
+      'Повреждённых: ${result.errors.length - unsupported}. Дубликатов: 0.';
+}
+
+/// Plans a replacement of one source. Keeps IDs, cascade links and profiles
+/// that belong to other sources. Does not write anything.
+///
+/// An empty result throws, so a blank or fully rejected body cannot wipe a
+/// working list. One bad link does not: the caller decides whether to apply
+/// [SubscriptionImport.profiles].
+SubscriptionImport planSubscriptionImport(String sourceId, List<Profile> profiles, String body) {
   final parsed = parseMany(body);
-  if (parsed.profiles.isEmpty || parsed.errors.isNotEmpty) {
-    throw const SubscriptionException('Подписка пуста или содержит неподдерживаемые ссылки.');
+  final unsupported = parsed.errors.where((error) => isUnsupportedLinkReason(error.reason)).length;
+  if (parsed.profiles.isEmpty) {
+    throw const SubscriptionException('Подписка пуста или не содержит поддерживаемых профилей.');
   }
 
-  String connectionKey(Profile profile) => jsonEncode(
-    profile.toJson()
-      ..remove('id')
-      ..remove('name')
-      ..remove('detourId')
-      ..remove('subscriptionId'),
-  );
-
-  final previous = {
-    for (final profile in profiles)
-      if (profile.subscriptionId == sourceId) connectionKey(profile): profile,
-  };
+  final previous = <String, Profile>{};
+  for (final profile in profiles) {
+    if (profile.subscriptionId == sourceId) {
+      previous.putIfAbsent(profile.connectionKey, () => profile);
+    }
+  }
   final seen = <String>{};
   final replacement = <Profile>[];
+  var added = 0;
+  var updated = 0;
+  var duplicates = 0;
   for (final incoming in parsed.profiles) {
-    final key = connectionKey(incoming);
-    if (!seen.add(key)) continue;
-    final old = previous[key];
-    replacement.add(
-      Profile.fromJson({
-        ...incoming.toJson(),
-        'id': old?.id ?? incoming.id,
-        'subscriptionId': sourceId,
-        'detourId': ?old?.detourId,
-      }),
-    );
+    if (!seen.add(incoming.connectionKey)) {
+      duplicates++;
+      continue;
+    }
+    final old = previous[incoming.connectionKey];
+    if (old == null) {
+      added++;
+    } else {
+      updated++;
+    }
+    replacement.add(_carrySubscriptionProfile(old, incoming, sourceId));
+  }
+  if (replacement.length > maxSubscriptionProfiles) {
+    throw const SubscriptionException('В подписке больше 4096 профилей.');
   }
 
   final first = profiles.indexWhere((profile) => profile.subscriptionId == sourceId);
   final next = [...profiles.where((profile) => profile.subscriptionId != sourceId)];
   next.insertAll(first < 0 ? next.length : first, replacement);
-  return removeMissingDetours(next);
+  return SubscriptionImport(
+    profiles: removeMissingDetours(next),
+    processed: parsed.profiles.length,
+    added: added,
+    updated: updated,
+    unsupported: unsupported,
+    damaged: parsed.errors.length - unsupported,
+    duplicates: duplicates,
+    errors: parsed.errors,
+  );
 }
+
+Profile _carrySubscriptionProfile(Profile? old, Profile incoming, String sourceId) => Profile.fromJson({
+  ...incoming.toJson(),
+  'id': old?.id ?? incoming.id,
+  'subscriptionId': sourceId,
+  'detourId': ?old?.detourId,
+});
 
 List<Profile> removeMissingDetours(List<Profile> profiles) {
   final ids = profiles.map((profile) => profile.id).toSet();

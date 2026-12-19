@@ -33,6 +33,8 @@ class SubscriptionsController extends ChangeNotifier {
   bool subscriptionsLoadFailed = false;
   final updatingSubscriptions = <String>{};
   final subscriptionErrors = <String, String>{};
+  final pendingImports = <String, SubscriptionImport>{};
+  final lastImports = <String, SubscriptionImport>{};
   Timer? _timer;
 
   void useLoaded(List<ProfileSubscription> value) {
@@ -55,7 +57,11 @@ class SubscriptionsController extends ChangeNotifier {
     }
   }
 
-  Future<void> add(String text) async {
+  SubscriptionImport? pendingFor(String id) => pendingImports[id];
+
+  SubscriptionImport? lastImportFor(String id) => lastImports[id];
+
+  Future<String> add(String text) async {
     final uri = subscriptionUri(text);
     final id = await gate.run(() async {
       requireLoaded();
@@ -85,6 +91,7 @@ class SubscriptionsController extends ChangeNotifier {
       }
     });
     await refresh(id);
+    return id;
   }
 
   Future<void> setAutoRefresh(String id, bool enabled) => gate.run(() async {
@@ -95,45 +102,78 @@ class SubscriptionsController extends ChangeNotifier {
     ]);
   });
 
-  Future<void> refresh(String id) async {
+  /// [automatic] keeps the previous list when the body is only partly usable.
+  /// A manual refresh stores that plan in [pendingImports] until the user
+  /// confirms it. A network or storage failure never deletes profiles.
+  Future<SubscriptionImport?> refresh(String id, {bool automatic = false}) async {
     await gate.ready();
-    if (isDisposed() ||
-        !subscriptions.any((item) => item.id == id) ||
-        !updatingSubscriptions.add(id)) {
-      return;
+    if (isDisposed() || !subscriptions.any((item) => item.id == id) || !updatingSubscriptions.add(id)) {
+      return null;
     }
     subscriptionErrors.remove(id);
+    pendingImports.remove(id);
     publish();
     try {
       requireLoaded();
       final url = await store.readSubscriptionUrl(id);
       if (url == null) {
-        throw const SubscriptionException(
-          'Ссылка подписки недоступна в защищённом хранилище.',
-        );
+        throw const SubscriptionException('Ссылка подписки недоступна в защищённом хранилище.');
       }
       final body = await fetch(subscriptionUri(url));
-      await gate.run(() async {
-        if (isDisposed() || !subscriptions.any((item) => item.id == id)) return;
+      return await gate.run(() async {
+        if (isDisposed() || !subscriptions.any((item) => item.id == id)) return null;
         requireLoaded();
-        final next = replaceSubscriptionProfiles(id, profiles.profiles, body);
-        await profiles.replaceSaved(next);
-        final updated = DateTime.now();
-        await _save([
-          for (final item in subscriptions)
-            item.id == id ? item.copyWith(lastUpdated: updated) : item,
-        ]);
+        final plan = planSubscriptionImport(id, profiles.profiles, body);
+        lastImports[id] = plan;
+        if (plan.partial && automatic) {
+          subscriptionErrors[id] =
+              'Автообновление не применено: неподдерживаемых ${plan.unsupported}, '
+              'повреждённых ${plan.damaged}. Сохранён предыдущий список.';
+          return plan;
+        }
+        if (plan.partial) {
+          pendingImports[id] = plan;
+          return plan;
+        }
+        await _apply(id, plan);
+        return plan;
       });
     } catch (error) {
       if (subscriptions.any((item) => item.id == id)) {
-        subscriptionErrors[id] = error is SubscriptionException
-            ? error.message
-            : 'Не удалось обновить подписку.';
+        subscriptionErrors[id] = switch (error) {
+          SubscriptionException(:final message) => message,
+          ProfileStorageException(:final message) => message,
+          _ => 'Не удалось обновить подписку.',
+        };
       }
+      return null;
     } finally {
       updatingSubscriptions.remove(id);
       publish();
     }
+  }
+
+  Future<void> applyPending(String id) => gate.run(() async {
+    requireLoaded();
+    final plan = pendingImports[id];
+    if (plan == null || !subscriptions.any((item) => item.id == id)) return;
+    await _apply(id, plan);
+    pendingImports.remove(id);
+  });
+
+  void discardPending(String id) {
+    if (pendingImports.remove(id) == null) return;
+    if (subscriptions.any((item) => item.id == id)) {
+      subscriptionErrors[id] = 'Обновление не применено. Сохранён предыдущий список.';
+    }
+    publish();
+  }
+
+  Future<void> _apply(String id, SubscriptionImport plan) async {
+    await profiles.replaceSaved(plan.profiles);
+    final updated = DateTime.now();
+    await _save([for (final item in subscriptions) item.id == id ? item.copyWith(lastUpdated: updated) : item]);
+    subscriptionErrors.remove(id);
   }
 
   Future<void> delete(String id) => gate.run(() async {
@@ -145,6 +185,8 @@ class SubscriptionsController extends ChangeNotifier {
     await _save(subscriptions.where((item) => item.id != id).toList());
     await store.deleteSubscriptionUrl(id);
     subscriptionErrors.remove(id);
+    pendingImports.remove(id);
+    lastImports.remove(id);
   });
 
   Future<void> updateDue() async {
@@ -152,7 +194,7 @@ class SubscriptionsController extends ChangeNotifier {
     for (final item in subscriptions) {
       if (isDisposed()) return;
       if (item.autoRefresh && (item.lastUpdated?.isBefore(cutoff) ?? true)) {
-        await refresh(item.id);
+        await refresh(item.id, automatic: true);
       }
     }
   }
