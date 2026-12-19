@@ -1,4 +1,4 @@
-# Yotavpn core. Pinned to sing-box v1.14.9 (see go.mod).
+# Yotavpn core. Pinned to sing-box v1.14.9, replaced by the XHTTP fork (see go.mod).
 TAGS    ?= with_quic,with_utls,with_gvisor,with_clash_api,badlinkname,tfogo_checklinkname0
 # Matches release/LDFLAGS in the pinned sing-box version.
 LINKNAME_FLAGS ?= -checklinkname=0

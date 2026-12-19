@@ -3,6 +3,7 @@ module github.com/assassins377/yotavpn/core
 go 1.27.3
 
 require (
+	github.com/miekg/dns v1.1.72
 	github.com/sagernet/netlink v0.0.0-20261125120807-b006b90aa077
 	github.com/sagernet/sing v0.9.7-0.20261206004712-46da6330808e
 	github.com/sagernet/sing-box v1.14.9
@@ -78,7 +79,6 @@ require (
 	github.com/mdlayher/socket v0.6.0 // indirect
 	github.com/metacubex/utls v1.9.0-alpha.1 // indirect
 	github.com/mholt/acmez/v3 v3.1.6 // indirect
-	github.com/miekg/dns v1.1.72 // indirect
 	github.com/mitchellh/go-ps v1.0.0 // indirect
 	github.com/openai/openai-go/v3 v3.26.0 // indirect
 	github.com/pierrec/lz4/v4 v4.1.26 // indirect
@@ -182,3 +182,7 @@ require (
 	lukechampine.com/blake3 v1.3.0 // indirect
 	zombiezen.com/go/capnproto2 v2.18.2+incompatible // indirect
 )
+
+// The public fork adds the experimental XHTTP client on top of upstream v1.14.9.
+// Remove this line and rebuild to return to the unmodified sing-box module.
+replace github.com/sagernet/sing-box => github.com/assassins377/sing-box v1.14.9-yotavpn.1
