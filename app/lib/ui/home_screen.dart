@@ -301,6 +301,17 @@ class _SmartConnectPanel extends StatelessWidget {
             });
           },
         ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('XHTTP в автовыборе'),
+          subtitle: const Text(
+            'Экспериментальные профили подставляются сами только с этим согласием. Вручную выбранный профиль не меняется.',
+          ),
+          value: state.settings.allowExperimentalCandidates,
+          onChanged: (value) {
+            state.updateSettings((current) => current.copyWith(allowExperimentalCandidates: value));
+          },
+        ),
         if (mode == SmartConnectMode.subscription)
           DropdownButton<String>(
             isExpanded: true,

@@ -55,6 +55,7 @@ SmartPlan chooseSmartPlan({
   String? subscriptionId,
   String? group,
   Set<String> exclude = const {},
+  bool allowExperimental = false,
 }) {
   final pool = switch (mode) {
     SmartConnectMode.manual => const <Profile>[],
@@ -74,8 +75,15 @@ SmartPlan chooseSmartPlan({
     SmartConnectMode.favorites => 'избранном',
     SmartConnectMode.manual => 'ручном режиме',
   };
-  final waiting = [for (final profile in pool) if (!exclude.contains(profile.id)) profile];
+  final eligible = [for (final profile in pool) if (!exclude.contains(profile.id)) profile];
+  final waiting = [
+    for (final profile in eligible)
+      if (allowExperimental || !profile.experimentalTransport) profile,
+  ];
   if (waiting.isEmpty) {
+    if (!allowExperimental && eligible.any((profile) => profile.experimentalTransport)) {
+      return const SmartPlan(chain: [], explanation: 'Экспериментальные профили не выбираются автоматически.');
+    }
     final explanation = pool.isEmpty
         ? 'Нет профилей в $sourceName.'
         : 'В этом поиске больше нет кандидатов.';

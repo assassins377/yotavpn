@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'profile.dart';
 
 /// Share link for a profile. The result contains the profile secret.
@@ -65,7 +67,19 @@ Map<String, String> _transportQuery(Profile profile) => {
   if (profile.path.isNotEmpty) 'path': profile.path,
   if (profile.hostHeader.isNotEmpty) 'host': profile.hostHeader,
   if (profile.insecure) 'allowInsecure': '1',
+  if (profile.transport == 'xhttp') 'mode': profile.xhttpMode.isEmpty ? 'auto' : profile.xhttpMode,
+  if (profile.transport == 'xhttp' && _xhttpExtra(profile).isNotEmpty) 'extra': _xhttpExtra(profile),
 };
+
+String _xhttpExtra(Profile profile) {
+  final body = <String, String>{
+    if (profile.xPaddingBytes.isNotEmpty) 'xPaddingBytes': profile.xPaddingBytes,
+    if (profile.scMaxEachPostBytes.isNotEmpty) 'scMaxEachPostBytes': profile.scMaxEachPostBytes,
+    if (profile.scMinPostsIntervalMs.isNotEmpty) 'scMinPostsIntervalMs': profile.scMinPostsIntervalMs,
+  };
+  if (body.isEmpty) return '';
+  return base64Url.encode(utf8.encode(jsonEncode(body)));
+}
 
 String _link(String scheme, String secret, Profile profile, Map<String, String> query, {String? user}) {
   final encodedUser = user ?? Uri.encodeComponent(secret);

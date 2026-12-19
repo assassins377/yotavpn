@@ -354,6 +354,16 @@ class ConfigGenerator {
           if (p.hostHeader.isNotEmpty)
             'host': p.hostHeader.split(',').map((e) => e.trim()).toList(),
         };
+      case 'xhttp':
+        return {
+          'type': 'xhttp',
+          'path': p.path.isEmpty ? '/' : p.path,
+          'mode': p.xhttpMode.isEmpty ? 'auto' : p.xhttpMode,
+          if (p.hostHeader.isNotEmpty) 'host': p.hostHeader,
+          if (p.xPaddingBytes.isNotEmpty) 'x_padding_bytes': p.xPaddingBytes,
+          if (p.scMaxEachPostBytes.isNotEmpty) 'sc_max_each_post_bytes': p.scMaxEachPostBytes,
+          if (p.scMinPostsIntervalMs.isNotEmpty) 'sc_min_posts_interval_ms': p.scMinPostsIntervalMs,
+        };
     }
     return null;
   }

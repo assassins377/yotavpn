@@ -171,6 +171,36 @@ void main() {
       );
     });
 
+    test('experimental xhttp stays out of automatic choice until allowed', () {
+      final plain = _profile('Plain', id: 'p', favorite: true, delayMs: 100, checkedAt: now);
+      final xhttp = parseLink(
+        'vless://11111111-2222-3333-4444-555555555555@x.example.com:443?type=xhttp&security=tls#X',
+      ).copyWith(favorite: true);
+      final blocked = chooseSmartPlan(
+        mode: SmartConnectMode.favorites,
+        profiles: [xhttp, plain],
+        stats: const {},
+        now: now,
+      );
+      expect(blocked.chain.map((profile) => profile.name), ['Plain']);
+      final allowed = chooseSmartPlan(
+        mode: SmartConnectMode.favorites,
+        profiles: [xhttp, plain],
+        stats: const {},
+        now: now,
+        allowExperimental: true,
+      );
+      expect(allowed.chain.map((profile) => profile.name), contains('X'));
+      final only = chooseSmartPlan(
+        mode: SmartConnectMode.favorites,
+        profiles: [xhttp],
+        stats: const {},
+        now: now,
+      );
+      expect(only.chain, isEmpty);
+      expect(only.explanation, 'Экспериментальные профили не выбираются автоматически.');
+    });
+
     test('bad config is skipped when any other candidate exists, and the chain stops at 3', () {
       final profiles = [
         for (var i = 0; i < 5; i++) _profile('N$i', id: 'n$i', delayMs: 100 + i, checkedAt: now, favorite: true),
@@ -799,6 +829,7 @@ void main() {
     addTearDown(state.dispose);
     await state.load();
     expect(state.settings.sameConnectionAs(state.settings.copyWith(smartMode: SmartConnectMode.favorites)), isTrue);
+    expect(state.settings.sameConnectionAs(state.settings.copyWith(allowExperimentalCandidates: true)), isTrue);
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(

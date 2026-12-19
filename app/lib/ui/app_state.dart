@@ -608,6 +608,7 @@ class AppState extends ChangeNotifier {
       now: _clock(),
       subscriptionId: settings.smartSubscriptionId,
       group: settings.smartGroup,
+      allowExperimental: settings.allowExperimentalCandidates,
     );
     _smartExplanation = plan.explanation;
     _signals.ping();

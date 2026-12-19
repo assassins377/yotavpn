@@ -62,6 +62,7 @@ class AppSettings {
     this.androidSplit = AndroidSplit.all,
     this.androidPackages = const [],
     this.smartMode = SmartConnectMode.manual,
+    this.allowExperimentalCandidates = false,
     this.smartSubscriptionId,
     this.smartGroup = '',
     this.probeParallelism = 3,
@@ -110,6 +111,11 @@ class AppSettings {
   /// Automatic server choice. It does not change the tunnel of an already
   /// selected profile, so it is not part of [sameConnectionAs].
   final SmartConnectMode smartMode;
+
+  /// Automatic Smart Connect may try an experimental XHTTP profile only after
+  /// the user turns this on. A manually selected profile is unaffected.
+  final bool allowExperimentalCandidates;
+
   final String? smartSubscriptionId;
   final String smartGroup;
 
@@ -187,6 +193,7 @@ class AppSettings {
     AndroidSplit? androidSplit,
     List<String>? androidPackages,
     SmartConnectMode? smartMode,
+    bool? allowExperimentalCandidates,
     String? smartSubscriptionId,
     bool clearSmartSubscription = false,
     String? smartGroup,
@@ -215,6 +222,7 @@ class AppSettings {
         ? this.androidPackages
         : _androidPackages(androidPackages),
     smartMode: smartMode ?? this.smartMode,
+    allowExperimentalCandidates: allowExperimentalCandidates ?? this.allowExperimentalCandidates,
     smartSubscriptionId: clearSmartSubscription ? null : smartSubscriptionId ?? this.smartSubscriptionId,
     smartGroup: smartGroup ?? this.smartGroup,
     probeParallelism: (probeParallelism ?? this.probeParallelism).clamp(1, 8),
@@ -240,6 +248,7 @@ class AppSettings {
     if (androidSplit != AndroidSplit.all) 'androidSplit': androidSplit.name,
     if (androidPackages.isNotEmpty) 'androidPackages': androidPackages,
     if (smartMode != SmartConnectMode.manual) 'smartMode': smartMode.name,
+    if (allowExperimentalCandidates) 'allowExperimentalCandidates': true,
     if (smartSubscriptionId != null) 'smartSubscriptionId': smartSubscriptionId,
     if (smartGroup.isNotEmpty) 'smartGroup': smartGroup,
     if (probeParallelism != 3) 'probeParallelism': probeParallelism,
@@ -278,6 +287,7 @@ class AppSettings {
       _ => const [],
     },
     smartMode: SmartConnectMode.values.asNameMap()[j['smartMode']] ?? SmartConnectMode.manual,
+    allowExperimentalCandidates: j['allowExperimentalCandidates'] == true,
     smartSubscriptionId: switch (j['smartSubscriptionId']) {
       final String id when id.isNotEmpty && id.length <= 80 => id,
       _ => null,

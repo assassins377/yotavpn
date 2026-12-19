@@ -83,11 +83,64 @@ void main() {
       expect(() => parseLink('vless://$uuid@example.com:443?security=reality&sni=a.com'), throwsFormatException);
     });
 
-    test('rejects xhttp with explanation', () {
-      expect(
-        () => parseLink('vless://$uuid@example.com:443?type=xhttp&security=reality&pbk=$pbk'),
-        throwsA(isA<FormatException>().having((e) => e.message, 'message', contains('XHTTP'))),
+    test('accepts xhttp reality', () {
+      final extra = base64Url.encode(
+        utf8.encode('{"xPaddingBytes":"100-1000","scMaxEachPostBytes":"1000000","scMinPostsIntervalMs":"30"}'),
       );
+      final p = parseLink(
+        'vless://$uuid@example.com:443?type=xhttp&security=reality&pbk=$pbk&mode=stream-one&path=%2Fxh&extra=$extra',
+      );
+      expect(p.transport, 'xhttp');
+      expect(p.experimentalTransport, isTrue);
+      expect(p.xhttpMode, 'stream-one');
+      expect(p.path, '/xh');
+      expect(p.security, 'reality');
+      expect(p.xPaddingBytes, '100-1000');
+      expect(p.scMaxEachPostBytes, '1000000');
+      expect(p.scMinPostsIntervalMs, '30');
+      expect(p.protocolLabel, contains('эксперимент'));
+    });
+
+    test('rejects xhttp vision, http3, split download, unknown extra and a bad extra', () {
+      expect(
+        () => parseLink('vless://$uuid@example.com:443?type=xhttp&security=reality&pbk=$pbk&flow=xtls-rprx-vision'),
+        throwsA(isA<FormatException>().having((e) => e.message, 'message', contains('xtls-rprx-vision'))),
+      );
+      expect(
+        () => parseLink('vless://$uuid@example.com:443?type=xhttp&security=tls&alpn=h3'),
+        throwsA(isA<FormatException>().having((e) => e.message, 'message', contains('HTTP/3'))),
+      );
+      final split = base64Url.encode(utf8.encode('{"downloadSettings":{"address":"other.example.com"}}'));
+      expect(
+        () => parseLink('vless://$uuid@example.com:443?type=xhttp&security=tls&extra=$split'),
+        throwsA(isA<FormatException>().having((e) => e.message, 'message', contains('Раздельные'))),
+      );
+      final mux = base64Url.encode(utf8.encode('{"xmux":{"maxConcurrency":"8-16"}}'));
+      expect(
+        () => parseLink('vless://$uuid@example.com:443?type=xhttp&security=tls&extra=$mux'),
+        throwsA(isA<FormatException>().having((e) => e.message, 'message', contains('xmux'))),
+      );
+      expect(
+        () => parseLink('vless://$uuid@example.com:443?type=xhttp&security=tls&mode=kcp'),
+        throwsA(isA<FormatException>().having((e) => e.message, 'message', contains('Неизвестный режим'))),
+      );
+      expect(
+        () => parseLink('vless://$uuid@example.com:443?type=xhttp&security=none&mode=stream-one'),
+        throwsA(isA<FormatException>().having((e) => e.message, 'message', contains('stream-one'))),
+      );
+      expect(
+        () => parseLink('vless://$uuid@example.com:443?type=xhttp&security=tls&extra=%%%'),
+        throwsA(isA<FormatException>().having((e) => e.message, 'message', contains('не разбирается'))),
+      );
+    });
+
+    test('a saved profile without xhttp fields stays plain', () {
+      final stored = parseLink('vless://$uuid@example.com:443?type=tcp&security=none').toJson()..remove('xhttpMode');
+      final again = Profile.fromJson(stored);
+      expect(again.transport, 'tcp');
+      expect(again.xhttpMode, isEmpty);
+      expect(again.experimentalTransport, isFalse);
+      expect(again.connectionKey, parseLink('vless://$uuid@example.com:443?type=tcp&security=none').connectionKey);
     });
 
     test('rejects bad port', () {

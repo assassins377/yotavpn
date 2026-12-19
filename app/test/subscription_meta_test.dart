@@ -106,6 +106,7 @@ void main() {
       'tuic://11111111-2222-3333-4444-555555555555:pw@tuic.example.com:443?sni=tuic.example.com&congestion_control=bbr#U',
       'ss://YWVzLTI1Ni1nY206cHc@s.example.com:8388#S',
       'vmess://11111111-2222-3333-4444-555555555555@vmess.example.com:443?type=tcp&security=tls&sni=vmess.example.com#M',
+      'vless://11111111-2222-3333-4444-555555555555@x.example.com:443?type=xhttp&security=tls&sni=x.example.com&path=%2Fxh&mode=packet-up&encryption=none#X',
     ];
     for (final link in links) {
       final profile = parseLink(link);

@@ -100,6 +100,13 @@ void main() {
       'headers': {'Host': 'cdn.example.com'},
     });
     expect((wo['tls'] as Map)['server_name'], 'cdn.example.com', reason: 'falls back to host header');
+
+    final x = parseLink(
+      'vless://$uuid@x.example.com:443?type=xhttp&security=reality&pbk=$pbk&host=cdn.example.com&path=%2Fxh&mode=packet-up',
+    );
+    final xo = ob(gen.generate(x, const AppSettings()), 'proxy');
+    expect(xo['transport'], {'type': 'xhttp', 'path': '/xh', 'mode': 'packet-up', 'host': 'cdn.example.com'});
+    expect(xo['flow'], isNull);
   });
 
   test('VLESS without security has no tls block', () {

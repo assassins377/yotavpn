@@ -232,6 +232,7 @@ class ConnectionController {
       subscriptionId: search.subscriptionId,
       group: search.group,
       exclude: search.tried,
+      allowExperimental: current.settings.allowExperimentalCandidates,
     );
     if (plan.chain.isEmpty) return null;
     final viable = <Profile>[];
