@@ -9,7 +9,9 @@ import '../core/connection_controller.dart';
 import '../core/core_diagnostics.dart';
 import '../core/core_service.dart';
 import '../core/performance_log.dart';
+import '../core/profile_probe.dart';
 import '../core/session_memory.dart';
+import '../core/smart_select.dart';
 import '../core/traffic_account.dart';
 import '../core/work_log.dart';
 import '../core/masked_server_ip.dart';
@@ -18,6 +20,7 @@ import '../platform/proxy_controller.dart';
 import '../platform/system_proxy.dart';
 import '../profiles/link_parser.dart';
 import '../profiles/profile.dart';
+import '../profiles/profile_stats.dart';
 import '../profiles/profile_store.dart';
 import '../profiles/subscription.dart';
 import 'logs_controller.dart';
@@ -42,8 +45,13 @@ class AppState extends ChangeNotifier {
     this.diagnosticsEnabled = false,
     Future<SubscriptionDocument> Function(Uri)? fetchSubscription,
     Future<int> Function(CoreDiagnostics)? measureConnection,
+    Future<int> Function(CoreDiagnostics diagnostics, String tag)? measureTag,
+    Future<bool> Function()? hasInternet,
+    DateTime Function()? clock,
     WorkLog? workLog,
   }) : _fetchSubscription = fetchSubscription ?? downloadSubscription,
+       _hasInternet = hasInternet ?? lookupInternet,
+       _clock = clock ?? DateTime.now,
        _workLog = workLog,
        isAndroid = isAndroid ?? (!kIsWeb && Platform.isAndroid),
        store = store ?? ProfileStore(),
@@ -93,7 +101,11 @@ class AppState extends ChangeNotifier {
       onLog: _logs.add,
       session: SessionMemory(),
       measureConnection: measureConnection,
+      measureTag: measureTag,
+      hasInternet: () => _hasInternet(),
+      onConnected: _rememberConnection,
     );
+    _probe = ProfileProbe(measure: _connection.measureBatch, now: _clock);
     _logs.listenToCore(core.logs);
     _performance?.prime(CoreStatus.stopped);
     for (final slice in <Listenable>[
@@ -125,6 +137,8 @@ class AppState extends ChangeNotifier {
   final ProfileStore store;
   final SystemProxy systemProxy;
   final Future<SubscriptionDocument> Function(Uri) _fetchSubscription;
+  final Future<bool> Function() _hasInternet;
+  final DateTime Function() _clock;
 
   final _signals = _ConnectionSignals();
   late final LogsController _logs;
@@ -135,6 +149,13 @@ class AppState extends ChangeNotifier {
   late final SettingsController _settings;
   late final SubscriptionsController _subscriptions;
   late final ConnectionController _connection;
+  late final ProfileProbe _probe;
+  final Map<String, ProfileStat> _stats = {};
+  String? _statsSaveError;
+  String? _smartExplanation;
+  String? _checkNote;
+  int _autoEpoch = 0;
+  Future<void>? _autoConnect;
 
   /// Home: connection, the selected profile, and the mode shown on the button.
   late final Listenable homeListenable;
@@ -181,7 +202,7 @@ class AppState extends ChangeNotifier {
   void _onConnection() {
     if (_disposed) return;
     _signals.ping();
-    final running = _connection.status == CoreStatus.running
+    final running = !_connection.coreHeldForProbe && _connection.status == CoreStatus.running
         ? _connection.diagnostics
         : null;
     _traffic.follow(running);
@@ -211,8 +232,8 @@ class AppState extends ChangeNotifier {
   set selectedId(String? value) => _profiles.selectedId = value;
   AppSettings get settings => _settings.settings;
   set settings(AppSettings value) => _settings.settings = value;
-  CoreStatus get status => _connection.status;
-  String? get lastError => _connection.lastError;
+  CoreStatus get status => _connection.coreHeldForProbe ? CoreStatus.stopped : _connection.status;
+  String? get lastError => _connection.coreHeldForProbe ? null : _connection.lastError;
 
   Profile? get selected => _profiles.selected;
 
@@ -334,8 +355,33 @@ class AppState extends ChangeNotifier {
     return '$what — применится после ручного переподключения';
   }
 
-  bool get isActive => _connection.isActive;
+  bool get isActive => !_connection.coreHeldForProbe && _connection.isActive;
   bool get reconnecting => _connection.recovering != null;
+  String? get failoverReason => _connection.failoverReason;
+  bool get recoveryExhausted => _connection.recoveryExhausted;
+  String? get smartExplanation => _smartExplanation;
+  bool get checkingServers => _probe.running;
+  int get checksDone => _probe.done;
+  int get checksTotal => _probe.total;
+  String? get statsSaveError => _statsSaveError;
+
+  /// Why a full check cannot run, or the platform limit while it does.
+  String? get checkLimitation {
+    final parts = <String>[
+      ?_checkNote,
+      ?_probe.limitation,
+      if (isAndroid && _probe.running)
+        'На Android проверка на мгновение показывает уведомление VPN. Второй туннель не создаётся и трафик не перехватывается.',
+    ];
+    return parts.isEmpty ? null : parts.join(' ');
+  }
+
+  ProfileCheckState checkState(Profile profile) => effectiveCheckState(
+    profile,
+    _stats[profile.id],
+    _clock(),
+    checking: _probe.isChecking(profile.id),
+  );
 
   bool get isLoadingProfiles => _profiles.isLoadingProfiles;
   String? get profilesLoadError => _profiles.profilesLoadError;
@@ -377,6 +423,12 @@ class AppState extends ChangeNotifier {
     try {
       try {
         _profiles.useLoadedProfiles(await store.loadProfiles());
+        _stats
+          ..clear()
+          ..addAll(await store.loadStats());
+        if (_profiles.profilesLoadError == null) {
+          _profiles.useLoadedProfiles([for (final profile in _profiles.profiles) _displayProfile(profile)]);
+        }
       } catch (error) {
         _profiles.failProfiles(error);
         _logs.add(CoreLogLine('error', 'Не удалось загрузить профили: $error'));
@@ -460,11 +512,148 @@ class AppState extends ChangeNotifier {
     AppSettings Function(AppSettings current) update,
   ) => _settings.update(update);
 
-  Future<void> toggle() => _connection.toggle();
-  Future<void> connect() => _connection.connect();
-  Future<void> disconnect() => _connection.disconnect();
+  Future<void> toggle() {
+    if (settings.smartMode == SmartConnectMode.manual && !_probe.running) return _connection.toggle();
+    if (reconnecting || isActive) return disconnect();
+    final pending = _autoConnect;
+    if (pending != null) return pending;
+    return connect();
+  }
+
+  Future<void> connect() {
+    if (settings.smartMode == SmartConnectMode.manual) {
+      _connection.clearChain();
+      if (!_probe.running) return _connection.connect();
+      return _probe.cancel().then((_) => _connection.connect());
+    }
+    final pending = _autoConnect;
+    if (pending != null) return pending;
+    final run = _connectAuto();
+    _autoConnect = run;
+    return run.whenComplete(() {
+      if (identical(_autoConnect, run)) _autoConnect = null;
+    });
+  }
+
+  Future<void> disconnect() {
+    _autoEpoch++;
+    return _connection.disconnect();
+  }
+
+  Future<void> _connectAuto() async {
+    final epoch = _autoEpoch;
+    if (_probe.running) await _probe.cancel();
+    if (epoch != _autoEpoch) return;
+    final online = await _hasInternet();
+    _connection.noteInternet(online);
+    if (epoch != _autoEpoch) return;
+    if (!online) {
+      _smartExplanation = 'Нет подключения к интернету.';
+      _connection.failIdle(_smartExplanation!);
+      _signals.ping();
+      return;
+    }
+    final plan = chooseSmartPlan(
+      mode: settings.smartMode,
+      profiles: profiles,
+      stats: _stats,
+      now: _clock(),
+      subscriptionId: settings.smartSubscriptionId,
+      group: settings.smartGroup,
+    );
+    _smartExplanation = plan.explanation;
+    _signals.ping();
+    if (plan.profile == null) {
+      _connection.failIdle(plan.explanation);
+      return;
+    }
+    if (epoch != _autoEpoch) return;
+    _connection.armChain(plan.chain);
+    await _connection.connect();
+  }
+
+  Future<void> checkProfiles(Iterable<Profile> requested) {
+    final list = requested.toList();
+    if (list.isEmpty) return Future<void>.value();
+    _checkNote = diagnosticsEnabled ? null : 'Полная проверка недоступна: локальный Clash API выключен. Результаты не подменяются.';
+    if (!diagnosticsEnabled) {
+      _signals.ping();
+      return Future<void>.value();
+    }
+    _probe.parallelism = settings.probeParallelism;
+    return _probe.check(profiles: list, apply: _applySamples, onProgress: _signals.ping);
+  }
+
+  Future<void> checkServer(String id) => checkProfiles(profiles.where((profile) => profile.id == id));
+
+  Future<void> checkGroup(String name) =>
+      checkProfiles(profiles.where((profile) => profile.customGroup == name));
+
+  Future<void> checkSubscription(String id) =>
+      checkProfiles(profiles.where((profile) => profile.subscriptionId == id));
+
+  Future<void> cancelChecks() => _probe.cancel();
   Future<void> checkConnection() => _connection.checkConnection();
   Future<void> shutdown() => _connection.shutdown();
+
+  Profile _displayProfile(Profile profile) {
+    final stat = _stats[profile.id];
+    if (stat != null && stat.stamp != connectionStamp(profile)) {
+      return profile.copyWith(clearDelay: true, clearCheckedAt: true, clearConnectedAt: true, consecutiveErrors: 0);
+    }
+    return applyStat(profile, stat);
+  }
+
+  void _rememberConnection(Profile profile) {
+    if (_disposed) return;
+    final live = profiles.where((item) => item.id == profile.id).firstOrNull ?? profile;
+    _stats[live.id] = recordConnection(live, _stats[live.id], _clock());
+    _showStats();
+    unawaited(_persistStats());
+  }
+
+  Future<void> _applySamples(List<ProbeSample> samples) async {
+    if (_disposed || samples.isEmpty) return;
+    final byId = {for (final profile in profiles) profile.id: profile};
+    var changed = false;
+    for (final sample in samples) {
+      final profile = byId[sample.id];
+      if (profile == null || sample.outcome == ProfileCheckState.unchecked) continue;
+      final next = nextStat(
+        profile: profile,
+        current: _stats[profile.id],
+        outcome: sample.outcome,
+        startedAt: sample.startedAt,
+        finishedAt: _clock(),
+        delayMs: sample.delayMs,
+        stampAtStart: sample.stamp,
+      );
+      if (next == null || next == _stats[profile.id]) continue;
+      _stats[profile.id] = next;
+      changed = true;
+    }
+    if (!changed) return;
+    _showStats();
+    await _persistStats();
+  }
+
+  void _showStats() {
+    _profiles.showMeasured([for (final profile in profiles) _displayProfile(profile)]);
+  }
+
+  Future<void> _persistStats() async {
+    try {
+      await store.saveStats(_stats);
+      if (_statsSaveError != null) {
+        _statsSaveError = null;
+        _signals.ping();
+      }
+    } catch (_) {
+      _statsSaveError = 'Не удалось сохранить статистику проверок.';
+      _logs.add(CoreLogLine('error', _statsSaveError!));
+      _signals.ping();
+    }
+  }
 
   void clearLogs() => _logs.clear();
 
@@ -473,6 +662,7 @@ class AppState extends ChangeNotifier {
     _disposed = true;
     _performance?.dispose();
     _traffic.dispose();
+    unawaited(_probe.cancel());
     _connection.dispose();
     for (final slice in <ChangeNotifier>[
       _profiles,
@@ -494,4 +684,15 @@ class AppState extends ChangeNotifier {
 
 class _ConnectionSignals extends ChangeNotifier {
   void ping() => notifyListeners();
+}
+
+/// Direct lookup used only to tell "no internet" from a dead server.
+/// A successful answer is not proof that a VPN profile works.
+Future<bool> lookupInternet() async {
+  try {
+    final records = await InternetAddress.lookup('dns.google').timeout(const Duration(seconds: 3));
+    return records.any((record) => record.rawAddress.isNotEmpty);
+  } catch (_) {
+    return false;
+  }
 }

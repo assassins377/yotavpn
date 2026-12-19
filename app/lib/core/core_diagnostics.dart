@@ -92,10 +92,10 @@ class CoreDiagnostics {
     }
   }
 
-  Future<int> measureDelay() async {
+  Future<int> measureDelay({String tag = 'proxy'}) async {
     final client = _client();
     try {
-      final response = await _get(client, '/proxies/proxy/delay', {'url': probeUrl, 'timeout': '8000'});
+      final response = await _get(client, '/proxies/$tag/delay', {'url': probeUrl, 'timeout': '8000'});
       final body = await utf8.decoder.bind(response).join().timeout(const Duration(seconds: 3));
       return (jsonDecode(body) as Map<String, dynamic>)['delay'] as int;
     } finally {

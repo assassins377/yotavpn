@@ -53,6 +53,12 @@ class ProfilesController extends ChangeNotifier {
     profilesLoadError = null;
   }
 
+  /// Shows measured fields without rewriting the stored profile catalog.
+  void showMeasured(List<Profile> value) {
+    profiles = value;
+    publish();
+  }
+
   void failProfiles(Object error) => profilesLoadError = '$error';
 
   void useSelected(String? id) => selectedId = id;

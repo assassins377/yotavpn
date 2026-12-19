@@ -12,6 +12,15 @@ typedef RecoveryState = ({
   bool enabled,
 });
 
+/// Automatic failover stays inside this controller. Manual mode ignores it.
+class RecoveryPolicy {
+  const RecoveryPolicy({required this.manual, required this.internet, this.fallback});
+
+  final bool manual;
+  final bool internet;
+  final ConnectionSnapshot? Function(ConnectionSnapshot failed)? fallback;
+}
+
 /// Owns the retry policy and health probes. Actual restarts use the same
 /// serialized lifecycle as a manual connect or disconnect.
 class RecoveryController {
@@ -19,12 +28,14 @@ class RecoveryController {
     required this._readState,
     required this._restore,
     required this._onChange,
+    this._readPolicy,
     Future<int> Function(CoreDiagnostics)? measureConnection,
   }) : _measureConnection = measureConnection ?? _measureDelay;
 
   final RecoveryState Function() _readState;
   final Future<void> Function(ConnectionSnapshot) _restore;
   final void Function() _onChange;
+  final RecoveryPolicy Function()? _readPolicy;
   final Future<int> Function(CoreDiagnostics) _measureConnection;
 
   ConnectionSnapshot? _snapshot;
@@ -38,6 +49,18 @@ class RecoveryController {
   bool _checkingConnection = false;
   int? _delayMs;
   int? get delayMs => _delayMs;
+  int _sameServerAttempts = 0;
+  int _switches = 0;
+  int _healthRestarts = 0;
+  bool _confirmed = false;
+  bool _exhausted = false;
+  bool _stickyReason = false;
+  String? _reason;
+  bool get exhausted => _exhausted;
+  String? get reason => _reason;
+
+  /// A failed restart is a confirmed break. A dead control page alone is not.
+  void confirmFailure() => _confirmed = true;
 
   static Future<int> _measureDelay(CoreDiagnostics session) => session.measureDelay();
 
@@ -50,6 +73,27 @@ class RecoveryController {
     _retryCount = 0;
     _healthFailures = 0;
     _hasSuccessfulProbe = false;
+    _sameServerAttempts = 0;
+    _switches = 0;
+    _healthRestarts = 0;
+    _confirmed = false;
+    _exhausted = false;
+    _stickyReason = false;
+    _reason = null;
+  }
+
+  /// The network is down. The same server stays selected and this is not its fault.
+  void noteOffline() {
+    final snapshot = _snapshot;
+    if (snapshot == null) return;
+    _cancelRetry();
+    _confirmed = false;
+    if (_sameServerAttempts > 0) _sameServerAttempts--;
+    if (_retryCount > 0) _retryCount--;
+    _stickyReason = false;
+    _reason = 'Нет подключения к интернету. Повторяем тот же сервер, это не ошибка сервера.';
+    _arm(const Duration(seconds: 15), snapshot);
+    _onChange();
   }
 
   void clearProbe() {
@@ -62,11 +106,13 @@ class RecoveryController {
     if (!_canProbe(state)) return;
     _cancelRetry();
     _snapshot = null;
-    if (state.diagnostics == null) {
-      _retryCount = 0;
-    } else {
-      _scheduleProbe(const Duration(seconds: 5));
-    }
+    _sameServerAttempts = 0;
+    _switches = 0;
+    _confirmed = false;
+    _exhausted = false;
+    _retryCount = 0;
+    if (!_stickyReason) _reason = null;
+    if (state.diagnostics != null) _scheduleProbe(const Duration(seconds: 5));
   }
 
   /// Restart only after two failed probes of a previously reachable endpoint.
@@ -102,7 +148,33 @@ class RecoveryController {
         _hasSuccessfulProbe = true;
         _healthFailures = 0;
         _retryCount = 0;
+        _healthRestarts = 0;
+        if (!_stickyReason && _reason != null) {
+          _reason = null;
+          _onChange();
+        }
       } else if (_hasSuccessfulProbe && ++_healthFailures >= 2) {
+        final policy = _readPolicy?.call();
+        final manual = policy?.manual ?? true;
+        if (!manual && policy?.internet == false) {
+          _healthFailures = 0;
+          _stickyReason = false;
+          _reason = 'Нет подключения к интернету. Повторяем тот же сервер, это не ошибка сервера.';
+          _scheduleProbe(const Duration(seconds: 15));
+          _onChange();
+          return;
+        }
+        // One restart can recover a stuck tunnel. Another dead probe of the
+        // same page is not a reason to replace a server that is still up.
+        if (!manual && _healthRestarts >= 1) {
+          _healthFailures = 0;
+          _stickyReason = false;
+          _reason = 'Контрольный сайт недоступен. Работающий сервер не заменяем: это не доказывает отказ VPN.';
+          _scheduleProbe(const Duration(seconds: 45));
+          _onChange();
+          return;
+        }
+        if (!manual) _healthRestarts++;
         begin(active);
         _onChange();
         return;
@@ -112,10 +184,12 @@ class RecoveryController {
     if (delayChanged) _onChange();
   }
 
-  void begin(ConnectionSnapshot lost) {
+  void begin(ConnectionSnapshot lost, {bool confirmed = false}) {
     _cancelProbe();
     _healthFailures = 0;
     _snapshot = lost;
+    _confirmed = confirmed;
+    _exhausted = false;
     scheduleRetry();
   }
 
@@ -128,6 +202,11 @@ class RecoveryController {
     final state = _readState();
     final interrupted = _snapshot;
     if (!state.enabled || !state.idle || interrupted == null || _retryTimer != null) return;
+    final policy = _readPolicy?.call();
+    if (policy != null && !policy.manual) {
+      _scheduleAuto(state, interrupted, policy);
+      return;
+    }
     _waitingForStart = state.active != null && state.status == CoreStatus.starting;
     // Android reports the start call as finished while the service is still
     // opening the tunnel. Rule-set downloads can take longer than half a minute.
@@ -145,6 +224,57 @@ class RecoveryController {
       _retryTimer = null;
       _waitingForStart = false;
       unawaited(_restore(interrupted));
+    });
+  }
+
+  void _scheduleAuto(RecoveryState state, ConnectionSnapshot interrupted, RecoveryPolicy policy) {
+    if (!policy.internet) {
+      _reason = 'Нет подключения к интернету. Повторяем тот же сервер, это не ошибка сервера.';
+      _arm(const Duration(seconds: 15), interrupted);
+      _onChange();
+      return;
+    }
+    if (_confirmed && _sameServerAttempts >= 1) {
+      final next = _switches >= 2 ? null : policy.fallback?.call(interrupted);
+      if (next == null) {
+        _exhausted = true;
+        _snapshot = null;
+        _stickyReason = true;
+        _reason =
+            'Резервные профили закончились. Соединение не переведено на прямое. '
+            'Пока нет Kill Switch, без VPN трафик не защищён.';
+        _onChange();
+        return;
+      }
+      _switches++;
+      _snapshot = next;
+      _sameServerAttempts = 0;
+      _retryCount = 0;
+      _stickyReason = true;
+      _reason = 'Сервер не поднялся. Резерв: ${next.profile.name}.';
+      interrupted = next;
+    }
+    _sameServerAttempts++;
+    _waitingForStart = state.active != null && state.status == CoreStatus.starting;
+    final seconds = _waitingForStart
+        ? 90
+        : switch (_retryCount++) {
+            0 => 2,
+            1 => 4,
+            2 => 8,
+            3 => 16,
+            4 => 32,
+            _ => 60,
+          };
+    _arm(Duration(seconds: seconds), interrupted);
+    _onChange();
+  }
+
+  void _arm(Duration delay, ConnectionSnapshot snapshot) {
+    _retryTimer = Timer(delay, () {
+      _retryTimer = null;
+      _waitingForStart = false;
+      unawaited(_restore(snapshot));
     });
   }
 

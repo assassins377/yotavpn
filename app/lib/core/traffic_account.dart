@@ -16,6 +16,7 @@ class TrafficAccount extends ChangeNotifier {
   var _generation = 0;
   var _closed = false;
   var _retryWait = false;
+  Timer? _retryTimer;
   int _downloadTotal = 0;
   int _uploadTotal = 0;
   int? _downloadRate;
@@ -73,7 +74,8 @@ class TrafficAccount extends ChangeNotifier {
   void _retry(CoreDiagnostics diagnostics, int generation) {
     if (_retryWait) return;
     _retryWait = true;
-    Future<void>.delayed(const Duration(seconds: 2), () {
+    _retryTimer = Timer(const Duration(seconds: 2), () {
+      _retryTimer = null;
       _retryWait = false;
       if (generation != _generation || _closed) return;
       _listen(diagnostics, generation);
@@ -84,6 +86,8 @@ class TrafficAccount extends ChangeNotifier {
   void dispose() {
     _closed = true;
     _generation++;
+    _retryTimer?.cancel();
+    _retryTimer = null;
     unawaited(_subscription?.cancel());
     _subscription = null;
     unawaited(_samples.close());

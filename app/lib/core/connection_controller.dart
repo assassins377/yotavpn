@@ -7,9 +7,12 @@ import '../config/config_generator.dart';
 import '../platform/proxy_controller.dart';
 import '../platform/windows_tun.dart';
 import '../profiles/profile.dart';
+import '../profiles/profile_stats.dart';
 import 'connection_snapshot.dart';
 import 'core_diagnostics.dart';
 import 'core_service.dart';
+import 'probe_config.dart';
+import 'profile_probe.dart';
 import 'recovery_controller.dart';
 import 'session_memory.dart';
 
@@ -34,14 +37,19 @@ class ConnectionController {
     required this._onLog,
     this._session,
     Future<int> Function(CoreDiagnostics)? measureConnection,
+    this._measureTag,
+    Future<bool> Function()? hasInternet,
+    this._onConnected,
     bool? isWindows,
     bool Function()? isElevated,
   }) : _isWindowsOverride = isWindows,
-       _isElevated = isElevated ?? isWindowsElevated {
+       _isElevated = isElevated ?? isWindowsElevated,
+       _hasInternet = hasInternet ?? (() async => true) {
     _recovery = RecoveryController(
       readState: _recoveryState,
       restore: _restoreConnection,
       onChange: _notify,
+      readPolicy: _policy,
       measureConnection: measureConnection,
     );
     _statusSub = _core.status.listen(_onCoreStatus);
@@ -55,6 +63,9 @@ class ConnectionController {
   final void Function() _onChange;
   final void Function(CoreLogLine) _onLog;
   final SessionMemory? _session;
+  final Future<int> Function(CoreDiagnostics diagnostics, String tag)? _measureTag;
+  final Future<bool> Function() _hasInternet;
+  final void Function(Profile profile)? _onConnected;
   late final RecoveryController _recovery;
   late final StreamSubscription<CoreStatus> _statusSub;
 
@@ -78,6 +89,51 @@ class ConnectionController {
   ConnectionSnapshot? _active;
   ConnectionSnapshot? get active => _active;
   ConnectionSnapshot? get recovering => _recovery.snapshot;
+  String? get failoverReason => _recovery.reason;
+  bool get recoveryExhausted => _recovery.exhausted;
+
+  /// True while a headless check owns the single core. That is not a VPN session.
+  bool _held = false;
+  bool get coreHeldForProbe => _held;
+  bool _internet = true;
+  List<Profile>? _chain;
+
+  void noteInternet(bool online) => _internet = online;
+
+  void armChain(List<Profile> chain) => _chain = List<Profile>.unmodifiable(chain);
+
+  void clearChain() => _chain = null;
+
+  RecoveryPolicy _policy() {
+    final settings = _readConfiguration().settings;
+    return RecoveryPolicy(
+      manual: settings.smartMode == SmartConnectMode.manual,
+      internet: _internet,
+      fallback: _fallback,
+    );
+  }
+
+  ConnectionSnapshot? _fallback(ConnectionSnapshot failed) {
+    final chain = _chain;
+    if (chain == null) return null;
+    final start = chain.indexWhere((profile) => profile.id == failed.profile.id);
+    if (start < 0) return null;
+    final current = _readConfiguration();
+    for (var index = start + 1; index < chain.length; index++) {
+      final live = current.profiles.where((profile) => profile.id == chain[index].id).firstOrNull;
+      if (live == null) continue;
+      try {
+        final config = ConfigGenerator(
+          android: isAndroid,
+          windows: isWindows,
+        ).generateJson(live, failed.settings, all: failed.profiles);
+        return (profile: live, settings: failed.settings, profiles: failed.profiles, config: config);
+      } on ConfigException {
+        continue;
+      }
+    }
+    return null;
+  }
 
   Future<void>? _lifecycle;
   int _generation = 0;
@@ -103,7 +159,7 @@ class ConnectionController {
   void _onCoreStatus(CoreStatus next) {
     final previous = _status;
     _status = next;
-    if (next == CoreStatus.error && _lastError == null) {
+    if (next == CoreStatus.error && _lastError == null && !_held) {
       final detail = _core.recentError;
       _lastError = detail == null || detail.isEmpty ? 'Не удалось подключить VPN.' : detail;
     }
@@ -116,7 +172,7 @@ class ConnectionController {
           if (isAndroid && next == CoreStatus.stopped) {
             _recovery.reset();
           } else {
-            _recovery.begin(lost);
+            _recovery.begin(lost, confirmed: true);
           }
         } else if (recovering != null) {
           _recovery.coreStopped();
@@ -142,7 +198,17 @@ class ConnectionController {
     _recovery.watch();
   }
 
-  Future<void> checkConnection() => _recovery.checkConnection();
+  Future<void> checkConnection() async {
+    if (!_policy().manual) _internet = await _hasInternet();
+    await _recovery.checkConnection();
+  }
+
+  /// A connect that should not start and should not mark a server as failed.
+  void failIdle(String message) {
+    _lastError = message;
+    _recovery.reset();
+    _notify();
+  }
 
   Future<void> recoverStaleProxy() => _proxy.recoverStale();
 
@@ -289,7 +355,14 @@ class ConnectionController {
         _clearActive();
         return;
       }
-      final profile = restoring?.profile ?? current.selected;
+      if (restoring != null && !_policy().manual) {
+        _internet = await _hasInternet();
+        if (!_internet) {
+          _recovery.noteOffline();
+          return;
+        }
+      }
+      final profile = restoring?.profile ?? _profileForConnect(current);
       if (profile == null) throw StateError('Сначала добавьте профиль');
       final settings = restoring?.settings ?? current.settings.normalizedFor(android: isAndroid);
       if (isWindows && _core.elevatesWindowsTun && settings.mode == ConnectionMode.tun && !_isElevated()) {
@@ -313,10 +386,173 @@ class ConnectionController {
       await _applyProxy(settings);
       if (_cancelled(generation) || _active != snapshot) return;
       await _remember();
+      if (_cancelled(generation) || _active != snapshot) return;
+      _onConnected?.call(profile);
     } catch (error) {
       _lastError = '$error';
-      if (error is VpnPermissionRequired || _needsWindowsElevation) _recovery.reset();
+      final blocked = error is VpnPermissionRequired || _needsWindowsElevation;
+      final launched = _active;
+      if (blocked || _cancelled(generation)) {
+        if (blocked) _recovery.reset();
+      } else if (!_policy().manual && _mayRecover && launched != null) {
+        if (restoring != null) {
+          _recovery.confirmFailure();
+        } else {
+          _recovery.begin(launched, confirmed: true);
+        }
+      }
       _clearActive();
+    }
+  }
+
+  Profile? _profileForConnect(ConnectionConfiguration current) {
+    if (current.settings.smartMode == SmartConnectMode.manual) return current.selected;
+    return _chain?.firstOrNull;
+  }
+
+  /// One batch through the real profile. A busy tunnel measures only its own tag.
+  Future<List<ProbeSample>> measureBatch(List<Profile> profiles, bool Function() cancelled) async {
+    if (profiles.isEmpty || _closed) return const [];
+    if (!_held && (_active != null || recovering != null || isActive)) {
+      return _measureActive(profiles, cancelled);
+    }
+    final sink = <ProbeSample>[];
+    await _serialize(() async {
+      sink.addAll(await _measureIdle(profiles, cancelled));
+    });
+    return sink;
+  }
+
+  Future<List<ProbeSample>> _measureActive(List<Profile> profiles, bool Function() cancelled) async {
+    final active = _active?.profile;
+    final samples = <ProbeSample>[];
+    for (final profile in profiles) {
+      if (cancelled()) return samples;
+      final started = DateTime.now();
+      final stamp = connectionStamp(profile);
+      if (active != null && profile.id == active.id && diagnostics != null) {
+        samples.add(await _sampleTag(profile, 'proxy', started, stamp, cancelled));
+      } else {
+        samples.add(
+          ProbeSample(id: profile.id, outcome: ProfileCheckState.blocked, startedAt: started, stamp: stamp),
+        );
+      }
+    }
+    return samples;
+  }
+
+  Future<List<ProbeSample>> _measureIdle(List<Profile> profiles, bool Function() cancelled) async {
+    final started = DateTime.now();
+    if (cancelled()) return const [];
+    _internet = await _hasInternet();
+    if (cancelled()) return const [];
+    if (!_internet) {
+      return [
+        for (final profile in profiles)
+          ProbeSample(
+            id: profile.id,
+            outcome: ProfileCheckState.offline,
+            startedAt: started,
+            stamp: connectionStamp(profile),
+          ),
+      ];
+    }
+    final current = _readConfiguration();
+    final plan = buildProbePlan(
+      profiles,
+      current.settings,
+      all: current.profiles,
+      generator: ConfigGenerator(android: isAndroid, windows: isWindows),
+    );
+    final samples = <ProbeSample>[
+      for (final entry in plan.immediate.entries)
+        ProbeSample(
+          id: entry.key,
+          outcome: entry.value,
+          startedAt: started,
+          stamp: connectionStamp(profiles.firstWhere((profile) => profile.id == entry.key)),
+        ),
+    ];
+    if (plan.config == null || cancelled()) return samples;
+    _held = true;
+    _notify();
+    var startedCore = false;
+    try {
+      await _core.start(_withDiagnostics(jsonEncode(plan.config)));
+      startedCore = true;
+      if (cancelled()) return samples;
+      _attachDiagnostics();
+      final session = diagnostics;
+      if (session == null) {
+        samples.addAll(_unavailable(profiles, plan.tagById.keys, started));
+        return samples;
+      }
+      final measured = await Future.wait([
+        for (final entry in plan.tagById.entries)
+          _sampleTag(
+            profiles.firstWhere((profile) => profile.id == entry.key),
+            entry.value,
+            started,
+            connectionStamp(profiles.firstWhere((profile) => profile.id == entry.key)),
+            cancelled,
+          ),
+      ]);
+      if (!cancelled()) samples.addAll(measured);
+      return samples;
+    } catch (_) {
+      if (!cancelled()) samples.addAll(_unavailable(profiles, plan.tagById.keys, started));
+      return samples;
+    } finally {
+      if (startedCore && _core.currentStatus != CoreStatus.stopped) {
+        try {
+          await _core.stop();
+        } catch (error) {
+          _onLog(CoreLogLine('warn', 'Не удалось остановить проверку: $error'));
+        }
+      }
+      _held = false;
+      _diagnosticsSecret = null;
+      diagnostics = null;
+      _notify();
+    }
+  }
+
+  List<ProbeSample> _unavailable(List<Profile> profiles, Iterable<String> ids, DateTime started) => [
+    for (final id in ids)
+      if (!profiles.any((profile) => profile.id == id))
+        ProbeSample(id: id, outcome: ProfileCheckState.unavailable, startedAt: started, stamp: '')
+      else
+        ProbeSample(
+          id: id,
+          outcome: ProfileCheckState.unavailable,
+          startedAt: started,
+          stamp: connectionStamp(profiles.firstWhere((profile) => profile.id == id)),
+        ),
+  ];
+
+  Future<ProbeSample> _sampleTag(
+    Profile profile,
+    String tag,
+    DateTime started,
+    String stamp,
+    bool Function() cancelled,
+  ) async {
+    ProbeSample plain(ProfileCheckState outcome, {int? delayMs}) =>
+        ProbeSample(id: profile.id, outcome: outcome, startedAt: started, stamp: stamp, delayMs: delayMs);
+    if (cancelled() || diagnostics == null) return plain(ProfileCheckState.unchecked);
+    try {
+      final measure = _measureTag;
+      final session = diagnostics!;
+      final delay = await (measure == null ? session.measureDelay(tag: tag) : measure(session, tag)).timeout(
+        const Duration(seconds: 10),
+      );
+      if (cancelled()) return plain(ProfileCheckState.unchecked);
+      if (delay < 0) return plain(ProfileCheckState.unavailable);
+      return plain(ProfileCheckState.available, delayMs: delay);
+    } on TimeoutException {
+      return plain(ProfileCheckState.timeout);
+    } catch (_) {
+      return plain(ProfileCheckState.unavailable);
     }
   }
 
