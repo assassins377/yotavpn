@@ -2,8 +2,17 @@ import '../config/app_settings.dart';
 import '../profiles/profile.dart';
 import '../profiles/profile_stats.dart';
 
-/// How many profiles an automatic connect may try. The rest stay untouched.
+/// Profiles tried from one ranking pass. The next pass is a new group.
 const smartCandidateLimit = 3;
+
+/// How many such groups one connect operation may open.
+const smartGroupLimit = 3;
+
+/// Starts of the core during that operation, including the same-server retry.
+const smartAttemptLimit = 12;
+
+/// Wall clock for the whole operation. Fake time in tests uses the same clock.
+const smartSearchBudget = Duration(minutes: 2);
 
 class SmartPlan {
   const SmartPlan({required this.chain, required this.explanation});
@@ -45,6 +54,7 @@ SmartPlan chooseSmartPlan({
   required DateTime now,
   String? subscriptionId,
   String? group,
+  Set<String> exclude = const {},
 }) {
   final pool = switch (mode) {
     SmartConnectMode.manual => const <Profile>[],
@@ -58,21 +68,28 @@ SmartPlan chooseSmartPlan({
     ],
     SmartConnectMode.favorites => [for (final profile in profiles) if (profile.favorite) profile],
   };
-  if (pool.isEmpty) {
-    final source = switch (mode) {
-      SmartConnectMode.subscription => 'выбранной подписке',
-      SmartConnectMode.group => 'выбранной группе',
-      SmartConnectMode.favorites => 'избранном',
-      SmartConnectMode.manual => 'ручном режиме',
-    };
-    return SmartPlan(chain: const [], explanation: 'Нет профилей в $source.');
+  final sourceName = switch (mode) {
+    SmartConnectMode.subscription => 'выбранной подписке',
+    SmartConnectMode.group => 'выбранной группе',
+    SmartConnectMode.favorites => 'избранном',
+    SmartConnectMode.manual => 'ручном режиме',
+  };
+  final waiting = [for (final profile in pool) if (!exclude.contains(profile.id)) profile];
+  if (waiting.isEmpty) {
+    final explanation = pool.isEmpty
+        ? 'Нет профилей в $sourceName.'
+        : 'В этом поиске больше нет кандидатов.';
+    return SmartPlan(chain: const [], explanation: explanation);
   }
   final ranked = [
-    for (final profile in pool)
+    for (final profile in waiting)
       (profile: profile, state: effectiveCheckState(profile, stats[profile.id], now)),
   ];
   final usable = ranked.where((item) => item.state != ProfileCheckState.badConfig).toList();
-  final source = usable.isEmpty ? ranked : usable;
+  if (usable.isEmpty) {
+    return const SmartPlan(chain: <Profile>[], explanation: 'Нет профиля с рабочей конфигурацией.');
+  }
+  final source = usable;
   source.sort((a, b) {
     final byScore = smartScore(b.profile, b.state, now).compareTo(smartScore(a.profile, a.state, now));
     if (byScore != 0) return byScore;
