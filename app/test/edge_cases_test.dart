@@ -764,7 +764,10 @@ void main() {
       expect(find.byKey(const Key('storage-warning')), findsOneWidget);
       await tester.tap(find.byTooltip('Ввести вручную'));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(EditableText), linkC);
+      await tester.enterText(
+        find.descendant(of: find.byType(AlertDialog), matching: find.byType(EditableText)),
+        linkC,
+      );
       await tester.tap(find.text('Добавить'));
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
       await tester.pumpAndSettle();
