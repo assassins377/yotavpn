@@ -4,6 +4,7 @@ import 'dart:io';
 
 import '../config/app_settings.dart';
 import '../config/config_generator.dart';
+import '../config/rule_set_store.dart';
 import '../platform/proxy_controller.dart';
 import '../platform/windows_tun.dart';
 import '../profiles/profile.dart';
@@ -81,7 +82,10 @@ class ConnectionController {
     this._onConnected,
     bool? isWindows,
     bool Function()? isElevated,
+    PrepareRuleSets? prepareRuleSets,
   }) : _isWindowsOverride = isWindows,
+       // ignore: prefer_initializing_formals
+       _prepareRuleSets = prepareRuleSets,
        _isElevated = isElevated ?? isWindowsElevated,
        _hasInternet = hasInternet ?? (() async => true),
        _clock = clock ?? DateTime.now,
@@ -114,8 +118,31 @@ class ConnectionController {
 
   final bool isAndroid;
   final bool? _isWindowsOverride;
+  final PrepareRuleSets? _prepareRuleSets;
+  Map<String, String> _ruleSetFiles = const {};
+  bool _localRuleSets = false;
   final bool Function() _isElevated;
   bool get isWindows => _isWindowsOverride ?? (!isAndroid && Platform.isWindows);
+
+  bool get _linuxTun => !isAndroid && !isWindows;
+
+  /// The config a new start would use, including prepared rule-set files.
+  Map<String, dynamic> renderConfig(Profile profile, AppSettings settings, List<Profile> profiles) =>
+      ConfigGenerator(android: isAndroid, windows: isWindows, linux: _linuxTun).generate(
+        profile,
+        settings,
+        all: profiles,
+        ruleSetFiles: _ruleSetFiles,
+        localRuleSets: _localRuleSets,
+      );
+
+  String renderConfigJson(Profile profile, AppSettings settings, List<Profile> profiles) =>
+      const JsonEncoder.withIndent('  ').convert(renderConfig(profile, settings, profiles));
+
+  void adoptRuleSets(Map<String, String> files) {
+    _ruleSetFiles = Map.unmodifiable(files);
+    _localRuleSets = true;
+  }
   bool _needsWindowsElevation = false;
   bool get needsWindowsElevation => _needsWindowsElevation;
   bool _restartingElevated = false;
@@ -221,10 +248,7 @@ class ConnectionController {
         continue;
       }
       try {
-        final config = ConfigGenerator(
-          android: isAndroid,
-          windows: isWindows,
-        ).generateJson(live, failed.settings, all: failed.profiles);
+        final config = renderConfigJson(live, failed.settings, failed.profiles);
         chosen = (profile: live, settings: failed.settings, profiles: failed.profiles, config: config);
         viable.add(live);
       } on ConfigException {
@@ -249,10 +273,7 @@ class ConnectionController {
       final live = current.profiles.where((profile) => profile.id == chain[index].id).firstOrNull;
       if (live == null) continue;
       try {
-        final config = ConfigGenerator(
-          android: isAndroid,
-          windows: isWindows,
-        ).generateJson(live, failed.settings, all: failed.profiles);
+        final config = renderConfigJson(live, failed.settings, failed.profiles);
         return (profile: live, settings: failed.settings, profiles: failed.profiles, config: config);
       } on ConfigException {
         continue;
@@ -370,7 +391,7 @@ class ConnectionController {
         : current.profiles.where((item) => item.id == stored.profileId).firstOrNull ?? current.selected;
     if (profile != null) {
       final profiles = List<Profile>.unmodifiable(current.profiles);
-      final config = ConfigGenerator(android: isAndroid, windows: isWindows).generateJson(profile, settings, all: profiles);
+      final config = renderConfigJson(profile, settings, profiles);
       _active = (profile: profile, settings: settings, profiles: profiles, config: config);
       if (_diagnosticsEnabled) _diagnosticsSecret = stored?.diagnosticsSecret;
       _attachDiagnostics();
@@ -507,18 +528,39 @@ class ConnectionController {
           return;
         }
       }
-      if (search != null && !manual) search.attempts++;
       final profile = restoring?.profile ?? _profileForConnect(current);
       if (profile == null) throw StateError('Сначала добавьте профиль');
       final settings = restoring?.settings ?? current.settings.normalizedFor(android: isAndroid);
+      final profiles = restoring?.profiles ?? List<Profile>.unmodifiable(current.profiles);
+      if (restoring == null) {
+        final prepare = _prepareRuleSets;
+        if (prepare != null && settings.needsPreparedRuleSets) {
+          try {
+            final prepared = await prepare(settings, force: false);
+            _ruleSetFiles = Map.unmodifiable(prepared.files);
+            _localRuleSets = true;
+          } on RuleSetUnavailable catch (error) {
+            _lastError = error.message;
+            _search = null;
+            _recovery.reset();
+            return;
+          }
+        }
+      }
+      if (search != null && !manual) search.attempts++;
       if (isWindows && _core.elevatesWindowsTun && settings.mode == ConnectionMode.tun && !_isElevated()) {
         _needsWindowsElevation = true;
         throw StateError('Для Windows TUN нужны права администратора.');
       }
-      final profiles = restoring?.profiles ?? List<Profile>.unmodifiable(current.profiles);
-      final config =
-          restoring?.config ??
-          ConfigGenerator(android: isAndroid, windows: isWindows).generateJson(profile, settings, all: profiles);
+      final String config;
+      try {
+        config = restoring?.config ?? renderConfigJson(profile, settings, profiles);
+      } on ConfigException catch (error) {
+        _lastError = error.message;
+        _search = null;
+        _recovery.reset();
+        return;
+      }
       final snapshot = (profile: profile, settings: settings, profiles: profiles, config: config);
       _active = snapshot;
       _recovery.clearProbe();

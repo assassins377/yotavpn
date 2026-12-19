@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../config/app_settings.dart';
+import '../config/rule_set_store.dart';
 import '../config/config_generator.dart';
 import '../core/connection_controller.dart';
 import '../core/core_diagnostics.dart';
@@ -49,7 +50,11 @@ class AppState extends ChangeNotifier {
     Future<bool> Function()? hasInternet,
     DateTime Function()? clock,
     WorkLog? workLog,
+    PrepareRuleSets? prepareRuleSets,
+    this.readRuleSetTimes,
   }) : _fetchSubscription = fetchSubscription ?? downloadSubscription,
+       // ignore: prefer_initializing_formals
+       _prepareRuleSets = prepareRuleSets,
        _hasInternet = hasInternet ?? lookupInternet,
        _clock = clock ?? DateTime.now,
        _workLog = workLog,
@@ -106,6 +111,7 @@ class AppState extends ChangeNotifier {
       clock: _clock,
       readStats: () => _stats,
       onConnected: _rememberConnection,
+      prepareRuleSets: _prepareRuleSets,
     );
     _probe = ProfileProbe(measure: _connection.measureBatch, now: _clock);
     _logs.listenToCore(core.logs);
@@ -141,6 +147,15 @@ class AppState extends ChangeNotifier {
   final Future<SubscriptionDocument> Function(Uri) _fetchSubscription;
   final Future<bool> Function() _hasInternet;
   final DateTime Function() _clock;
+  final PrepareRuleSets? _prepareRuleSets;
+  final Future<Map<String, DateTime>> Function()? readRuleSetTimes;
+  Map<String, DateTime> _ruleSetUpdatedAt = const {};
+  String? _ruleSetWarning;
+  bool _ruleSetsNeedReconnect = false;
+
+  Map<String, DateTime> get ruleSetUpdatedAt => _ruleSetUpdatedAt;
+  String? get ruleSetWarning => _ruleSetWarning;
+  bool get ruleSetsNeedReconnect => _ruleSetsNeedReconnect;
 
   final _signals = _ConnectionSignals();
   late final LogsController _logs;
@@ -290,11 +305,7 @@ class AppState extends ChangeNotifier {
     final current = selected;
     if (current == null || current.id != active.id) return true;
     try {
-      return ConfigGenerator(
-            android: isAndroid,
-            windows: isWindows,
-          ).generateJson(current, activeSettings ?? settings, all: profiles) !=
-          config;
+      return _connection.renderConfigJson(current, activeSettings ?? settings, profiles) != config;
     } catch (_) {
       return true;
     }
@@ -303,7 +314,7 @@ class AppState extends ChangeNotifier {
   /// Connected with settings or a profile configuration that differ from the
   /// running connection: the change takes effect only after reconnecting.
   bool get reconnectNeeded =>
-      settingsChangeRequiresReconnect || profileChangeRequiresReconnect;
+      settingsChangeRequiresReconnect || profileChangeRequiresReconnect || _ruleSetsNeedReconnect;
 
   Profile? get activeProfile => _connection.active?.profile;
 
@@ -333,7 +344,12 @@ class AppState extends ChangeNotifier {
   String? get reconnectNote {
     final settingsChanged = settingsChangeRequiresReconnect;
     final profileChanged = profileChangeRequiresReconnect;
-    if (!settingsChanged && !profileChanged) return null;
+    if (!settingsChanged && !profileChanged) {
+      if (_ruleSetsNeedReconnect) {
+        return 'Списки маршрутов обновлены — применятся после ручного переподключения';
+      }
+      return null;
+    }
     final mode = settings.mode == ConnectionMode.tun
         ? 'TUN'
         : 'системный прокси';
@@ -449,6 +465,14 @@ class AppState extends ChangeNotifier {
         _settings.useLoaded(
           (await store.loadSettings()).normalizedFor(android: isAndroid),
         );
+        final readTimes = readRuleSetTimes;
+        if (readTimes != null) {
+          try {
+            _ruleSetUpdatedAt = await readTimes();
+          } catch (_) {
+            _ruleSetUpdatedAt = const {};
+          }
+        }
       } catch (error) {
         _settings.failLoad(error);
         _logs.add(
@@ -513,6 +537,28 @@ class AppState extends ChangeNotifier {
   Future<void> updateSettings(
     AppSettings Function(AppSettings current) update,
   ) => _settings.update(update);
+
+  /// Downloads the enabled rule-sets again. Does not start or restart the tunnel.
+  Future<String> refreshRuleSets() async {
+    final prepare = _prepareRuleSets;
+    if (prepare == null) return 'Загрузка списков на этой платформе недоступна.';
+    try {
+      final result = await prepare(settings, force: true);
+      _connection.adoptRuleSets(result.files);
+      _ruleSetUpdatedAt = result.updatedAt;
+      _ruleSetWarning = result.warnings.isEmpty ? null : result.warnings.join(' ');
+      _ruleSetsNeedReconnect = isActive;
+      _signals.ping();
+      if (_ruleSetWarning != null) return _ruleSetWarning!;
+      return _ruleSetsNeedReconnect
+          ? 'Списки обновлены. Переподключитесь, чтобы применить.'
+          : 'Списки обновлены. Они применятся при следующем подключении.';
+    } on RuleSetUnavailable catch (error) {
+      _ruleSetWarning = error.message;
+      _signals.ping();
+      return error.message;
+    }
+  }
 
   Future<void> toggle() {
     if (settings.smartMode == SmartConnectMode.manual && !_probe.running) return _connection.toggle();
@@ -617,6 +663,10 @@ class AppState extends ChangeNotifier {
 
   void _rememberConnection(Profile profile) {
     if (_disposed) return;
+    if (_ruleSetsNeedReconnect) {
+      _ruleSetsNeedReconnect = false;
+      _signals.ping();
+    }
     final live = profiles.where((item) => item.id == profile.id).firstOrNull ?? profile;
     _stats[live.id] = recordConnection(live, _stats[live.id], _clock());
     _showStats();
