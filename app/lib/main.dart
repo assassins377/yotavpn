@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_icons/phosphor_icons.dart' show PhosphorIconsRegular;
 
 import 'config/app_settings.dart';
+import 'config/rule_set_store.dart';
 import 'core/core_factory.dart';
 import 'core/core_service.dart';
 import 'core/work_log.dart';
@@ -20,18 +21,23 @@ import 'ui/home_screen.dart';
 import 'ui/logs_screen.dart';
 import 'ui/profile_picker_sheet.dart';
 import 'ui/profiles_screen.dart';
+import 'ui/route_editor.dart';
 import 'ui/routes_screen.dart';
 import 'ui/settings_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final workLog = await WorkLog.tryOpen(androidFilesDir: _androidFilesDir);
+  final rulesDirectory = defaultRuleSetDirectory(androidFilesDir: Platform.isAndroid ? await _androidFilesDir() : null);
+  final rules = rulesDirectory == null ? null : RuleSetStore(directory: rulesDirectory);
   runApp(
     YotaHost(
       stateFactory: () => AppState(
         core: createCoreService(),
         diagnosticsEnabled: !fakeCoreEnabled,
         workLog: workLog,
+        prepareRuleSets: rules?.prepare,
+        readRuleSetTimes: rules?.readTimes,
       ),
     ),
   );
@@ -241,6 +247,7 @@ class _RootScreenState extends State<RootScreen> {
             return RoutesScreen(
               key: ObjectKey(diagnostics),
               diagnostics: diagnostics,
+              editor: RouteEditor(state: state),
             );
           }),
         ),

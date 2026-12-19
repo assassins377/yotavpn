@@ -4,6 +4,8 @@ import 'package:phosphor_icons/phosphor_icons.dart' show PhosphorIconsRegular;
 
 import '../config/app_settings.dart';
 import '../config/config_generator.dart';
+import '../config/route_rule.dart';
+import 'route_editor.dart';
 import '../platform/system_proxy.dart';
 import '../profiles/profile_store.dart' show ProfileStorageException;
 import 'android_apps_dialog.dart';
@@ -313,6 +315,74 @@ class SettingsScreen extends StatelessWidget {
             onChanged: busy
                 ? null
                 : (v) => _save(context, (c) => c.copyWith(ruDirect: v)),
+          ),
+          const ListTile(title: Text('Маршрут трафика')),
+          RadioGroup<RouteMode>(
+            groupValue: displayedRouteMode(
+              mode: s.routeMode,
+              ruDirect: s.ruDirect,
+              hasDirectApps: s.directAppPaths.isNotEmpty,
+              androidExcept: s.androidSplit == AndroidSplit.exceptSelected && s.androidPackages.isNotEmpty,
+            ),
+            onChanged: (value) {
+              if (locked || value == null) return;
+              _save(context, (current) => current.copyWith(routeMode: value));
+            },
+            child: Column(
+              children: [
+                for (final mode in const [RouteMode.all, RouteMode.selected, RouteMode.exclusions, RouteMode.custom])
+                  RadioListTile<RouteMode>(value: mode, title: Text(mode.label)),
+              ],
+            ),
+          ),
+          if (displayedRouteMode(
+                mode: s.routeMode,
+                ruDirect: s.ruDirect,
+                hasDirectApps: s.directAppPaths.isNotEmpty,
+                androidExcept: s.androidSplit == AndroidSplit.exceptSelected && s.androidPackages.isNotEmpty,
+              ) ==
+              RouteMode.selected)
+            const ListTile(title: Text(directDefaultWarning)),
+          if (s.routeMode == RouteMode.custom && s.customDefault == RouteAction.direct)
+            const ListTile(title: Text(directDefaultWarning)),
+          if (s.routeMode == RouteMode.custom && s.customDefault == RouteAction.block)
+            const ListTile(title: Text(blockDefaultWarning)),
+          if (s.routeMode == RouteMode.all && (s.ruDirect || s.rules.isNotEmpty || s.categories.isNotEmpty))
+            const ListTile(
+              title: Text('Сохранённые правила и списки остаются, но в этом режиме в туннель не подставляются.'),
+            ),
+          if (s.routeMode == RouteMode.custom)
+            ListTile(
+              title: const Text('Остальной трафик'),
+              trailing: DropdownButton<RouteAction>(
+                value: s.customDefault,
+                items: [
+                  for (final action in RouteAction.values) DropdownMenuItem(value: action, child: Text(action.label)),
+                ],
+                onChanged: locked
+                    ? null
+                    : (value) {
+                        if (value == null) return;
+                        _save(context, (current) => current.copyWith(customDefault: value));
+                      },
+              ),
+            ),
+          ListTile(
+            title: const Text('Правила маршрутизации'),
+            subtitle: const Text('Домены, адреса, категории и проверка. Активный туннель не перезапускается.'),
+            trailing: const Icon(PhosphorIconsRegular.caretRight),
+            onTap: locked
+                ? null
+                : () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (context) => Scaffold(
+                          appBar: AppBar(title: const Text('Правила маршрутизации')),
+                          body: RouteEditor(state: state, loadAndroidApps: _androidApps),
+                        ),
+                      ),
+                    );
+                  },
           ),
           ListTile(
             title: const Text('DNS через прокси (DoH)'),

@@ -7,9 +7,12 @@ import '../core/core_diagnostics.dart';
 import '../core/routed_connection.dart';
 
 class RoutesScreen extends StatefulWidget {
-  const RoutesScreen({super.key, required this.diagnostics});
+  const RoutesScreen({super.key, required this.diagnostics, this.editor});
 
   final CoreDiagnostics? diagnostics;
+
+  /// Advanced rule editor. Null keeps the observation screen used by existing tests.
+  final Widget? editor;
 
   @override
   State<RoutesScreen> createState() => _RoutesScreenState();
@@ -78,6 +81,28 @@ class _RoutesScreenState extends State<RoutesScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final editor = widget.editor;
+    if (editor != null && widget.diagnostics != null) {
+      return DefaultTabController(
+        length: 2,
+        child: Column(
+          children: [
+            const TabBar(
+              tabs: [
+                Tab(text: 'Соединения'),
+                Tab(text: 'Правила'),
+              ],
+            ),
+            Expanded(child: TabBarView(children: [_diagnosticsBody(), editor])),
+          ],
+        ),
+      );
+    }
+    if (editor != null) return editor;
+    return _diagnosticsBody();
+  }
+
+  Widget _diagnosticsBody() {
     if (widget.diagnostics == null) {
       return const Center(child: Text('Подключитесь в режиме Windows TUN, чтобы увидеть маршруты.'));
     }
