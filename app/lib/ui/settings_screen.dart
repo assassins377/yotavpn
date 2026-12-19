@@ -142,6 +142,24 @@ class SettingsScreen extends StatelessWidget {
                     (current) => current.copyWith(autoReconnect: value),
                   ),
           ),
+          ListTile(
+            title: const Text('Одновременные проверки'),
+            subtitle: Text('Сейчас ${s.probeParallelism}. Полная проверка идёт через ядро, не больше этого числа серверов за раз.'),
+            trailing: DropdownButton<int>(
+              value: s.probeParallelism == 1 || s.probeParallelism == 3 || s.probeParallelism == 5 ? s.probeParallelism : 3,
+              items: const [
+                DropdownMenuItem(value: 1, child: Text('1')),
+                DropdownMenuItem(value: 3, child: Text('3')),
+                DropdownMenuItem(value: 5, child: Text('5')),
+              ],
+              onChanged: locked
+                  ? null
+                  : (value) {
+                      if (value == null) return;
+                      _save(context, (current) => current.copyWith(probeParallelism: value));
+                    },
+            ),
+          ),
           const ListTile(title: Text('Режим подключения')),
           RadioGroup<ConnectionMode>(
             groupValue: s.mode,

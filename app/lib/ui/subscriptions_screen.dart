@@ -222,6 +222,13 @@ class SubscriptionsScreen extends StatelessWidget {
                                   'После ошибки следующая попытка ждёт дольше.',
                                 ),
                                 const SizedBox(height: 8),
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: TextButton(
+                                    onPressed: () => state.checkSubscription(source.id),
+                                    child: const Text('Проверить серверы'),
+                                  ),
+                                ),
                                 ..._details(context, source),
                               ],
                             ),

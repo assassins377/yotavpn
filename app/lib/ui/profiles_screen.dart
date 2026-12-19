@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../profiles/link_parser.dart';
 import '../profiles/profile.dart';
 import '../profiles/profile_share.dart';
+import '../profiles/profile_stats.dart';
 import '../profiles/profile_store.dart';
 import '../profiles/subscription.dart';
 import 'app_state.dart';
@@ -257,7 +258,7 @@ class ProfilesScreen extends StatelessWidget {
   }
 }
 
-enum _ProfileSort { name, delay }
+enum _ProfileSort { name, delay, check }
 
 enum _ProfileGrouping { subscription, custom, flat }
 
@@ -303,7 +304,23 @@ class _ProfileBrowserState extends State<_ProfileBrowser> {
       final byDelay = (a.delayMs ?? 1 << 30).compareTo(b.delayMs ?? 1 << 30);
       if (byDelay != 0) return byDelay;
     }
+    if (_sort == _ProfileSort.check) {
+      final byState = _checkRank(state.checkState(a)).compareTo(_checkRank(state.checkState(b)));
+      if (byState != 0) return byState;
+      final byDelay = (a.delayMs ?? 1 << 30).compareTo(b.delayMs ?? 1 << 30);
+      if (byDelay != 0) return byDelay;
+    }
     return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+  }
+
+  String _checkedAt(Profile profile) {
+    final at = profile.checkedAt?.toLocal();
+    if (at == null) return '';
+    final day = at.day.toString().padLeft(2, '0');
+    final month = at.month.toString().padLeft(2, '0');
+    final hour = at.hour.toString().padLeft(2, '0');
+    final minute = at.minute.toString().padLeft(2, '0');
+    return 'проверка $day.$month $hour:$minute';
   }
 
   String _subscriptionName(String? id) {
@@ -470,6 +487,7 @@ class _ProfileBrowserState extends State<_ProfileBrowser> {
                     items: const [
                       DropdownMenuItem(value: _ProfileSort.name, child: Text('По названию')),
                       DropdownMenuItem(value: _ProfileSort.delay, child: Text('По задержке')),
+                      DropdownMenuItem(value: _ProfileSort.check, child: Text('По проверке')),
                     ],
                     onChanged: (value) {
                       if (value == null) return;
@@ -496,32 +514,60 @@ class _ProfileBrowserState extends State<_ProfileBrowser> {
                     }),
                     child: Text(_bulk ? 'Готово' : 'Выбрать'),
                   ),
-                  if (_bulk)
+                  if (_bulk) ...[
                     TextButton(onPressed: _picked.isEmpty ? null : _deletePicked, child: const Text('Удалить выбранные')),
+                    TextButton(
+                      onPressed: _picked.isEmpty
+                          ? null
+                          : () => state.checkProfiles(state.profiles.where((profile) => _picked.contains(profile.id))),
+                      child: const Text('Проверить выбранные'),
+                    ),
+                  ],
+                  if (state.checkingServers) ...[
+                    Text('Проверка ${state.checksDone} из ${state.checksTotal}', key: const Key('check-progress')),
+                    TextButton(onPressed: state.cancelChecks, child: const Text('Отменить проверку')),
+                  ],
                 ],
               ),
             ],
           ),
         ),
-        Expanded(
-          child: profiles.isEmpty
-              ? const Center(child: Text('Ничего не найдено.'))
-              : ListView(
-                  children: [
-                    for (final entry in groups.entries) ...[
-                      if (entry.key.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                          child: Text(entry.key),
-                        ),
-                      for (final profile in entry.value) _tile(profile),
-                    ],
-                  ],
-                ),
-        ),
+        Expanded(child: profiles.isEmpty ? const Center(child: Text('Ничего не найдено.')) : _list(groups)),
       ],
     );
   }
+
+  Widget _list(Map<String, List<Profile>> groups) {
+    final rows = <Object>[
+      for (final entry in groups.entries) ...[
+        if (entry.key.isNotEmpty) entry,
+        ...entry.value,
+      ],
+    ];
+    Widget rowAt(int index) {
+      final row = rows[index];
+      if (row is MapEntry<String, List<Profile>>) return _header(row.key, row.value);
+      return _tile(row as Profile);
+    }
+
+    // Short lists stay fully built so existing screens can find every row.
+    // Long lists build only the visible rows.
+    if (rows.length <= 40) return ListView(children: [for (var i = 0; i < rows.length; i++) rowAt(i)]);
+    return ListView.builder(itemCount: rows.length, itemBuilder: (context, index) => rowAt(index));
+  }
+
+  Widget _header(String title, List<Profile> members) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 12, 8, 0),
+    child: Row(
+      children: [
+        Expanded(child: Text(title)),
+        TextButton(
+          onPressed: () => state.checkProfiles(members),
+          child: Text(_grouping == _ProfileGrouping.subscription ? 'Проверить подписку' : 'Проверить группу'),
+        ),
+      ],
+    ),
+  );
 
   Widget _tile(Profile profile) {
     final picked = _picked.contains(profile.id);
@@ -544,6 +590,8 @@ class _ProfileBrowserState extends State<_ProfileBrowser> {
       subtitle: Text(
         [
           '${profile.protocolLabel} • ${profile.displayAddress}',
+          checkStateLabel(state.checkState(profile)),
+          if (_checkedAt(profile).isNotEmpty) _checkedAt(profile),
           if (profile.delayMs != null) '${profile.delayMs} мс',
           if (profile.detourId != null)
             'через ${state.profiles.where((other) => other.id == profile.detourId).map((other) => other.name).firstOrNull ?? '?'}',
@@ -577,6 +625,7 @@ class _ProfileBrowserState extends State<_ProfileBrowser> {
                   icon: const Icon(PhosphorIconsRegular.dotsThreeVertical),
                   onSelected: (value) {
                     if (value == 'edit') _edit(profile);
+                    if (value == 'check') state.checkServer(profile.id);
                     if (value == 'copy') widget.screen._guarded(context, state.copyProfile(profile.id));
                     if (value == 'qr') _qr(profile);
                     if (value == 'detour') widget.screen._chooseDetour(context, profile.id);
@@ -584,6 +633,7 @@ class _ProfileBrowserState extends State<_ProfileBrowser> {
                   },
                   itemBuilder: (_) => const [
                     PopupMenuItem(value: 'edit', child: Text('Изменить')),
+                    PopupMenuItem(value: 'check', child: Text('Проверить')),
                     PopupMenuItem(value: 'copy', child: Text('Копировать')),
                     PopupMenuItem(value: 'qr', child: Text('QR-код')),
                     PopupMenuItem(value: 'detour', child: Text('Каскад…')),
@@ -595,6 +645,18 @@ class _ProfileBrowserState extends State<_ProfileBrowser> {
     );
   }
 }
+
+int _checkRank(ProfileCheckState value) => switch (value) {
+  ProfileCheckState.available => 0,
+  ProfileCheckState.stale => 1,
+  ProfileCheckState.unchecked => 2,
+  ProfileCheckState.checking => 2,
+  ProfileCheckState.offline => 3,
+  ProfileCheckState.timeout => 4,
+  ProfileCheckState.unavailable => 5,
+  ProfileCheckState.badConfig => 6,
+  ProfileCheckState.blocked => 7,
+};
 
 String _protocolName(ProfileType type) => switch (type) {
   ProfileType.vless => 'VLESS',

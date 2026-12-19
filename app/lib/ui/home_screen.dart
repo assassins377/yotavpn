@@ -157,7 +157,11 @@ class _ConnectionControls extends StatelessWidget {
                       child: const SizedBox.square(dimension: 6),
                     ),
                     Text(
-                      reconnecting ? 'Переподключение…' : statusLabel(status),
+                      state.checkingServers && !reconnecting && !running && !busy
+                          ? 'Проверка'
+                          : reconnecting
+                          ? 'Переподключение…'
+                          : statusLabel(status),
                       textAlign: TextAlign.center,
                       style: theme.textTheme.labelMedium?.copyWith(
                         color: statusColor,
@@ -203,6 +207,40 @@ class _ConnectionControls extends StatelessWidget {
             style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
           ),
         ],
+        _SmartConnectPanel(state: state),
+        if (!running && profile?.delayMs != null) ...[
+          const SizedBox(height: 6),
+          Text(
+            'Задержка ${profile!.delayMs} мс',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+          ),
+        ],
+        if (state.failoverReason case final reason?) ...[
+          const SizedBox(height: 8),
+          Text(reason, key: const Key('failover-reason'), style: theme.textTheme.bodySmall),
+        ],
+        if (state.checkingServers) ...[
+          const SizedBox(height: 8),
+          Text(
+            'Проверка серверов: ${state.checksDone} из ${state.checksTotal}',
+            key: const Key('check-progress'),
+            textAlign: TextAlign.center,
+          ),
+          TextButton(onPressed: state.cancelChecks, child: const Text('Отменить проверку')),
+        ],
+        if (state.checkLimitation case final limitation?)
+          Text(limitation, style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+        if (state.statsSaveError case final statsError?)
+          Text(statsError, style: theme.textTheme.bodySmall?.copyWith(color: scheme.error)),
+        if (state.settings.smartMode != SmartConnectMode.manual) ...[
+          const SizedBox(height: 8),
+          Text(
+            'Пока нет Kill Switch, при обрыве трафик может на мгновение идти мимо VPN. '
+            'Приложение не переводит его на прямое соединение.',
+            style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+          ),
+        ],
         if (state.needsWindowsElevation &&
             state.settings.mode == ConnectionMode.tun)
           TextButton(
@@ -220,6 +258,84 @@ class _ConnectionControls extends StatelessWidget {
               textAlign: TextAlign.center,
             ),
           ),
+      ],
+    );
+  }
+}
+
+class _SmartConnectPanel extends StatelessWidget {
+  const _SmartConnectPanel({required this.state});
+
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final mode = state.settings.smartMode;
+    final theme = Theme.of(context);
+    final groups = {for (final profile in state.profiles) if (profile.customGroup.isNotEmpty) profile.customGroup};
+    final explanation = state.smartExplanation;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 8),
+        DropdownButton<SmartConnectMode>(
+          isExpanded: true,
+          value: mode,
+          items: [
+            for (final item in SmartConnectMode.values)
+              DropdownMenuItem(value: item, child: Text('Сервер: ${item.label}')),
+          ],
+          onChanged: (value) {
+            if (value == null) return;
+            state.updateSettings((current) {
+              var next = current.copyWith(smartMode: value);
+              if (value == SmartConnectMode.subscription &&
+                  next.smartSubscriptionId == null &&
+                  state.subscriptions.isNotEmpty) {
+                next = next.copyWith(smartSubscriptionId: state.subscriptions.first.id);
+              }
+              if (value == SmartConnectMode.group && next.smartGroup.isEmpty && groups.isNotEmpty) {
+                next = next.copyWith(smartGroup: groups.first);
+              }
+              return next;
+            });
+          },
+        ),
+        if (mode == SmartConnectMode.subscription)
+          DropdownButton<String>(
+            isExpanded: true,
+            value: state.subscriptions.any((source) => source.id == state.settings.smartSubscriptionId)
+                ? state.settings.smartSubscriptionId
+                : null,
+            hint: const Text('Подписка для автовыбора'),
+            items: [
+              for (final source in state.subscriptions)
+                DropdownMenuItem(value: source.id, child: Text(source.displayName, overflow: TextOverflow.ellipsis)),
+            ],
+            onChanged: state.subscriptions.isEmpty
+                ? null
+                : (id) {
+                    if (id == null) return;
+                    state.updateSettings((current) => current.copyWith(smartSubscriptionId: id));
+                  },
+          ),
+        if (mode == SmartConnectMode.group)
+          DropdownButton<String>(
+            isExpanded: true,
+            value: groups.contains(state.settings.smartGroup) ? state.settings.smartGroup : null,
+            hint: const Text('Группа для автовыбора'),
+            items: [
+              for (final name in groups) DropdownMenuItem(value: name, child: Text(name, overflow: TextOverflow.ellipsis)),
+            ],
+            onChanged: groups.isEmpty
+                ? null
+                : (name) {
+                    if (name == null) return;
+                    state.updateSettings((current) => current.copyWith(smartGroup: name));
+                  },
+          ),
+        if (explanation != null && mode != SmartConnectMode.manual)
+          Text(explanation, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
       ],
     );
   }
