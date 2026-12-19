@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -7,6 +8,12 @@ import 'route_build.dart';
 import 'route_catalog.dart';
 
 const ruleSetMaxBytes = 2 * 1024 * 1024;
+
+/// Largest geosite/geoip file used here is about 50 KiB compressed.
+/// 2 MiB leaves headroom for a bigger list and stops a download early.
+/// 8 MiB is the cap after zlib, so a tiny compressed bomb cannot expand
+/// without bound. Both limits are also enforced by the sing-box parser.
+const ruleSetMaxDecodedBytes = 8 * 1024 * 1024;
 const ruleSetFreshness = Duration(hours: 24);
 
 /// The database could not be used. Callers must leave the tunnel as it is.
@@ -54,28 +61,79 @@ String? defaultRuleSetDirectory({String? androidFilesDir}) {
   return '$home/.cache/yotavpn/rules';
 }
 
-/// True when [bytes] is a sing-box binary rule-set: `SRS`, version 1…5, zlib.
+/// True when [bytes] is a sing-box binary rule-set: `SRS`, version 1…5,
+/// and the zlib body is non-empty and within [ruleSetMaxDecodedBytes].
 bool srsBytesOk(List<int> bytes) {
-  if (bytes.length < 6 || bytes.length > ruleSetMaxBytes) return false;
-  if (bytes[0] != 0x53 || bytes[1] != 0x52 || bytes[2] != 0x53) return false;
+  final decoded = decodeRuleSet(bytes);
+  return decoded != null && decoded.isNotEmpty;
+}
+
+/// Header and a size-capped inflate. A non-null result is not yet a parsed
+/// rule list; the sing-box parser checks that when an inspector is set.
+List<int>? decodeRuleSet(List<int> bytes) {
+  if (bytes.length < 6 || bytes.length > ruleSetMaxBytes) return null;
+  if (bytes[0] != 0x53 || bytes[1] != 0x52 || bytes[2] != 0x53) return null;
   final version = bytes[3];
-  if (version < 1 || version > 5) return false;
+  if (version < 1 || version > 5) return null;
   try {
-    return zlib.decode(bytes.sublist(4)).isNotEmpty;
-  } on FormatException {
-    return false;
+    return _inflateLimited(bytes.sublist(4), ruleSetMaxDecodedBytes);
   } catch (_) {
-    return false;
+    return null;
   }
+}
+
+List<int>? _inflateLimited(List<int> input, int max) {
+  final sink = _LimitedSink(max);
+  try {
+    zlib.decoder.startChunkedConversion(sink)
+      ..add(input)
+      ..close();
+  } on StateError {
+    return null;
+  } catch (_) {
+    return null;
+  }
+  if (sink.total == 0 || sink.total > max) return null;
+  return sink.builder.takeBytes();
+}
+
+class _LimitedSink implements Sink<List<int>> {
+  _LimitedSink(this.max);
+
+  final int max;
+  final builder = BytesBuilder(copy: false);
+  var total = 0;
+
+  @override
+  void add(List<int> data) {
+    total += data.length;
+    if (total > max) throw StateError('decoded rule-set is too large');
+    builder.add(data);
+  }
+
+  @override
+  void close() {}
 }
 
 /// Downloads only the rule-sets the settings need and keeps the last good file.
 class RuleSetStore {
-  RuleSetStore({required this.directory, this.fetch, DateTime Function()? now}) : _now = now ?? DateTime.now;
+  RuleSetStore({required this.directory, this.fetch, this.inspect, DateTime Function()? now}) : _now = now ?? DateTime.now;
 
   final String directory;
   final Future<List<int>> Function(Uri url)? fetch;
+
+  /// Optional sing-box parse. A throw keeps the previous file.
+  final Future<void> Function(List<int> bytes)? inspect;
   final DateTime Function() _now;
+  Future<void> _tail = Future<void>.value();
+
+  Future<T> _exclusive<T>(Future<T> Function() action) {
+    final previous = _tail;
+    final done = Completer<void>();
+    _tail = done.future;
+    // A failed prepare must not cancel the next one waiting on this lock.
+    return previous.then((_) => action(), onError: (Object _, StackTrace _) => action()).whenComplete(done.complete);
+  }
 
   Future<Map<String, DateTime>> readTimes() async {
     final manifest = await _readManifest();
@@ -92,22 +150,27 @@ class RuleSetStore {
     return times;
   }
 
-  Future<RuleSetPrepareResult> prepare(AppSettings settings, {required bool force}) async {
+  Future<RuleSetPrepareResult> prepare(AppSettings settings, {required bool force}) => _exclusive(() async {
     final needed = requiredRuleSets(settings);
     if (needed.isEmpty) {
       return RuleSetPrepareResult(files: const {}, updatedAt: await readTimes());
     }
-    await Directory(directory).create(recursive: true);
+    try {
+      await Directory(directory).create(recursive: true);
+    } catch (error) {
+      throw RuleSetUnavailable('Не удалось подготовить каталог списков: $error');
+    }
     final files = <String, String>{};
     final warnings = <String>[];
     for (final source in needed) {
       files[source.tag] = await _ensure(source, force: force, warnings: warnings);
     }
     return RuleSetPrepareResult(files: files, warnings: warnings, updatedAt: await readTimes());
-  }
+  });
 
   Future<String> _ensure(RuleSetSource source, {required bool force, required List<String> warnings}) async {
     final target = File(_child('${source.tag}.srs'));
+    await _restoreBackup(target);
     final fresh = await _fresh(source.tag, target);
     if (!force && fresh) return target.path;
     try {
@@ -159,6 +222,16 @@ class RuleSetStore {
         if (!srsBytesOk(bytes)) {
           throw RuleSetUnavailable('Список «${source.tag}» не похож на базу sing-box .srs.');
         }
+        final check = inspect;
+        if (check != null) {
+          try {
+            await check(bytes);
+          } on RuleSetUnavailable {
+            rethrow;
+          } catch (error) {
+            throw RuleSetUnavailable('Список «${source.tag}» не принят парсером sing-box: $error');
+          }
+        }
         return bytes;
       } on RuleSetUnavailable {
         rethrow;
@@ -192,10 +265,29 @@ class RuleSetStore {
     }
   }
 
+  Future<void> _restoreBackup(File target) async {
+    if (await _valid(target)) return;
+    final backup = File('${target.path}.bak');
+    if (!await _valid(backup)) return;
+    try {
+      if (await target.exists()) await target.delete();
+      await backup.rename(target.path);
+    } catch (_) {
+      // The last good copy stays beside the target for the next attempt.
+    }
+  }
+
   Future<void> _replace(File target, List<int> bytes) async {
     final temporary = File('${target.path}.tmp');
     final backup = File('${target.path}.bak');
-    await temporary.writeAsBytes(bytes, flush: true);
+    try {
+      await temporary.writeAsBytes(bytes, flush: true);
+    } catch (error) {
+      try {
+        if (await temporary.exists()) await temporary.delete();
+      } catch (_) {}
+      throw RuleSetUnavailable('Не удалось записать список: $error');
+    }
     if (await target.exists()) {
       if (await backup.exists()) await backup.delete();
       await target.rename(backup.path);

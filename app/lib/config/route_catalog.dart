@@ -156,15 +156,16 @@ final routeCatalog = <RouteCategory>[
   ),
   RouteCategory(
     id: 'trackers',
-    title: 'Трекеры',
-    description: 'Публичные трекеры category-public-tracker.',
+    title: 'BitTorrent-трекеры',
+    description:
+        'Домены публичных BitTorrent-трекеров из category-public-tracker. Это не защита от рекламы и аналитики.',
     sourceLabel: 'SagerNet sing-geosite, GPL-3.0',
     sets: [_site('category-public-tracker')],
   ),
 ];
 
 const categoryOverlapNote =
-    'Списки составлены разными людьми и пересекаются. Какой список сработает, решает приоритет. '
+    'Списки составлены разными людьми и пересекаются. Свои правила проверяются раньше любого списка. '
     'Точное пересечение двух внешних баз приложение не вычисляет.';
 
 RouteCategory? categoryById(String id) {
@@ -174,8 +175,12 @@ RouteCategory? categoryById(String id) {
   return null;
 }
 
-/// Stable priority so a user's own rule (small numbers) is checked first.
+/// Order of one category among the others.
+///
+/// This number is not compared with a user-rule priority. User rules and
+/// categories are separate levels, so a list of any length stays ahead of
+/// every category.
 int categoryPriority(String id) {
   final index = routeCatalog.indexWhere((category) => category.id == id);
-  return 10000 + (index < 0 ? routeCatalog.length : index);
+  return index < 0 ? routeCatalog.length : index;
 }

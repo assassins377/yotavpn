@@ -76,7 +76,7 @@ RoutePreview previewRoute(
       return RoutePreview(
         action: RouteAction.direct,
         ruleLabel: 'Российские сайты',
-        reason: 'Имя заканчивается на .ru, .su или .рф. Совпадения внутри geoip и geosite этот просмотр не видит.',
+        reason: 'Имя заканчивается на .ru, .su или .рф. Свои правила проверяются раньше этого списка. Совпадения внутри geoip и geosite этот просмотр не видит.',
         priority: categoryPriority(ruleSetRu),
         mode: mode,
         confirmedByCore: false,
@@ -114,7 +114,7 @@ RoutePreview previewRoute(
     return RoutePreview(
       action: RouteAction.direct,
       ruleLabel: 'Российские сайты',
-      reason: 'Имя заканчивается на .ru, .su или .рф. Совпадения внутри geoip и geosite этот просмотр не видит.',
+      reason: 'Имя заканчивается на .ru, .su или .рф. Свои правила проверяются раньше этого списка. Совпадения внутри geoip и geosite этот просмотр не видит.',
       priority: categoryPriority(ruleSetRu),
       mode: mode,
       confirmedByCore: false,

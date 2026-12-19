@@ -93,6 +93,7 @@ const directDefaultWarning =
 
 const blockDefaultWarning =
     'Остальной трафик sing-box отклоняет, только пока туннель запущен. '
+    'Частные адреса и DNS по-прежнему обрабатываются системными правилами и этим режимом не перекрываются. '
     'После остановки программы система снова выходит в сеть напрямую. Это не Kill Switch.';
 
 final _idPattern = RegExp(r'^[0-9a-f]{16,32}$');
@@ -489,16 +490,25 @@ class IpPrefix {
 
   static IpPrefix parse(String cidr) {
     final pieces = cidr.split('/');
-    final address = pieces[0];
-    final prefix = int.parse(pieces[1]);
-    final v4 = _ipv4(address);
+    if (pieces.length != 2) {
+      throw FormatException('«$cidr» не является сетью CIDR.');
+    }
+    final prefix = int.tryParse(pieces[1]);
+    final v4 = _ipv4(pieces[0]);
     if (v4 != null) {
+      if (prefix == null || prefix < 0 || prefix > 32) {
+        throw FormatException('Префикс IPv4 в «$cidr» должен быть от 0 до 32.');
+      }
       return IpPrefix(v4.split('.').map(int.parse).toList(), prefix);
     }
-    final groups = address.split(':').map((group) => int.parse(group, radix: 16)).toList();
+    final v6 = _ipv6(pieces[0]);
+    if (v6 == null || prefix == null || prefix < 0 || prefix > 128) {
+      throw FormatException('«$cidr» не является сетью CIDR.');
+    }
     final bytes = <int>[];
-    for (final group in groups) {
-      bytes..add(group >> 8)..add(group & 0xff);
+    for (final group in v6.split(':')) {
+      final value = int.parse(group, radix: 16);
+      bytes..add(value >> 8)..add(value & 0xff);
     }
     return IpPrefix(bytes, prefix);
   }

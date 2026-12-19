@@ -311,7 +311,10 @@ class _RouteEditorState extends State<RouteEditor> {
   }
 
   Future<void> _conflicts() async {
-    final notes = findRouteConflicts(_settings.rules);
+    final notes = [
+      ...findSystemShadows(_settings, android: _android, windowsTun: _windowsTun),
+      ...findRouteConflicts(_settings.rules),
+    ];
     await showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
@@ -467,6 +470,11 @@ class _RouteEditorState extends State<RouteEditor> {
             if (directDefault) const ListTile(title: Text(directDefaultWarning)),
             if (shown == RouteMode.custom && settings.customDefault == RouteAction.block)
               const ListTile(title: Text(blockDefaultWarning)),
+            if (findSystemShadows(settings, android: _android, windowsTun: _windowsTun).isNotEmpty)
+              const ListTile(
+                leading: Icon(PhosphorIconsRegular.warningCircle),
+                title: Text('Часть правил перекрыта системными. Откройте «Проверка правил», чтобы увидеть, какие именно.'),
+              ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
               child: Text(routePlatformNote(android: _android, tun: settings.mode == ConnectionMode.tun || _android, windows: widget.state.isWindows)),

@@ -406,7 +406,14 @@ void main() {
     expect(kept.warnings, isNotEmpty);
     expect(File(kept.files['geosite-youtube']!).readAsBytesSync(), payload);
 
+    final backup = File('${kept.files['geosite-youtube']!}.bak');
+    final backupBytes = backup.readAsBytesSync();
     await File(kept.files['geosite-youtube']!).writeAsBytes([1, 2, 3]);
+    final healed = await broken.prepare(settings, force: false);
+    expect(File(healed.files['geosite-youtube']!).readAsBytesSync(), backupBytes);
+    await File(healed.files['geosite-youtube']!).writeAsBytes([1, 2, 3]);
+    final restoredBackup = File('${healed.files['geosite-youtube']!}.bak');
+    if (await restoredBackup.exists()) await restoredBackup.writeAsBytes([1, 2, 3]);
     await expectLater(broken.prepare(settings, force: false), throwsA(isA<RuleSetUnavailable>()));
     expect(srsBytesOk(List<int>.filled(ruleSetMaxBytes + 1, 7)), isFalse);
   });

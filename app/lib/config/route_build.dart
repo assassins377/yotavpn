@@ -79,6 +79,7 @@ BuiltRoute buildUserRouting({
       if (match == null) continue;
       placed.add(
         _Placed(
+          _tierUser,
           rule.priority,
           rule.id,
           0,
@@ -98,6 +99,8 @@ BuiltRoute buildUserRouting({
     }
   }
   placed.sort((a, b) {
+    final byTier = a.tier.compareTo(b.tier);
+    if (byTier != 0) return byTier;
     final byPriority = a.priority.compareTo(b.priority);
     if (byPriority != 0) return byPriority;
     final byTie = a.tie.compareTo(b.tie);
@@ -106,6 +109,12 @@ BuiltRoute buildUserRouting({
   });
 
   final directPaths = settings.directAppPaths.where(isWindowsExecutablePath).toList();
+  // These stay ahead of every user rule. Sniff and the two DNS hijacks keep
+  // name resolution inside the profile. The Android IPv6 reject closes the
+  // family the user turned off. Private addresses stay direct so the tunnel
+  // cannot route its own network back into itself. Saved Windows program
+  // exceptions and an enabled QUIC block are user choices applied at this
+  // same early level, so a later rule cannot undo them.
   final routeRules = <Map<String, dynamic>>[
     {'action': 'sniff'},
     {'protocol': 'dns', 'action': 'hijack-dns'},
@@ -180,9 +189,15 @@ BuiltRoute buildUserRouting({
   );
 }
 
-class _Placed {
-  _Placed(this.priority, this.tie, this.sub, this.route, this.dns);
+/// User rules are level 0. Categories are level 1 and cannot overtake them,
+/// however large the user's priority number or the rule list becomes.
+const _tierUser = 0;
+const _tierCategory = 1;
 
+class _Placed {
+  _Placed(this.tier, this.priority, this.tie, this.sub, this.route, this.dns);
+
+  final int tier;
   final int priority;
   final String tie;
   final int sub;
@@ -193,13 +208,13 @@ class _Placed {
 void _addRussian(List<_Placed> placed, int priority) {
   const suffixes = ['ru', 'su', 'xn--p1ai'];
   placed.add(
-    _Placed(priority, 'cat:ru', 0, {'domain_suffix': suffixes, 'outbound': 'direct'}, {
+    _Placed(_tierCategory, priority, 'cat:ru', 0, {'domain_suffix': suffixes, 'outbound': 'direct'}, {
       'domain_suffix': suffixes,
       'server': 'dns-local',
     }),
   );
   placed.add(
-    _Placed(priority, 'cat:ru', 1, {
+    _Placed(_tierCategory, priority, 'cat:ru', 1, {
       'rule_set': ['geosite-ru', 'geoip-ru'],
       'outbound': 'direct',
     }, {
@@ -213,6 +228,7 @@ void _addCategory(List<_Placed> placed, RouteCategory category, RouteAction acti
   if (category.suffixes.isNotEmpty) {
     placed.add(
       _Placed(
+        _tierCategory,
         priority,
         'cat:${category.id}',
         0,
@@ -226,6 +242,7 @@ void _addCategory(List<_Placed> placed, RouteCategory category, RouteAction acti
   final domainTags = [for (final source in category.sets) if (source.domains) source.tag];
   placed.add(
     _Placed(
+      _tierCategory,
       priority,
       'cat:${category.id}',
       1,

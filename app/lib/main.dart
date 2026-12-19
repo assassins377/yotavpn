@@ -7,8 +7,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_icons/phosphor_icons.dart' show PhosphorIconsRegular;
 
 import 'config/app_settings.dart';
+import 'config/rule_set_native.dart';
 import 'config/rule_set_store.dart';
 import 'core/core_factory.dart';
+import 'core/desktop_core_service.dart';
 import 'core/core_service.dart';
 import 'core/work_log.dart';
 import 'profiles/profile.dart';
@@ -29,7 +31,10 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final workLog = await WorkLog.tryOpen(androidFilesDir: _androidFilesDir);
   final rulesDirectory = defaultRuleSetDirectory(androidFilesDir: Platform.isAndroid ? await _androidFilesDir() : null);
-  final rules = rulesDirectory == null ? null : RuleSetStore(directory: rulesDirectory);
+  final inspect = rulesDirectory == null || Platform.isAndroid
+      ? null
+      : nativeRuleSetInspector(DesktopCoreService.defaultLibraryPath());
+  final rules = rulesDirectory == null ? null : RuleSetStore(directory: rulesDirectory, inspect: inspect);
   runApp(
     YotaHost(
       stateFactory: () => AppState(
