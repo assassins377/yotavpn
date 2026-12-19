@@ -425,6 +425,38 @@ void main() {
       expect((await SharedPreferences.getInstance()).getString(ProxySnapshotStorage.key), isNull);
     });
 
+    test('a damaged Windows snapshot is not applied and is kept', () async {
+      final reg = FakeRegistry()..values['ProxyEnable'] = const RegValue('REG_DWORD', '0x1');
+      final before = reg.dump();
+      await ProxySnapshotStorage.save('windows', {
+        'ProxyEnable': {'present': 'yes'},
+        'ProxyServer': {'present': true, 'type': 'REG_SZ', 'data': 'corp.example.com:8080'},
+        'ProxyOverride': {'present': false, 'type': '', 'data': ''},
+      });
+      var notified = 0;
+      await expectLater(
+        WindowsSystemProxy(run: reg.run, notify: () => notified++).recoverStale(),
+        throwsA(isA<StateError>()),
+      );
+      expect(reg.dump(), before);
+      expect(notified, 0);
+      expect((await SharedPreferences.getInstance()).getString(ProxySnapshotStorage.key), isNotNull);
+    });
+
+    test('a damaged GNOME snapshot is not applied and is kept', () async {
+      var calls = 0;
+      final proxy = GnomeSystemProxy(
+        run: (exe, args) async {
+          calls++;
+          return const CommandResult(0, '', '');
+        },
+      );
+      await ProxySnapshotStorage.save('gnome', {'org.gnome.system.proxy|mode': 1});
+      await expectLater(proxy.recoverStale(), throwsA(isA<StateError>()));
+      expect(calls, 0);
+      expect((await SharedPreferences.getInstance()).getString(ProxySnapshotStorage.key), isNotNull);
+    });
+
     test('a live snapshot of this instance is not treated as stale', () async {
       final reg = FakeRegistry();
       final p = WindowsSystemProxy(run: reg.run, notify: () {});

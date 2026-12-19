@@ -338,14 +338,31 @@ class WindowsSystemProxy implements SystemProxy {
     if (_snapshot != null) return false; // our own live snapshot
     final stored = await loadStaleSnapshot('windows', ownPid: _ownPid, isAlive: _isPidAlive);
     if (stored == null) return false;
-    _snapshot = {
-      for (final e in stored.values.entries)
-        e.key: (e.value['present'] as bool)
-            ? RegValue(e.value['type'] as String, e.value['data'] as String)
-            : const RegValue.absent(),
-    };
+    final snap = <String, RegValue>{};
+    for (final name in _names) {
+      if (!stored.values.containsKey(name)) {
+        throw StateError('Резервная копия настроек прокси повреждена.');
+      }
+      snap[name] = _storedReg(stored.values[name]);
+    }
+    _snapshot = snap;
     await _restore();
     return true;
+  }
+
+  /// A stored registry value. Throws before the caller assigns [_snapshot],
+  /// so a damaged backup cannot be applied and is kept for the next start.
+  static RegValue _storedReg(Object? raw) {
+    if (raw is! Map) throw StateError('Резервная копия настроек прокси повреждена.');
+    final present = raw['present'];
+    if (present is! bool) throw StateError('Резервная копия настроек прокси повреждена.');
+    if (!present) return const RegValue.absent();
+    final type = raw['type'];
+    final data = raw['data'];
+    if (type is! String || data is! String) {
+      throw StateError('Резервная копия настроек прокси повреждена.');
+    }
+    return RegValue(type, data);
   }
 
   Future<void> _rollback() async {
@@ -458,10 +475,14 @@ class GnomeSystemProxy implements SystemProxy {
     if (_snapshot != null) return false; // our own live snapshot
     final stored = await loadStaleSnapshot('gnome', ownPid: _ownPid, isAlive: _isPidAlive);
     if (stored == null) return false;
+    if (stored.values.isEmpty) throw StateError('Резервная копия настроек прокси повреждена.');
     final snap = <(String, String), String>{};
     for (final e in stored.values.entries) {
       final i = e.key.indexOf('|');
-      if (i > 0) snap[(e.key.substring(0, i), e.key.substring(i + 1))] = e.value as String;
+      if (i <= 0 || e.value is! String) {
+        throw StateError('Резервная копия настроек прокси повреждена.');
+      }
+      snap[(e.key.substring(0, i), e.key.substring(i + 1))] = e.value as String;
     }
     _snapshot = snap;
     await _restore();
