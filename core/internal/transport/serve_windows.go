@@ -22,21 +22,26 @@ func Serve(socketPath string, session *daemon.Session, server *ipc.Server) error
 		if socketPath != "" {
 			return fmt.Errorf("служба не принимает --socket")
 		}
-		return RunService(func(stop <-chan struct{}) {
+		return RunService(func(stop <-chan struct{}) error {
 			ln, err := Listen("")
 			if err != nil {
-				fmt.Fprintln(os.Stderr, err)
-				return
+				return err
 			}
 			defer ln.Close()
 			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
 			go func() {
 				<-stop
 				cancel()
 				ln.Close()
 			}()
-			_ = server.Serve(ctx, ln)
+			err = server.Serve(ctx, ln)
 			session.Shutdown()
+			// SCM asked us to stop. A closed listener is not a crash.
+			if ctx.Err() != nil {
+				return nil
+			}
+			return err
 		})
 	}
 	ln, err := Listen(socketPath)

@@ -46,11 +46,46 @@ func Install() error {
 		return fmt.Errorf("не удалось установить службу: %w", err)
 	}
 	defer service.Close()
+	if err := applyServiceRecovery(service); err != nil {
+		_ = service.Delete()
+		return fmt.Errorf("не удалось задать перезапуск службы: %w", err)
+	}
 	if err := storeClientSID(sid); err != nil {
 		_ = service.Delete()
 		return err
 	}
 	return nil
+}
+
+func applyServiceRecovery(service *mgr.Service) error {
+	actions := make([]mgr.RecoveryAction, 0, len(serviceRestartPlan()))
+	for _, step := range serviceRestartPlan() {
+		actions = append(actions, mgr.RecoveryAction{Type: mgr.ServiceRestart, Delay: step.Delay})
+	}
+	if err := service.SetRecoveryActions(actions, serviceRecoveryReset); err != nil {
+		return err
+	}
+	return service.SetRecoveryActionsOnNonCrashFailures(true)
+}
+
+// configureOwnRecovery applies the restart policy to an already installed
+// service. A failure here must not stop the tunnel: the process still runs.
+func configureOwnRecovery() {
+	manager, err := mgr.Connect()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return
+	}
+	defer manager.Disconnect()
+	service, err := manager.OpenService(serviceName)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return
+	}
+	defer service.Close()
+	if err := applyServiceRecovery(service); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+	}
 }
 
 // Uninstall removes YotaVPND.
@@ -77,12 +112,13 @@ func Uninstall() error {
 
 // RunService runs the SCM handler. serve is called once the service is running
 // and must return when ctx inside it is cancelled. The callback receives the stop function.
-func RunService(serve func(stop <-chan struct{})) error {
+func RunService(serve func(stop <-chan struct{}) error) error {
+	configureOwnRecovery()
 	return svc.Run(serviceName, &serviceHandler{serve: serve})
 }
 
 type serviceHandler struct {
-	serve func(stop <-chan struct{})
+	serve func(stop <-chan struct{}) error
 }
 
 func (h *serviceHandler) Execute(args []string, requests <-chan svc.ChangeRequest, changes chan<- svc.Status) (bool, uint32) {
@@ -90,9 +126,10 @@ func (h *serviceHandler) Execute(args []string, requests <-chan svc.ChangeReques
 	changes <- svc.Status{State: svc.StartPending}
 	stop := make(chan struct{})
 	done := make(chan struct{})
+	var serveErr error
 	go func() {
 		defer close(done)
-		h.serve(stop)
+		serveErr = h.serve(stop)
 	}()
 	changes <- svc.Status{State: svc.Running, Accepts: accepted}
 	for {
@@ -111,7 +148,7 @@ func (h *serviceHandler) Execute(args []string, requests <-chan svc.ChangeReques
 			}
 		case <-done:
 			changes <- svc.Status{State: svc.Stopped}
-			return false, 0
+			return serviceFailureExit(serveErr)
 		}
 	}
 }
