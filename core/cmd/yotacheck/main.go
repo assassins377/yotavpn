@@ -12,17 +12,18 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/assassins377/yotavpn/core/internal/daemon"
 	"github.com/assassins377/yotavpn/core/yotacore"
 )
 
 func main() {
 	path := flag.String("c", "config.json", "path to sing-box config")
 	checkOnly := flag.Bool("check", false, "validate config and exit")
-	version := flag.Bool("version", false, "print sing-box version")
+	version := flag.Bool("version", false, "print YotaVPN, sing-box, and fork versions")
 	ruleSet := flag.String("ruleset", "", "validate a sing-box .srs file and print a summary")
 	flag.Parse()
 	if *version {
-		fmt.Println("sing-box", yotacore.SingBoxVersion)
+		fmt.Print(yotacore.CurrentCoreBuild().Lines(daemon.Version))
 		return
 	}
 	if *ruleSet != "" {

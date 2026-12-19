@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"testing"
@@ -146,10 +147,32 @@ func TestXHTTPClientRoundTripAndRejectedOptions(t *testing.T) {
 	}
 }
 
-// The XHTTP client detaches the HTTP request from the caller context and
-// Close does not cancel a dial that has not returned a connection yet.
-// This records that limit. A future fork that honours cancel should change
-// the assertion, not hide the failure.
+// singBoxReplaceIsPublished reports the module selected by go.mod.
+// A workspace or filesystem replace is the local lifecycle fix, not the
+// published tag. The path itself is not logged.
+func singBoxReplaceIsPublished() bool {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return true
+	}
+	for _, dep := range info.Deps {
+		if dep.Path != singBoxModule {
+			continue
+		}
+		if dep.Version == "(devel)" {
+			return false
+		}
+		if dep.Replace == nil {
+			return true
+		}
+		return dep.Replace.Path == forkModule
+	}
+	return true
+}
+
+// TestXHTTPCallerCancelLeavesDialBlocked records the published tag:
+// cancel and Close leave the dial blocked. A local replace of the lifecycle
+// fix must abort both instead.
 func TestXHTTPCallerCancelLeavesDialBlocked(t *testing.T) {
 	hold := make(chan struct{})
 	var once sync.Once
@@ -180,16 +203,47 @@ func TestXHTTPCallerCancelLeavesDialBlocked(t *testing.T) {
 	}()
 	time.Sleep(150 * time.Millisecond)
 	cancel()
-	select {
-	case err = <-done:
-		t.Fatalf("caller cancel aborted the dial: %v", err)
-	case <-time.After(400 * time.Millisecond):
-	}
-	client.Close()
-	select {
-	case err = <-done:
-		t.Fatalf("Close aborted the in-flight dial: %v", err)
-	case <-time.After(400 * time.Millisecond):
+	if singBoxReplaceIsPublished() {
+		select {
+		case err = <-done:
+			t.Fatalf("caller cancel aborted the dial: %v", err)
+		case <-time.After(400 * time.Millisecond):
+		}
+		client.Close()
+		select {
+		case err = <-done:
+			t.Fatalf("Close aborted the in-flight dial: %v", err)
+		case <-time.After(400 * time.Millisecond):
+		}
+	} else {
+		select {
+		case err = <-done:
+			if err == nil {
+				t.Fatal("dial succeeded after cancel")
+			}
+		case <-time.After(time.Second):
+			t.Fatal("cancel left the dial blocked")
+		}
+		ctx2, cancel2 := context.WithCancel(context.Background())
+		defer cancel2()
+		done2 := make(chan error, 1)
+		go func() {
+			_, dialErr := client.DialContext(ctx2)
+			done2 <- dialErr
+		}()
+		time.Sleep(50 * time.Millisecond)
+		if err = client.Close(); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case err = <-done2:
+			if err == nil {
+				t.Fatal("dial succeeded after Close")
+			}
+		case <-time.After(time.Second):
+			t.Fatal("Close left the dial blocked")
+		}
+		return
 	}
 	release()
 	select {
