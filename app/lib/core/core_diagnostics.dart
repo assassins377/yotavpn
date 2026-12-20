@@ -24,8 +24,8 @@ class CoreDiagnostics {
     'https://captive.apple.com/hotspot-detect.html',
   ];
 
-  /// Name resolved by the core DNS router, which on a live tunnel is the
-  /// proxied resolver. This call does not use the device resolver.
+  /// Name resolved by the core DNS router. Split routing can select either
+  /// a local or proxied resolver. This is not a DNS leak test.
   static const tunnelDnsName = 'dns.google';
 
   static String createSecret() => base64UrlEncode(List<int>.generate(32, (_) => _random.nextInt(256)));
@@ -138,11 +138,11 @@ class CoreDiagnostics {
         outcomes.add(const ControlProbe(succeeded: false, timedOut: true));
       }
     }
-    final dnsResolved = dnsProbe ? await _dnsThroughTunnel() : true;
+    final dnsResolved = dnsProbe ? await _dnsThroughCore() : true;
     throw TunnelProbeException(classifyTunnelProbes(outcomes, dnsResolved: dnsResolved));
   }
 
-  Future<bool> _dnsThroughTunnel() async {
+  Future<bool> _dnsThroughCore() async {
     final client = _client();
     try {
       final response = await _get(client, '/dns/query', {'name': tunnelDnsName, 'type': 'A'});
