@@ -160,9 +160,12 @@ void main() {
 
   test('a missing rule-set during favorites failover does not move traffic to direct', () async {
     final core = FakeCoreService(delay: Duration.zero);
+    var attempted = false;
     final state = open(
+      hasInternet: () async => true,
       core: core,
       prepareRuleSets: (settings, {required bool force}) async {
+        attempted = true;
         throw RuleSetUnavailable('Список «geosite-ru» не скачан. Маршрут не заменён на «напрямую», подключение не запущено.');
       },
     );
@@ -176,6 +179,7 @@ void main() {
       (current) => current.copyWith(routeMode: RouteMode.exclusions, ruDirect: true, smartMode: SmartConnectMode.favorites),
     );
     await state.connect();
+    expect(attempted, isTrue);
     expect(core.lastConfig, isNull);
     expect(state.status, CoreStatus.stopped);
     expect(state.selected!.id, selected);
