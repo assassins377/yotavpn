@@ -6,6 +6,18 @@ import (
 	"testing"
 )
 
+func TestDisplayVersion(t *testing.T) {
+	for build, want := range map[CoreBuild]string{
+		{Upstream: "1.14.9"}: "1.14.9",
+		{Upstream: "1.14.9", Fork: "1.14.9-yotavpn.2", Experimental: true}: "1.14.9-yotavpn.2",
+		{Upstream: "(devel)", Experimental: true}:                          "(devel) (experimental)",
+	} {
+		if got := build.DisplayVersion(); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}
+
 func TestCurrentCoreBuildMatchesModuleMetadata(t *testing.T) {
 	build := CurrentCoreBuild()
 	text := build.Lines("0.1.20")

@@ -134,6 +134,19 @@ void main() {
 
     String modeText(WidgetTester t) => t.widget<Text>(find.byKey(const Key('mode-label'))).data!;
 
+    testWidgets('diagnostics show the active core version only while connected', (tester) async {
+      final s = await tester.runAsync(() => _ready()) as AppState;
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: DiagnosticsScreen(state: s))));
+      expect(find.text('Ядро: fake'), findsNothing);
+      await tester.runAsync(s.connect);
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Ядро: fake'), findsOneWidget);
+      await tester.runAsync(s.disconnect);
+      await tester.pump();
+      expect(find.text('Ядро: fake'), findsNothing);
+    });
+
     testWidgets('toggling TUN in settings while connected keeps diagnostics on the active mode', (tester) async {
       final s = await tester.runAsync(() => _ready()) as AppState;
       await tester.runAsync(s.connect);

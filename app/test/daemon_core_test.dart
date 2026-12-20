@@ -115,6 +115,8 @@ void main() {
     expect(logs, contains('warn:туннель поднят'));
 
     expect(await core.version(), '1.14.9');
+    daemon.coreFork = '1.14.9-yotavpn.2';
+    expect(await core.version(), '1.14.9-yotavpn.2');
 
     await core.reconnect('{"secret":"$secret"}');
     expect(daemon.requests.last['mode'], 'reconnect');
@@ -308,6 +310,7 @@ class ScriptedDaemon {
   var state = 'stopped';
   int? port;
   String? lastError;
+  String? coreFork;
   var failStart = false;
   var invalidConfig = false;
   var stops = 0;
@@ -382,7 +385,7 @@ class ScriptedDaemon {
         case 'version':
           link.send({
             'id': id,
-            'result': {'daemon': '0.1.21', 'core': '1.14.9', 'protocol': 1},
+            'result': {'daemon': '0.1.21', 'core': '1.14.9', 'protocol': 1, if (coreFork != null) 'coreFork': coreFork},
           });
         default:
           link.send({

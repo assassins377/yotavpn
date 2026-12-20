@@ -236,10 +236,17 @@ func (s *Server) hello(req request) ([]byte, bool) {
 	result := snap.wire()
 	result["proto"] = 1
 	result["daemon"] = daemon.Version
-	result["core"] = yotacore.SingBoxVersion
+	addCoreVersion(result)
 	result["platform"] = runtime.GOOS
 	result["capabilities"] = []string{"tun"}
 	return resultLine(req.id, result), true
+}
+
+func addCoreVersion(result map[string]any) {
+	build := yotacore.CurrentCoreBuild()
+	result["core"] = yotacore.SingBoxVersion
+	result["coreFork"] = build.Fork
+	result["coreExperimental"] = build.Experimental
 }
 
 func (s *Server) dispatch(req request) []byte {
@@ -255,11 +262,9 @@ func (s *Server) dispatch(req request) []byte {
 	case "status":
 		return resultLine(req.id, s.Control.Snapshot().wire())
 	case "version":
-		return resultLine(req.id, map[string]any{
-			"daemon":   daemon.Version,
-			"core":     yotacore.SingBoxVersion,
-			"protocol": 1,
-		})
+		result := map[string]any{"daemon": daemon.Version, "protocol": 1}
+		addCoreVersion(result)
+		return resultLine(req.id, result)
 	default:
 		return errorLine(&req.id, codeUnknown, "Неизвестный метод.")
 	}

@@ -56,6 +56,17 @@ func interpretSingBox(version, replacePath, replaceVersion string, hasReplace bo
 	return build
 }
 
+// DisplayVersion identifies a fork without exposing replacement paths.
+func (b CoreBuild) DisplayVersion() string {
+	if b.Fork != "" {
+		return b.Fork
+	}
+	if b.Experimental {
+		return b.Upstream + " (experimental)"
+	}
+	return b.Upstream
+}
+
 // Lines is the yotacheck -version text.
 func (b CoreBuild) Lines(yotaVPN string) string {
 	var buf strings.Builder

@@ -82,6 +82,13 @@ func TestHelloAndPush(t *testing.T) {
 	if status["event"] != "status" {
 		t.Fatal(status)
 	}
+	peer.write(`{"id":3,"method":"version"}`)
+	version := peer.read()["result"].(map[string]any)
+	for _, key := range []string{"core", "coreFork", "coreExperimental"} {
+		if result[key] == nil || version[key] != result[key] {
+			t.Fatalf("inconsistent %s: %v / %v", key, result, version)
+		}
+	}
 	ctrl.events <- daemon.Event{Log: &daemon.LogLine{Level: "warn", Message: "line"}}
 	logLine := peer.read()
 	if logLine["event"] != "log" {

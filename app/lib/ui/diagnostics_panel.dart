@@ -38,6 +38,7 @@ class DiagnosticsScreen extends StatelessWidget {
           if (profile != null)
             Text('${profile.protocolLabel} · ${profile.displayAddress}'),
           if (detour != null) Text('Через ${detour.name}'),
+          if (connected) _CoreVersion(key: ObjectKey(state.core), core: state.core),
           const SizedBox(height: 16),
           if (diagnostics != null)
             DiagnosticsPanel(
@@ -55,6 +56,28 @@ class DiagnosticsScreen extends StatelessWidget {
             ),
         ],
       );
+    },
+  );
+}
+
+class _CoreVersion extends StatefulWidget {
+  const _CoreVersion({super.key, required this.core});
+  final CoreService core;
+
+  @override
+  State<_CoreVersion> createState() => _CoreVersionState();
+}
+
+class _CoreVersionState extends State<_CoreVersion> {
+  late final Future<String> version = widget.core.version();
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<String>(
+    future: version,
+    builder: (_, snapshot) {
+      final label = snapshot.data;
+      if (label == null || label.isEmpty || label == '?') return const SizedBox.shrink();
+      return Text('Ядро: $label');
     },
   );
 }

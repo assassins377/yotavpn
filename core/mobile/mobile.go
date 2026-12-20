@@ -110,7 +110,7 @@ func DiagnosticsPort() int32 { return yotacore.DiagnosticsPort() }
 func LastError() string { return yotacore.LastError() }
 
 // Version returns the pinned sing-box version.
-func Version() string { return yotacore.SingBoxVersion }
+func Version() string { return yotacore.CurrentCoreBuild().DisplayVersion() }
 
 func buildTunConfig(options *tun.Options) (TunConfig, error) {
 	ranges, err := options.BuildAutoRouteRanges(true)

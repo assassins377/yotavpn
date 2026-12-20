@@ -133,8 +133,10 @@ class DaemonCoreService extends CoreServiceBase {
       throw StateError(error.message);
     }
     final core = result['core'];
-    if (core is String && core.isNotEmpty) return core;
-    return '?';
+    if (core is! String || core.isEmpty) return '?';
+    final fork = result['coreFork'];
+    if (fork is String && fork.isNotEmpty) return fork;
+    return result['coreExperimental'] == true ? '$core (experimental)' : core;
   }
 
   @override

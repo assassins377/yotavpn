@@ -95,7 +95,7 @@ func YotaPollLogs() *C.char {
 
 //export YotaVersion
 func YotaVersion() *C.char {
-	return C.CString(yotacore.SingBoxVersion)
+	return C.CString(yotacore.CurrentCoreBuild().DisplayVersion())
 }
 
 //export YotaCheck
