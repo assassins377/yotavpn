@@ -599,6 +599,11 @@ void main() {
     testWidgets('settings screen: controls are disabled while loading and a later change keeps other values', (
       tester,
     ) async {
+      // Test storage gating independently of platform-specific row heights.
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(900, 3200);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
       final (slow, state) = await slowStartup();
       final loading = state.load();
       await tester.pumpWidget(
@@ -613,17 +618,12 @@ void main() {
       );
       final ipv6 = find.byKey(const Key('ipv6-switch'));
       final quic = find.byKey(const Key('block-quic-switch'));
-      final settingsList = find.byType(Scrollable).first;
-      await tester.scrollUntilVisible(ipv6, 180, scrollable: settingsList);
       expect(tester.widget<SwitchListTile>(ipv6).onChanged, isNull);
-      await tester.scrollUntilVisible(quic, 180, scrollable: settingsList);
       expect(tester.widget<SwitchListTile>(quic).onChanged, isNull);
       slow.release();
       await tester.runAsync(() => loading);
       await tester.pump();
-      await tester.scrollUntilVisible(ipv6, -180, scrollable: settingsList);
       expect(tester.widget<SwitchListTile>(ipv6).value, isTrue); // loaded value shown
-      await tester.scrollUntilVisible(quic, 180, scrollable: settingsList);
       expect(tester.widget<SwitchListTile>(quic).onChanged, isNotNull);
       await tester.tap(quic);
       await tester.pumpAndSettle();
