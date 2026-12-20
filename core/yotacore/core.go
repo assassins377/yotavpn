@@ -25,7 +25,7 @@ import (
 
 // SingBoxVersion is the upstream sing-box release this module is pinned to.
 // go.mod replaces that module with github.com/assassins377/sing-box
-// v1.14.9-yotavpn.1, which adds the experimental XHTTP client. The version
+// v1.14.9-yotavpn.2, which adds the experimental XHTTP client. The version
 // string stays 1.14.9: removing the replace returns the upstream build.
 const SingBoxVersion = "1.14.9"
 

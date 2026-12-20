@@ -185,4 +185,4 @@ require (
 
 // The public fork adds the experimental XHTTP client on top of upstream v1.14.9.
 // Remove this line and rebuild to return to the unmodified sing-box module.
-replace github.com/sagernet/sing-box => github.com/assassins377/sing-box v1.14.9-yotavpn.1
+replace github.com/sagernet/sing-box => github.com/assassins377/sing-box v1.14.9-yotavpn.2

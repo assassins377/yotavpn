@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"runtime/debug"
 	"strings"
 	"sync"
 	"testing"
@@ -147,109 +146,59 @@ func TestXHTTPClientRoundTripAndRejectedOptions(t *testing.T) {
 	}
 }
 
-// singBoxReplaceIsPublished reports the module selected by go.mod.
-// A workspace or filesystem replace is the local lifecycle fix, not the
-// published tag. The path itself is not logged.
-func singBoxReplaceIsPublished() bool {
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
-		return true
-	}
-	for _, dep := range info.Deps {
-		if dep.Path != singBoxModule {
-			continue
-		}
-		if dep.Version == "(devel)" {
-			return false
-		}
-		if dep.Replace == nil {
-			return true
-		}
-		return dep.Replace.Path == forkModule
-	}
-	return true
-}
-
-// TestXHTTPCallerCancelLeavesDialBlocked records the published tag:
-// cancel and Close leave the dial blocked. A local replace of the lifecycle
-// fix must abort both instead.
-func TestXHTTPCallerCancelLeavesDialBlocked(t *testing.T) {
-	hold := make(chan struct{})
-	var once sync.Once
-	release := func() { once.Do(func() { close(hold) }) }
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		<-hold
-	}))
-	t.Cleanup(server.Close)
-	t.Cleanup(release)
-
-	client, err := v2rayxhttp.NewClient(
-		context.Background(),
-		N.SystemDialer,
-		M.ParseSocksaddr(server.Listener.Addr().String()),
-		option.V2RayXHTTPOptions{Path: "/", Mode: "packet-up"},
-		nil,
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer client.Close()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() {
-		_, dialErr := client.DialContext(ctx)
-		done <- dialErr
-	}()
-	time.Sleep(150 * time.Millisecond)
-	cancel()
-	if singBoxReplaceIsPublished() {
-		select {
-		case err = <-done:
-			t.Fatalf("caller cancel aborted the dial: %v", err)
-		case <-time.After(400 * time.Millisecond):
-		}
-		client.Close()
-		select {
-		case err = <-done:
-			t.Fatalf("Close aborted the in-flight dial: %v", err)
-		case <-time.After(400 * time.Millisecond):
-		}
-	} else {
-		select {
-		case err = <-done:
-			if err == nil {
-				t.Fatal("dial succeeded after cancel")
+func TestXHTTPInterruptPendingDial(t *testing.T) {
+	for _, action := range []string{"cancel", "close"} {
+		t.Run(action, func(t *testing.T) {
+			started := make(chan struct{})
+			release := make(chan struct{})
+			var once sync.Once
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				once.Do(func() { close(started) })
+				select {
+				case <-release:
+				case <-r.Context().Done():
+				}
+			}))
+			defer server.Close()
+			defer close(release)
+			client, err := v2rayxhttp.NewClient(context.Background(), N.SystemDialer,
+				M.ParseSocksaddr(server.Listener.Addr().String()),
+				option.V2RayXHTTPOptions{Path: "/", Mode: "packet-up"}, nil)
+			if err != nil {
+				t.Fatal(err)
 			}
-		case <-time.After(time.Second):
-			t.Fatal("cancel left the dial blocked")
-		}
-		ctx2, cancel2 := context.WithCancel(context.Background())
-		defer cancel2()
-		done2 := make(chan error, 1)
-		go func() {
-			_, dialErr := client.DialContext(ctx2)
-			done2 <- dialErr
-		}()
-		time.Sleep(50 * time.Millisecond)
-		if err = client.Close(); err != nil {
-			t.Fatal(err)
-		}
-		select {
-		case err = <-done2:
-			if err == nil {
-				t.Fatal("dial succeeded after Close")
+			defer client.Close()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				conn, err := client.DialContext(ctx)
+				if err == nil {
+					conn.Close()
+				}
+				done <- err
+			}()
+			select {
+			case <-started:
+			case err := <-done:
+				t.Fatalf("dial ended before request: %v", err)
+			case <-time.After(5 * time.Second):
+				t.Fatal("no request received")
 			}
-		case <-time.After(time.Second):
-			t.Fatal("Close left the dial blocked")
-		}
-		return
-	}
-	release()
-	select {
-	case <-done:
-	case <-time.After(3 * time.Second):
-		t.Fatal("dial stayed blocked after the server handler returned")
+			if action == "cancel" {
+				cancel()
+			} else if err := client.Close(); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err := <-done:
+				if err == nil {
+					t.Fatal("interrupted dial succeeded")
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("dial remained blocked")
+			}
+		})
 	}
 }
 
