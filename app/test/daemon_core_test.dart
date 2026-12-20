@@ -5,11 +5,106 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yotavpn/core/core_service.dart';
+import 'package:yotavpn/core/core_factory.dart';
+import 'package:yotavpn/core/desktop_core_service.dart';
+import 'package:yotavpn/core/fake_core_service.dart';
 import 'package:yotavpn/core/daemon_core_service.dart';
 import 'package:yotavpn/core/daemon_transport.dart';
 import 'package:yotavpn/core/windows_pipe_transport.dart';
 
+class _Bundled extends FakeCoreService {
+  _Bundled([this.build = '1.14.9-yotavpn.2']);
+  final String build;
+  @override
+  Future<String> version() async => build;
+}
+
 void main() {
+  final library = Platform.environment['YOTACORE_LIB'];
+  test('bundled core accepts XHTTP after finding a legacy Windows daemon', () async {
+    final daemon = ScriptedDaemon();
+    final selected = await selectWindowsCore(
+      _client(ScriptedTransport(daemon)),
+      openBundled: () => DesktopCoreService(libraryPath: library!),
+    );
+    addTearDown(selected.dispose);
+    expect(selected, isA<DesktopCoreService>());
+    await selected.start(jsonEncode({
+      'outbounds': [
+        {
+          'type': 'vless',
+          'server': '127.0.0.1',
+          'server_port': 443,
+          'uuid': '11111111-2222-4333-8444-555555555555',
+          'transport': {'type': 'xhttp', 'mode': 'packet-up', 'path': '/'},
+        },
+      ],
+    }));
+    expect(selected.currentStatus, CoreStatus.running);
+    await selected.stop();
+    expect(daemon.requests, isEmpty);
+  }, skip: library == null);
+
+  const xhttp = '{"outbounds":[{"type":"direct"},{"transport":{"type":"xhttp"}}]}';
+  for (final fork in [null, '1.14.9-yotavpn.1']) {
+    test('idle old Windows daemon ($fork) yields to the bundled DLL without start or stop', () async {
+      final daemon = ScriptedDaemon()..coreFork = fork;
+      final bundled = _Bundled();
+      final selected = await selectWindowsCore(_client(ScriptedTransport(daemon)), openBundled: () => bundled);
+      expect(selected, same(bundled));
+      expect(selected.elevatesWindowsTun, isTrue);
+      expect(daemon.requests, isEmpty);
+      expect(daemon.stops, 0);
+      await selected.dispose();
+    });
+  }
+
+  for (final state in ['running', 'starting', 'stopping', 'unknown']) {
+    test('never replace a Windows daemon with state $state', () async {
+      final daemon = ScriptedDaemon()..state = state;
+      final core = _client(ScriptedTransport(daemon));
+      var opened = false;
+      final selected = await selectWindowsCore(core, openBundled: () {
+        opened = true;
+        return _Bundled();
+      });
+      expect(selected, same(core));
+      expect(opened, isFalse);
+      expect(daemon.stops, 0);
+      await core.dispose();
+    });
+  }
+
+  test('compatible Windows daemon receives XHTTP', () async {
+    final daemon = ScriptedDaemon()..coreFork = '1.14.9-yotavpn.2';
+    final core = _client(ScriptedTransport(daemon));
+    expect(await selectWindowsCore(core, openBundled: _Bundled.new), same(core));
+    await core.start(xhttp);
+    expect(daemon.requests, hasLength(1));
+    await core.dispose();
+  });
+
+  test('mismatched DLL blocks XHTTP cascade before sending config, ordinary profile still works', () async {
+    final daemon = ScriptedDaemon();
+    final core = _client(ScriptedTransport(daemon));
+    expect(await selectWindowsCore(core, openBundled: () => _Bundled('1.14.9')), same(core));
+    await expectLater(core.start(xhttp), throwsA(isA<IncompatibleCore>()));
+    expect(daemon.requests, isEmpty);
+    await core.start('{}');
+    expect(daemon.requests, hasLength(1));
+    await core.dispose();
+  });
+
+  for (final missing in [true, false]) {
+    test('fallback only on missing pipe, not access errors (missing=$missing)', () async {
+      final transport = ScriptedTransport(ScriptedDaemon(), refuse: true)..pipeMissing = missing;
+      final core = _client(transport);
+      final selected = await selectWindowsCore(core, openBundled: _Bundled.new);
+      expect(selected is _Bundled, missing);
+      await selected.dispose();
+    });
+  }
+
   test('missing daemon: error, Russian message, never running', () async {
     final transport = ScriptedTransport(ScriptedDaemon(), refuse: true);
     final core = _client(transport);
@@ -294,12 +389,13 @@ class ScriptedTransport implements DaemonTransport {
 
   final ScriptedDaemon daemon;
   bool refuse;
+  bool pipeMissing = false;
   var connects = 0;
 
   @override
   Future<DaemonLink> connect() async {
     connects++;
-    if (refuse) throw const DaemonTransportException();
+    if (refuse) throw DaemonTransportException(pipeMissing: pipeMissing);
     final link = FakeDaemonLink();
     daemon.bind(link);
     return link;
@@ -403,6 +499,7 @@ class ScriptedDaemon {
     'proto': 1,
     'daemon': '0.1.21',
     'core': '1.14.9',
+    if (coreFork != null) 'coreFork': coreFork,
     'platform': 'windows',
     'capabilities': ['tun'],
     'state': state,

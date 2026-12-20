@@ -10,6 +10,7 @@ import 'config/app_settings.dart';
 import 'config/rule_set_native.dart';
 import 'config/rule_set_store.dart';
 import 'core/core_factory.dart';
+import 'core/daemon_core_service.dart';
 import 'core/desktop_core_service.dart';
 import 'core/core_service.dart';
 import 'core/work_log.dart';
@@ -35,10 +36,14 @@ void main() async {
       ? null
       : nativeRuleSetInspector(DesktopCoreService.defaultLibraryPath());
   final rules = rulesDirectory == null ? null : RuleSetStore(directory: rulesDirectory, inspect: inspect);
+  final initial = createCoreService();
+  final core = Platform.isWindows && initial is DaemonCoreService
+      ? await selectWindowsCore(initial, openBundled: () => DesktopCoreService())
+      : initial;
   runApp(
     YotaHost(
       stateFactory: () => AppState(
-        core: createCoreService(),
+        core: core,
         diagnosticsEnabled: !fakeCoreEnabled,
         workLog: workLog,
         prepareRuleSets: rules?.prepare,

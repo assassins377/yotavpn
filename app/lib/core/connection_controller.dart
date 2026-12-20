@@ -97,6 +97,7 @@ class ConnectionController {
       readPolicy: _policy,
       measureConnection: measureConnection,
     );
+    _status = _core.currentStatus;
     _statusSub = _core.status.listen(_onCoreStatus);
   }
 
@@ -581,7 +582,7 @@ class ConnectionController {
       _search?.pause(_clock());
     } catch (error) {
       _lastError = '$error';
-      final blocked = error is VpnPermissionRequired || _needsWindowsElevation;
+      final blocked = error is VpnPermissionRequired || error is IncompatibleCore || _needsWindowsElevation;
       final launched = _active;
       if (blocked || _cancelled(generation)) {
         if (blocked) _recovery.reset();

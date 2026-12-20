@@ -9,6 +9,7 @@ import '../config/app_settings.dart';
 import '../core/performance_log.dart';
 import '../core/traffic_account.dart';
 import '../core/core_service.dart';
+import '../core/desktop_core_service.dart';
 import '../core/masked_server_ip.dart';
 import '../profiles/profile.dart';
 import 'app_state.dart';
@@ -207,6 +208,9 @@ class _ConnectionControls extends StatelessWidget {
             style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
           ),
         ],
+        if (state.isWindows && state.core is DesktopCoreService && !running)
+          Text('Используется встроенное ядро. Служба Windows не нужна.',
+              textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
         _SmartConnectPanel(state: state),
         if (!running && profile?.delayMs != null) ...[
           const SizedBox(height: 6),

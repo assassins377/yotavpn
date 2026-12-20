@@ -51,6 +51,30 @@ CoreService createCoreService({
   return UnavailableCoreService('для платформы $os ядро не собрано');
 }
 
+// Select the backend once, before AppState subscribes to status or starts a
+// session. Never move a live tunnel or stop a different process.
+Future<CoreService> selectWindowsCore(
+  DaemonCoreService daemon, {
+  required CoreService Function() openBundled,
+}) async {
+  await daemon.observe();
+  if (!daemon.canUseBundled) return daemon;
+  CoreService? bundled;
+  try {
+    bundled = openBundled();
+    final version = await bundled.version();
+    final fork = RegExp(r'^1\.14\.9-yotavpn\.(\d+)$').firstMatch(version);
+    if (daemon.canUseBundled && fork != null && (int.tryParse(fork[1]!) ?? 0) >= 2) {
+      await daemon.dispose();
+      return bundled;
+    }
+  } catch (_) {
+    // Missing or mismatched DLL: preserve the daemon for compatible profiles.
+  }
+  await bundled?.dispose();
+  return daemon;
+}
+
 CoreService _openDesktop(CoreService Function() open) {
   try {
     return open();

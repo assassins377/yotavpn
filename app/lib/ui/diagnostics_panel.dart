@@ -7,6 +7,8 @@ import '../core/core_diagnostics.dart';
 import '../core/performance_log.dart';
 import '../core/traffic_account.dart';
 import '../core/core_service.dart';
+import '../core/daemon_core_service.dart';
+import '../core/desktop_core_service.dart';
 import '../core/profile_check.dart';
 import 'app_state.dart';
 import 'profile_comparison_dialog.dart';
@@ -38,7 +40,12 @@ class DiagnosticsScreen extends StatelessWidget {
           if (profile != null)
             Text('${profile.protocolLabel} · ${profile.displayAddress}'),
           if (detour != null) Text('Через ${detour.name}'),
-          if (connected) _CoreVersion(key: ObjectKey(state.core), core: state.core),
+          if (connected || (state.isWindows && state.core is DesktopCoreService))
+            _CoreVersion(key: ValueKey((state.core, connected)), core: state.core),
+          if (state.isWindows && state.core is DesktopCoreService)
+            const Text('Встроенное ядро Windows. Для TUN нужны права администратора.'),
+          if (state.core case DaemonCoreService(:final daemonVersion?) when state.isWindows)
+            Text('Версия демона Windows: $daemonVersion'),
           const SizedBox(height: 16),
           if (diagnostics != null)
             DiagnosticsPanel(

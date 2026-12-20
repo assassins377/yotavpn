@@ -25,6 +25,13 @@ class CoreLogLine {
   }
 }
 
+class IncompatibleCore implements Exception {
+  const IncompatibleCore();
+
+  @override
+  String toString() => 'Ядро не поддерживает эту версию XHTTP. Отключите VPN и заново откройте приложение из полностью распакованного архива.';
+}
+
 class VpnPermissionRequired implements Exception {
   const VpnPermissionRequired();
 

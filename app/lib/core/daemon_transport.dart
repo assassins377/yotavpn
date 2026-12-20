@@ -5,7 +5,8 @@ import 'dart:io';
 /// The message is intentionally empty of paths and Win32 codes. [DaemonCoreService]
 /// turns every connect failure into «Служба YotaVPN не запущена».
 class DaemonTransportException implements Exception {
-  const DaemonTransportException();
+  const DaemonTransportException({this.pipeMissing = false});
+  final bool pipeMissing;
 
   @override
   String toString() => 'DaemonTransportException';

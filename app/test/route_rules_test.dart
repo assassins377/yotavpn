@@ -327,6 +327,7 @@ void main() {
     final state = AppState(
       core: core,
       store: ProfileStore(secrets: MemorySecretStore()),
+      hasInternet: () async => true,
       systemProxy: NoopSystemProxy(),
       prepareRuleSets: (settings, {required bool force}) async {
         calls++;

@@ -74,6 +74,16 @@ class DaemonCoreService extends CoreServiceBase {
   @override
   bool get elevatesWindowsTun => false;
 
+  bool _missingPipe = false;
+  bool _legacy = false;
+  bool get missingPipe => _missingPipe && !_seenHello;
+  bool get idleLegacy => _live && _legacy &&
+      (currentStatus == CoreStatus.stopped || currentStatus == CoreStatus.error);
+  bool _reportedIdle = false;
+  bool get canUseBundled => missingPipe || (idleLegacy && _reportedIdle);
+  String? _daemonVersion;
+  String? get daemonVersion => _live ? _daemonVersion : null;
+
   /// Hello carries the daemon session. A refused pipe leaves the local status
   /// alone and returns null, so opening the window does not log a false error.
   @override
@@ -104,6 +114,9 @@ class DaemonCoreService extends CoreServiceBase {
       }, _controlTimeout);
       _apply(result);
     } on _RpcException catch (error) {
+      if (error.message.contains('unknown transport type: xhttp')) {
+        throw const IncompatibleCore();
+      }
       if (error.code == 'start_failed') _apply(const {'state': 'error'});
       await _flush();
       throw StateError(error.message);
@@ -168,6 +181,9 @@ class DaemonCoreService extends CoreServiceBase {
         await _failMissing();
       }
       await _ensureHello(left);
+      if (method == 'start' && _legacy && _hasXhttp(params['config'])) {
+        throw const IncompatibleCore();
+      }
       try {
         return await _rpc(
           _generation,
@@ -226,7 +242,11 @@ class DaemonCoreService extends CoreServiceBase {
     final gen = ++_generation;
     final DaemonLink link;
     try {
+      _missingPipe = false;
       link = await _transport.connect().timeout(_helloTimeout);
+    } on DaemonTransportException catch (error) {
+      _missingPipe = error.pipeMissing;
+      throw const _ChannelDown();
     } on TimeoutException {
       throw const _ChannelDown();
     } catch (_) {
@@ -260,6 +280,11 @@ class DaemonCoreService extends CoreServiceBase {
   }
 
   void _noteHello(Map<String, Object?> snapshot) {
+    final version = snapshot['daemon'];
+    _daemonVersion = version is String ? version : null;
+    final fork = snapshot['coreFork'];
+    _legacy = snapshot['platform'] == 'windows' &&
+        (fork == null || fork == '' || fork == '1.14.9-yotavpn.1');
     _seenHello = true;
     _live = true;
     _backoffIndex = 0;
@@ -435,6 +460,7 @@ class DaemonCoreService extends CoreServiceBase {
       'error' => CoreStatus.error,
       _ => null,
     };
+    _reportedIdle = mapped == CoreStatus.stopped || mapped == CoreStatus.error;
     if (mapped == CoreStatus.running) {
       final port = data['diagnosticsPort'];
       _diagnosticsPort = port is int && port >= 1 && port <= 65535
@@ -504,6 +530,15 @@ class DaemonCoreService extends CoreServiceBase {
     if (decoded is! Map) throw StateError('Некорректный конфиг.');
     return Map<String, Object?>.from(decoded);
   }
+}
+
+bool _hasXhttp(Object? config) {
+  final outbounds = config is Map ? config['outbounds'] : null;
+  if (outbounds is! List) return false;
+  return outbounds.whereType<Map>().any((outbound) {
+    final transport = outbound['transport'];
+    return transport is Map && transport['type'] == 'xhttp';
+  });
 }
 
 class _RpcException implements Exception {

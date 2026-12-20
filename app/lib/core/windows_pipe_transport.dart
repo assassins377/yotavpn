@@ -108,9 +108,9 @@ class _WindowsPipeLink implements DaemonLink {
         if (!ready.isCompleted) ready.complete(message);
         return;
       }
-      if (message == 'error' || message == 'closed') {
+      if (message == 'error' || message == 'closed' || message == 'missing') {
         if (!ready.isCompleted) {
-          ready.completeError(const DaemonTransportException());
+          ready.completeError(DaemonTransportException(pipeMissing: message == 'missing'));
         }
         if (!inbound.isClosed) inbound.close();
         return;
@@ -120,11 +120,13 @@ class _WindowsPipeLink implements DaemonLink {
     try {
       final commands = await ready.future.timeout(const Duration(seconds: 5));
       return _WindowsPipeLink(isolate, port, commands, inbound, subscription);
-    } catch (_) {
+    } catch (error) {
       isolate.kill(priority: Isolate.immediate);
       await subscription.cancel();
       port.close();
-      if (!inbound.isClosed) await inbound.close();
+      // Nobody subscribed to the stream if opening the pipe failed.
+      if (!inbound.isClosed) unawaited(inbound.close());
+      if (error is DaemonTransportException) rethrow;
       throw const DaemonTransportException();
     }
   }
@@ -160,9 +162,9 @@ class _WindowsPipeLink implements DaemonLink {
 Future<void> _pipeWorker((SendPort, String) message) async {
   final (events, pipeName) = message;
   final commands = ReceivePort();
-  final handle = _openPipe(pipeName);
+  final (handle, missing) = _openPipe(pipeName);
   if (handle == _invalidHandle) {
-    events.send('error');
+    events.send(missing ? 'missing' : 'error');
     commands.close();
     return;
   }
@@ -224,6 +226,7 @@ Future<void> _pipeWorker((SendPort, String) message) async {
 
 class _Kernel {
   _Kernel() : _lib = DynamicLibrary.open('kernel32.dll') {
+    lastError = _lib.lookupFunction<Uint32 Function(), int Function()>('GetLastError');
     createFile = _lib.lookupFunction<_CreateFileW, _CreateFileWDart>(
       'CreateFileW',
     );
@@ -234,6 +237,7 @@ class _Kernel {
   }
 
   final DynamicLibrary _lib;
+  late final int Function() lastError;
   late final _CreateFileWDart createFile;
   late final _BoolPtrDart readFile;
   late final _BoolPtrDart writeFile;
@@ -247,10 +251,11 @@ _Kernel? _kernel;
 
 _Kernel get _win => _kernel ??= _Kernel();
 
-int _openPipe(String pipeName) {
+(int, bool) _openPipe(String pipeName) {
   final name = pipeName.toNativeUtf16();
   try {
-    return _win.createFile(
+    final kernel = _win;
+    final handle = kernel.createFile(
       name,
       _genericRead | _genericWrite,
       _shareReadWrite,
@@ -259,6 +264,8 @@ int _openPipe(String pipeName) {
       _fileAttributeNormal,
       0,
     );
+    // ERROR_FILE_NOT_FOUND only. Never bypass access denied or a busy pipe.
+    return (handle, handle == _invalidHandle && kernel.lastError() == 2);
   } finally {
     calloc.free(name);
   }
