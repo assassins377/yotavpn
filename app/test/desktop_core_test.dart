@@ -23,7 +23,13 @@ void main() {
 
   test('start/stop real sing-box core via dart:ffi', () async {
     final core = DesktopCoreService(libraryPath: lib);
-    expect(await core.version(), singBoxVersion);
+    // Check the packaged library against the fork pinned by this checkout.
+    final module = File('../core/go.mod').readAsStringSync();
+    final fork = RegExp(
+      r'^replace github\.com/sagernet/sing-box => github\.com/assassins377/sing-box v(\S+)',
+      multiLine: true,
+    ).firstMatch(module);
+    expect(await core.version(), fork?.group(1) ?? singBoxVersion);
     final p = parseLink('hy2://pw@hy.example.com:443?sni=hy.example.com#t');
     const settings = AppSettings(mode: ConnectionMode.systemProxy, proxyPort: 28081);
     final logs = <CoreLogLine>[];
