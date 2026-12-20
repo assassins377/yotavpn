@@ -240,7 +240,7 @@ class _ConnectionControls extends StatelessWidget {
         if (state.settings.smartMode != SmartConnectMode.manual) ...[
           const SizedBox(height: 8),
           Text(
-            'Пока нет Kill Switch, при обрыве трафик может на мгновение идти мимо VPN. '
+            'Без включённого Kill Switch при обрыве трафик может на мгновение идти мимо VPN. '
             'Приложение не переводит его на прямое соединение.',
             style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
           ),

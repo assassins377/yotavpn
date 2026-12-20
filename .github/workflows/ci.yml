@@ -172,6 +172,8 @@ jobs:
       - name: Check the Windows daemon is packaged
         shell: bash
         run: test -s app/build/windows/x64/runner/Release/yotavpnd.exe
+      - name: Validate WFP filters without committing the transaction
+        run: ./app/build/windows/x64/runner/Release/yota-guard.exe --self-test
       - name: Run Flutter tests with the packaged Windows core
         working-directory: app
         env:
@@ -197,7 +199,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev \
             liblzma-dev libsecret-1-dev libjsoncpp-dev desktop-file-utils xvfb xauth xdotool libgl1-mesa-dri imagemagick squashfs-tools \
-            libkf5config-bin dbus-bin dbus-daemon
+            libkf5config-bin dbus-bin dbus-daemon nftables
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -209,6 +211,11 @@ jobs:
       - name: Build Linux application
         working-directory: app
         run: flutter build linux --release
+      - name: Validate guard inside a disposable network namespace
+        run: |
+          python3 -I app/guard/test_guard.py
+          app/build/linux/x64/release/bundle/yota-guard.py --self-test > "$RUNNER_TEMP/guard.nft"
+          sudo unshare --net bash -ec 'nft -f "$1"; nft list table inet yotavpn_guard_v1; nft delete table inet yotavpn_guard_v1' _ "$RUNNER_TEMP/guard.nft"
       - name: Test KDE system proxy with KConfig and a private session bus
         working-directory: app
         env:

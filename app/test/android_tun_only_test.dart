@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -168,6 +169,40 @@ void main() {
       await openDiagnostics(tester);
       expect(modeText(tester), contains('TUN'));
       expect(modeText(tester), isNot(contains('системный прокси')));
+    });
+
+    testWidgets('Kill Switch opens Android settings only after confirmation', (tester) async {
+      bigScreen(tester);
+      final s = _state(android: true);
+      await tester.runAsync(s.init);
+      await openSettings(tester, s);
+      const channel = MethodChannel('io.yotavpn/android');
+      final calls = <String>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.tap(find.text('Kill Switch'));
+      await tester.pumpAndSettle();
+      expect(calls, isEmpty);
+      await tester.tap(find.text('Открыть настройки VPN'));
+      await tester.pumpAndSettle();
+      expect(calls, ['vpnSettings']);
+    });
+
+    testWidgets('desktop guard instructions include the manual unlock', (tester) async {
+      bigScreen(tester);
+      final s = _state(android: false);
+      await tester.runAsync(s.init);
+      await openSettings(tester, s);
+      await tester.tap(find.text('Kill Switch'));
+      await tester.pumpAndSettle();
+      expect(find.byWidgetPredicate((w) => w is SelectableText &&
+          w.data!.contains('LOCK') && w.data!.contains('Enter')), findsOneWidget);
+      await tester.tap(find.text('Закрыть'));
+      await tester.pumpAndSettle();
     });
 
     testWidgets('android: tapping TUN keeps tun and never produces a systemProxy mode', (tester) async {

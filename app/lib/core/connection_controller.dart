@@ -60,7 +60,7 @@ class _AutoSearch {
 
 const _searchLimitReason =
     'Лимит попыток или времени исчерпан. Соединение не переведено на прямое. '
-    'Пока нет Kill Switch, без VPN трафик не защищён.';
+    'Без включённого Kill Switch трафик вне VPN не защищён.';
 
 /// Owns the active session and serializes manual operations and recovery.
 class ConnectionController {

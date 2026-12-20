@@ -26,6 +26,16 @@ class MainActivity : FlutterActivity() {
         MethodChannel(messenger, "io.yotavpn/android").setMethodCallHandler { call, result ->
             when (call.method) {
                 "listLaunchableApps" -> result.success(launchableApps())
+                "vpnSettings" -> {
+                    try {
+                        startActivity(Intent(android.provider.Settings.ACTION_VPN_SETTINGS))
+                        result.success(true)
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        result.success(false)
+                    } catch (_: SecurityException) {
+                        result.success(false)
+                    }
+                }
                 "filesDir" -> result.success(filesDir.absolutePath)
                 else -> result.notImplemented()
             }

@@ -5,6 +5,7 @@
 
 > Стабильная версия — [v0.1.9](https://github.com/assassins377/yotavpn/releases/tag/v0.1.9).
 > Предварительная версия — [v0.1.23](https://github.com/assassins377/yotavpn/releases/tag/v0.1.23).
+> [Kill Switch — инструкции и аварийное отключение](docs/guard.md)
 > Доступны Windows x64, Android arm64-v8a и Linux x64. Способы установки указаны на странице релиза.
 
 ## Проверка скачанных файлов

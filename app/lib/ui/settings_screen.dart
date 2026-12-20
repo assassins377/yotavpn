@@ -28,6 +28,45 @@ class SettingsScreen extends StatelessWidget {
   static const _windows = MethodChannel('io.yotavpn/windows');
   static const _android = MethodChannel('io.yotavpn/android');
 
+  Future<void> _guard(BuildContext context) async {
+    final android = state.isAndroid;
+    final windows = state.isWindows;
+    final open = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Kill Switch'),
+        content: SingleChildScrollView(child: SelectableText(android
+            ? 'В настройках VPN откройте YotaVPN, включите «Постоянная VPN» и «Блокировать соединения без VPN». '
+              'Android может заблокировать исключённые приложения. После перезагрузки подключите профиль вручную. '
+              'Для возврата доступа без VPN выключите блокировку там же.'
+            : 'Экспериментальная защита всего компьютера. Окно не проверяет состояние фильтра. '
+              'Сначала подключите TUN с фиксированным IPv4 первого узла. В локальном терминале из папки программы запустите '
+              '${windows ? "от администратора" : "с правами root"} и замените пример на IP и порт первого узла.\n\n'
+              '${windows ? r".\yota-guard.exe" : "./yota-guard.py"} 192.0.2.1 443\n\n'
+              'Введите LOCK. Для снятия блокировки нажмите Enter в этом терминале. '
+              'Прямой доступ к указанному IP и порту останется у всех программ. Другие прямые соединения, включая локальную сеть, будут ограничены. '
+              'Не запускайте через удалённый доступ. '
+              '${windows ? "Закрытие терминала снимает защиту." : "Аварийное снятие от root — nft delete table inet yotavpn_guard_v1"}')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Закрыть')),
+          if (android)
+            TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Открыть настройки VPN')),
+        ],
+      ),
+    );
+    if (open != true) return;
+    try {
+      if (await _android.invokeMethod<bool>('vpnSettings') == true) return;
+    } on PlatformException {
+      // Some OEMs restrict direct links to VPN settings.
+    } on MissingPluginException {
+      // The settings can still be opened manually.
+    }
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Откройте настройки VPN вручную.')));
+    }
+  }
+
   Future<void> _save(
     BuildContext context,
     AppSettings Function(AppSettings) update,
@@ -308,6 +347,11 @@ class SettingsScreen extends StatelessWidget {
             ],
           ],
           const Divider(),
+          ListTile(
+            title: const Text('Kill Switch'),
+            subtitle: Text(android ? 'Блокировка без VPN в настройках Android' : 'Только TUN · ручное включение в терминале'),
+            onTap: () => _guard(context),
+          ),
           SwitchListTile(
             title: const Text('Российские сайты напрямую'),
             subtitle: const Text('.ru / .su / .рф и geoip:ru мимо прокси'),

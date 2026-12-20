@@ -281,7 +281,7 @@ class RecoveryController {
         _stickyReason = true;
         _reason =
             'Резервные профили закончились. Соединение не переведено на прямое. '
-            'Пока нет Kill Switch, без VPN трафик не защищён.';
+            'Без включённого Kill Switch трафик вне VPN не защищён.';
         _onChange();
         return;
       }

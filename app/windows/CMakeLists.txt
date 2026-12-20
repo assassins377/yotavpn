@@ -115,3 +115,9 @@ install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../native/windows/yotacore.dll"
 # does not fail a local UI build that has not produced the executable yet.
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../native/windows/yotavpnd.exe"
   DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime OPTIONAL)
+
+add_executable(yota-guard "../guard/windows.cpp")
+target_compile_definitions(yota-guard PRIVATE _WIN32_WINNT=0x0A00)
+target_link_libraries(yota-guard PRIVATE fwpuclnt iphlpapi ws2_32 ole32)
+add_dependencies(${BINARY_NAME} yota-guard)
+install(TARGETS yota-guard RUNTIME DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime)
