@@ -115,6 +115,24 @@ class RecoveryController {
     if (state.diagnostics != null) _scheduleProbe(const Duration(seconds: 5));
   }
 
+  // A new network invalidates failures measured on the old one.
+  int _networkEpoch = 0;
+
+  Future<void> networkChanged() async {
+    final state = _readState();
+    if (!state.enabled || !state.idle) return;
+    _networkEpoch++;
+    _healthFailures = 0;
+    final pending = _snapshot;
+    if (pending == null) {
+      await checkConnection();
+    } else if (_retryTimer != null && !_waitingForStart &&
+        (state.status == CoreStatus.stopped || state.status == CoreStatus.error)) {
+      _cancelRetry();
+      await _restore(pending);
+    }
+  }
+
   /// Restart only after two failed probes of a previously reachable endpoint.
   Future<void> checkConnection() async {
     final initial = _readState();
@@ -126,15 +144,16 @@ class RecoveryController {
       return;
     }
     _cancelProbe();
+    final epoch = _networkEpoch;
     _checkingConnection = true;
     int? delay;
     try {
       final measured = await _measureConnection(session).timeout(const Duration(seconds: 20));
       if (measured >= 0) delay = measured;
     } on TunnelProbeException catch (error) {
-      _probeKind = error.kind;
+      if (epoch == _networkEpoch) _probeKind = error.kind;
     } catch (_) {
-      _probeKind = TunnelProbeKind.controlUnreachable;
+      if (epoch == _networkEpoch) _probeKind = TunnelProbeKind.controlUnreachable;
     } finally {
       _checkingConnection = false;
     }
@@ -143,6 +162,7 @@ class RecoveryController {
       return;
     }
 
+    if (epoch != _networkEpoch) return;
     final delayChanged = _delayMs != delay;
     _delayMs = delay;
     if (current.enabled) {

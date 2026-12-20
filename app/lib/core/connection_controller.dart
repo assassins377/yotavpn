@@ -348,6 +348,8 @@ class ConnectionController {
     _recovery.watch();
   }
 
+  Future<void> networkChanged() => _recovery.networkChanged();
+
   Future<void> checkConnection() async {
     // A direct lookup while the tunnel is up can leave the VPN. Refresh the
     // cache only when nothing is connected. Health of a live tunnel stays on

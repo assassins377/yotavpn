@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -107,6 +108,47 @@ Future<AppState> _ready(_Core core, {bool android = false, Future<int> Function(
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  testWidgets('network change advances one pending retry and respects manual disconnect', (tester) async {
+    final core = _Core();
+    final state = await _ready(core);
+    await state.connect();
+    final first = core.started.single;
+    core.setStatus(CoreStatus.error);
+    await tester.pump();
+    expect(state.reconnecting, isTrue);
+    await Future.wait([state.networkChanged(), state.networkChanged()]);
+    await tester.pump(const Duration(seconds: 3));
+    expect(core.retries, 1);
+    expect(core.started.last, first);
+    core.setStatus(CoreStatus.error);
+    await tester.pump();
+    await state.disconnect();
+    await state.networkChanged();
+    await tester.pump(const Duration(minutes: 1));
+    expect(core.retries, 1);
+  });
+
+  testWidgets('a late probe from the old network cannot restart a healthy tunnel', (tester) async {
+    final core = _Core();
+    final pending = Completer<int>();
+    var probes = 0;
+    final state = await _ready(core, measure: (_) async {
+      if (++probes == 2) return pending.future;
+      return 25;
+    });
+    await state.connect();
+    await state.checkConnection();
+    final old = state.checkConnection();
+    await state.networkChanged();
+    pending.completeError(const SocketException('old network'));
+    await old;
+    expect(state.connectionDelayMs, 25);
+    await tester.pump(const Duration(seconds: 5));
+    expect(probes, 3);
+    expect(core.retries, 0);
+    await state.shutdown();
+  });
 
   testWidgets('recovery retries with backoff and restores the connection snapshot', (tester) async {
     final core = _Core();

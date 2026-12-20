@@ -13,6 +13,7 @@ import 'core/core_factory.dart';
 import 'core/daemon_core_service.dart';
 import 'core/desktop_core_service.dart';
 import 'core/core_service.dart';
+import 'core/network_watch.dart';
 import 'core/work_log.dart';
 import 'profiles/profile.dart';
 import 'profiles/profile_store.dart' show ProfileStorageException;
@@ -79,14 +80,24 @@ class YotaHost extends StatefulWidget {
 class _YotaHostState extends State<YotaHost> {
   late final AppState _state = widget.stateFactory();
   late final AppLifecycleListener _lifecycle;
+  late final _network = NetworkWatch(() => unawaited(_state.networkChanged()));
+
+  void _syncNetwork() => _network.setEnabled(
+    _state.settings.autoReconnect && (_state.isActive || _state.reconnecting),
+  );
 
   @override
   void initState() {
     super.initState();
+    _state.addListener(_syncNetwork);
+    _syncNetwork();
     _state.init();
     _lifecycle = AppLifecycleListener(
       onExitRequested: _onExitRequested,
-      onResume: () => unawaited(_state.checkConnection()),
+      onResume: () {
+        unawaited(_network.sample());
+        if (_state.isActive) unawaited(_state.checkConnection());
+      },
     );
   }
 
@@ -102,6 +113,8 @@ class _YotaHostState extends State<YotaHost> {
 
   @override
   void dispose() {
+    _state.removeListener(_syncNetwork);
+    _network.setEnabled(false);
     _lifecycle.dispose();
     _state.dispose();
     super.dispose();

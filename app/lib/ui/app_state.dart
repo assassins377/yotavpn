@@ -647,6 +647,8 @@ class AppState extends ChangeNotifier {
       checkProfiles(profiles.where((profile) => profile.subscriptionId == id));
 
   Future<void> cancelChecks() => _probe.cancel();
+  Future<void> networkChanged() => _connection.networkChanged();
+
   Future<void> checkConnection() => _connection.checkConnection();
   Future<void> shutdown() async {
     final pending = _probe.cancel();
