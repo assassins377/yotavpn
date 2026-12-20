@@ -57,8 +57,11 @@ void main() {
     await state.load();
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: SettingsScreen(state: state))));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('Только выбранное через VPN'), 200);
-    await tester.tap(find.text('Только выбранное через VPN'));
+    final mode = find.text('Только выбранное через VPN');
+    await tester.scrollUntilVisible(mode, 200);
+    await tester.ensureVisible(mode);
+    await tester.pumpAndSettle();
+    await tester.tap(mode);
     await tester.pumpAndSettle();
     expect(find.textContaining('идёт напрямую'), findsWidgets);
     expect(state.settings.routeMode, RouteMode.selected);
