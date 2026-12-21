@@ -12,6 +12,7 @@ import '../core/core_service.dart';
 import '../core/performance_log.dart';
 import '../core/profile_probe.dart';
 import '../core/session_memory.dart';
+import '../core/session_history.dart';
 import '../core/smart_select.dart';
 import '../core/traffic_account.dart';
 import '../core/work_log.dart';
@@ -160,6 +161,7 @@ class AppState extends ChangeNotifier {
 
   final _signals = _ConnectionSignals();
   late final LogsController _logs;
+  final history = SessionHistory();
   final TrafficAccount _traffic = TrafficAccount();
   late final PerformanceLog? _performance;
   late final MutationGate _gate;
@@ -223,6 +225,12 @@ class AppState extends ChangeNotifier {
     final running = !_connection.coreHeldForProbe && _connection.status == CoreStatus.running
         ? _connection.diagnostics
         : null;
+    final active = _connection.active;
+    if (!_connection.coreHeldForProbe && _connection.status == CoreStatus.running && active != null) {
+      history.begin(_clock(), active.profile.type, active.settings.mode == ConnectionMode.tun);
+    } else {
+      _finishSession();
+    }
     _traffic.follow(running);
     final performance = _performance;
     if (performance == null) return;
@@ -446,6 +454,7 @@ class AppState extends ChangeNotifier {
   Future<void> retryLoadProfiles() => load();
 
   Future<void> _load() async {
+    unawaited(history.load());
     _profiles.beginLoading();
     _profiles.publish();
     try {
@@ -660,9 +669,16 @@ class AppState extends ChangeNotifier {
   Future<void> networkChanged() => _connection.networkChanged();
 
   Future<void> checkConnection() => _connection.checkConnection();
+  void _finishSession() {
+    history.finish(_clock(), _traffic.measured ? _traffic.downloadTotal : null,
+        _traffic.measured ? _traffic.uploadTotal : null);
+  }
+
   Future<void> shutdown() async {
     final pending = _probe.cancel();
     await _connection.shutdown();
+    _finishSession();
+    await history.flushed;
     await pending;
   }
 
@@ -736,6 +752,8 @@ class AppState extends ChangeNotifier {
     _disposed = true;
     desktopGuard.dispose();
     _performance?.dispose();
+    _finishSession();
+    history.dispose();
     _traffic.dispose();
     unawaited(_probe.cancel());
     _connection.dispose();

@@ -4,8 +4,8 @@ import 'package:phosphor_icons/phosphor_icons.dart' show PhosphorIconsRegular;
 
 import '../config/app_settings.dart';
 
-const themeSeed = Color(0xFF222A34);
-const connectionAccent = Color(0xFFC65A38);
+const themeSeed = Color(0xFF224DB9);
+const connectionAccent = Color(0xFF3466E3);
 
 ThemeMode themeModeOf(ThemePreference p) => switch (p) {
   ThemePreference.system => ThemeMode.system,
@@ -62,7 +62,7 @@ class StatusColors extends ThemeExtension<StatusColors> {
     logText: Color(0xFFEBEEF1),
     logWarn: Color(0xFFFFD180),
     logError: Color(0xFFFFB4AB),
-    logBackground: Color(0xFF191D23),
+    logBackground: Color(0xFF111927),
   );
 
   static StatusColors of(BuildContext context) =>
@@ -84,32 +84,32 @@ ThemeData buildTheme(Brightness brightness) {
           onPrimary: const Color(0xFF1B2533),
           primaryContainer: const Color(0xFF384656),
           onPrimaryContainer: const Color(0xFFDFEAF8),
-          surface: const Color(0xFF191D23),
-          surfaceContainerLowest: const Color(0xFF15181D),
-          surfaceContainerLow: const Color(0xFF20252C),
-          surfaceContainer: const Color(0xFF252B33),
-          surfaceContainerHigh: const Color(0xFF303842),
+          surface: const Color(0xFF111927),
+          surfaceContainerLowest: const Color(0xFF0E1521),
+          surfaceContainerLow: const Color(0xFF192438),
+          surfaceContainer: const Color(0xFF1E2D43),
+          surfaceContainerHigh: const Color(0xFF293A53),
           surfaceContainerHighest: const Color(0xFF3A434F),
           onSurface: const Color(0xFFEDF0F2),
           onSurfaceVariant: const Color(0xFFBEC7D0),
           outline: const Color(0xFF9BA7B4),
-          outlineVariant: const Color(0xFF3B444E),
+          outlineVariant: const Color(0xFF354966),
         )
       : seed.copyWith(
           primary: themeSeed,
           onPrimary: Colors.white,
-          primaryContainer: const Color(0xFFE9EEF5),
+          primaryContainer: const Color(0xFFE2EAFF),
           onPrimaryContainer: const Color(0xFF26374D),
           surface: const Color(0xFFFFFFFF),
           surfaceContainerLowest: Colors.white,
-          surfaceContainerLow: const Color(0xFFF7F8FA),
-          surfaceContainer: const Color(0xFFF3F5F7),
+          surfaceContainerLow: const Color(0xFFF2F6FF),
+          surfaceContainer: const Color(0xFFEDF2FA),
           surfaceContainerHigh: const Color(0xFFE9ECEF),
           surfaceContainerHighest: const Color(0xFFE0E4E9),
           onSurface: const Color(0xFF1B1F24),
           onSurfaceVariant: const Color(0xFF60666E),
           outline: const Color(0xFF747A82),
-          outlineVariant: const Color(0xFFE2E5E8),
+          outlineVariant: const Color(0xFFDAE3F1),
         );
   final status = dark ? StatusColors.dark : StatusColors.light;
   return ThemeData(
@@ -124,7 +124,7 @@ ThemeData buildTheme(Brightness brightness) {
       closeButtonIconBuilder: (_) => const Icon(PhosphorIconsRegular.x),
     ),
     extensions: [status],
-    scaffoldBackgroundColor: scheme.surface,
+    scaffoldBackgroundColor: dark ? scheme.surface : const Color(0xFFF6F8FD),
     navigationBarTheme: const NavigationBarThemeData(labelTextStyle: WidgetStatePropertyAll(TextStyle(fontSize: 11))),
     appBarTheme: AppBarTheme(
       backgroundColor: scheme.surface,

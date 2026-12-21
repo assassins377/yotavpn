@@ -11,6 +11,7 @@ import '../core/daemon_core_service.dart';
 import '../core/desktop_core_service.dart';
 import '../core/profile_check.dart';
 import 'app_state.dart';
+import 'session_dashboard.dart';
 import 'profile_comparison_dialog.dart';
 
 class DiagnosticsScreen extends StatelessWidget {
@@ -252,6 +253,8 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
         ),
       ),
       if (_delay case final delay?) Text(delay),
+      const SizedBox(height: 12),
+      SpeedChart(account: widget.account),
     ],
   );
 }

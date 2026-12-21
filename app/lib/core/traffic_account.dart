@@ -17,6 +17,16 @@ class TrafficAccount extends ChangeNotifier {
   var _closed = false;
   var _retryWait = false;
   Timer? _retryTimer;
+  static const capacity = 60;
+  final _recent = <TrafficSample?>[];
+  List<TrafficSample?> get recent => List.unmodifiable(_recent);
+  bool get measured => _measured;
+  bool _measured = false;
+  void _append(TrafficSample? sample) {
+    _recent.add(sample);
+    if (_recent.length > capacity) _recent.removeAt(0);
+  }
+
   int _downloadTotal = 0;
   int _uploadTotal = 0;
   int? _downloadRate;
@@ -39,6 +49,10 @@ class TrafficAccount extends ChangeNotifier {
     _subscription = null;
     _diagnostics = diagnostics;
     unawaited(previous?.cancel());
+    _retryTimer?.cancel();
+    _retryWait = false;
+    _recent.clear();
+    _measured = false;
     _downloadTotal = 0;
     _uploadTotal = 0;
     _downloadRate = null;
@@ -51,6 +65,8 @@ class TrafficAccount extends ChangeNotifier {
     _subscription = diagnostics.traffic().listen(
       (sample) {
         if (generation != _generation || _closed) return;
+        _append(sample);
+        _measured = true;
         _downloadRate = sample.download;
         _uploadRate = sample.upload;
         _downloadTotal += sample.download;
@@ -74,6 +90,10 @@ class TrafficAccount extends ChangeNotifier {
   void _retry(CoreDiagnostics diagnostics, int generation) {
     if (_retryWait) return;
     _retryWait = true;
+    if (_recent.isNotEmpty && _recent.last != null) {
+      _append(null);
+      notifyListeners();
+    }
     _retryTimer = Timer(const Duration(seconds: 2), () {
       _retryTimer = null;
       _retryWait = false;

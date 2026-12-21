@@ -109,6 +109,25 @@ Future<AppState> _ready(_Core core, {bool android = false, Future<int> Function(
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  testWidgets('history starts at running and records recovered sessions separately', (tester) async {
+    final core = _Core();
+    final state = await _ready(core);
+    core.failNext = true;
+    await state.connect();
+    await tester.pump();
+    expect(state.history.entries, isEmpty);
+    await state.connect();
+    await tester.pump();
+    core.setStatus(CoreStatus.error);
+    await tester.pump();
+    expect(state.history.entries, hasLength(1));
+    await tester.pump(const Duration(seconds: 2));
+    await state.disconnect();
+    await tester.pump();
+    expect(state.history.entries, hasLength(2));
+    expect(state.history.entries.first.down, isNull);
+  });
+
   testWidgets('network change advances one pending retry and respects manual disconnect', (tester) async {
     final core = _Core();
     final state = await _ready(core);

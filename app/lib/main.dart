@@ -20,6 +20,7 @@ import 'profiles/profile_store.dart' show ProfileStorageException;
 import 'ui/app_state.dart';
 import 'platform/releases.dart';
 import 'ui/update_dialog.dart';
+import 'ui/session_dashboard.dart';
 import 'ui/app_theme.dart';
 import 'ui/diagnostics_panel.dart';
 import 'ui/guide_screen.dart';
@@ -212,7 +213,7 @@ class _RootScreenState extends State<RootScreen> {
     showDialog<void>(context: context, builder: (_) => const UpdateDialog());
   }
 
-  AppBar _header(Widget title, {Widget? leading, bool updates = false}) => AppBar(
+  AppBar _header(Widget title, {Widget? leading, bool updates = false, bool history = false}) => AppBar(
     actions: updates ? [
       if (MediaQuery.sizeOf(context).width >= 400 && MediaQuery.textScalerOf(context).scale(14) <= 16)
         TextButton.icon(
@@ -226,6 +227,12 @@ class _RootScreenState extends State<RootScreen> {
           onPressed: _updates,
           icon: const Icon(PhosphorIconsRegular.downloadSimple),
         ),
+    ] : history ? [
+      IconButton(
+        tooltip: 'История подключений',
+        icon: const Icon(PhosphorIconsRegular.clockCounterClockwise),
+        onPressed: () => _open(context, 'История подключений', (_) => SessionList(history: state.history)),
+      ),
     ] : null,
     toolbarHeight: 56,
     centerTitle: false,
@@ -315,6 +322,7 @@ class _RootScreenState extends State<RootScreen> {
       child: Scaffold(
         appBar: _header(
           home ? const _BrandTitle() : Text(_section.title),
+          history: _section == _Section.traffic,
           updates: home || _section == _Section.settings,
           leading: home
               ? null
@@ -353,7 +361,7 @@ class _RootScreenState extends State<RootScreen> {
                 child: NavigationBar(
                   height: 60,
                   backgroundColor: scheme.surface,
-                  indicatorColor: connectionAccent.withValues(alpha: .12),
+                  indicatorColor: scheme.primary.withValues(alpha: .13),
                   selectedIndex: _section.index,
                   onDestinationSelected: (index) =>
                       _selectSection(_Section.values[index]),
@@ -367,7 +375,7 @@ class _RootScreenState extends State<RootScreen> {
                         selectedIcon: Icon(
                           section.icon,
                           size: 20,
-                          color: connectionAccent,
+                          color: scheme.primary,
                         ),
                       ),
                   ],

@@ -43,7 +43,9 @@ class HomeScreen extends StatelessWidget {
         final wide = constraints.maxWidth >= 600;
         final ringSize = wide
             ? 184.0
-            : math.min(constraints.maxWidth * .46, constraints.maxHeight * .32).clamp(156.0, 176.0);
+            : math
+                  .min(constraints.maxWidth * .46, constraints.maxHeight * .32)
+                  .clamp(156.0, 176.0);
         return SingleChildScrollView(
           padding: const EdgeInsets.symmetric(
             horizontal: 18,
@@ -159,7 +161,10 @@ class _ConnectionControls extends StatelessWidget {
                       child: const SizedBox.square(dimension: 6),
                     ),
                     Text(
-                      state.checkingServers && !reconnecting && !running && !busy
+                      state.checkingServers &&
+                              !reconnecting &&
+                              !running &&
+                              !busy
                           ? 'Проверка'
                           : reconnecting
                           ? 'Переподключение…'
@@ -205,26 +210,39 @@ class _ConnectionControls extends StatelessWidget {
         if (state.lastError case final error?) ...[
           const SizedBox(height: 10),
           DecoratedBox(
-            decoration: BoxDecoration(color: scheme.errorContainer, borderRadius: BorderRadius.circular(12)),
+            decoration: BoxDecoration(
+              color: scheme.errorContainer,
+              borderRadius: BorderRadius.circular(12),
+            ),
             child: Padding(
               padding: const EdgeInsets.all(12),
-              child: SelectableText(error, style: theme.textTheme.bodySmall?.copyWith(color: scheme.onErrorContainer)),
+              child: SelectableText(
+                error,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onErrorContainer,
+                ),
+              ),
             ),
           ),
         ],
         if (state.isWindows && state.core is DesktopCoreService && !running)
-          Text('Используется встроенное ядро. Служба Windows не нужна.',
-              textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
+          Text(
+            'Используется встроенное ядро. Служба Windows не нужна.',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall,
+          ),
         if (!state.isAndroid)
           ListenableBuilder(
             listenable: state.desktopGuard,
             builder: (_, _) {
               final guard = state.desktopGuard;
               if (guard.phase == GuardPhase.off) return const SizedBox.shrink();
-              final mismatch = guard.ownsSession && guard.target != state.guardTarget;
+              final mismatch =
+                  guard.ownsSession && guard.target != state.guardTarget;
               return Text(
                 'Kill Switch · ${guard.label}${mismatch ? " · Проверьте узел и TUN в настройках" : ""}',
-                textAlign: TextAlign.center, style: theme.textTheme.bodySmall,
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall,
               );
             },
           ),
@@ -234,12 +252,18 @@ class _ConnectionControls extends StatelessWidget {
           Text(
             'Задержка ${profile!.delayMs} мс',
             textAlign: TextAlign.center,
-            style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
           ),
         ],
         if (state.failoverReason case final reason?) ...[
           const SizedBox(height: 8),
-          Text(reason, key: const Key('failover-reason'), style: theme.textTheme.bodySmall),
+          Text(
+            reason,
+            key: const Key('failover-reason'),
+            style: theme.textTheme.bodySmall,
+          ),
         ],
         if (state.checkingServers) ...[
           const SizedBox(height: 8),
@@ -248,18 +272,31 @@ class _ConnectionControls extends StatelessWidget {
             key: const Key('check-progress'),
             textAlign: TextAlign.center,
           ),
-          TextButton(onPressed: state.cancelChecks, child: const Text('Отменить проверку')),
+          TextButton(
+            onPressed: state.cancelChecks,
+            child: const Text('Отменить проверку'),
+          ),
         ],
         if (state.checkLimitation case final limitation?)
-          Text(limitation, style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+          Text(
+            limitation,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
         if (state.statsSaveError case final statsError?)
-          Text(statsError, style: theme.textTheme.bodySmall?.copyWith(color: scheme.error)),
+          Text(
+            statsError,
+            style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
+          ),
         if (state.settings.smartMode != SmartConnectMode.manual) ...[
           const SizedBox(height: 8),
           Text(
             'Без включённого Kill Switch при обрыве трафик может на мгновение идти мимо VPN. '
             'Приложение не переводит его на прямое соединение.',
-            style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
           ),
         ],
         if (state.needsWindowsElevation &&
@@ -293,81 +330,155 @@ class _SmartConnectPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final mode = state.settings.smartMode;
     final theme = Theme.of(context);
-    final groups = {for (final profile in state.profiles) if (profile.customGroup.isNotEmpty) profile.customGroup};
+    final groups = {
+      for (final profile in state.profiles)
+        if (profile.customGroup.isNotEmpty) profile.customGroup,
+    };
     final explanation = state.smartExplanation;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const SizedBox(height: 8),
-        DropdownButton<SmartConnectMode>(
-          isExpanded: true,
-          value: mode,
-          items: [
-            for (final item in SmartConnectMode.values)
-              DropdownMenuItem(value: item, child: Text('Сервер: ${item.label}')),
-          ],
-          onChanged: (value) {
-            if (value == null) return;
-            state.updateSettings((current) {
-              var next = current.copyWith(smartMode: value);
-              if (value == SmartConnectMode.subscription &&
-                  next.smartSubscriptionId == null &&
-                  state.subscriptions.isNotEmpty) {
-                next = next.copyWith(smartSubscriptionId: state.subscriptions.first.id);
-              }
-              if (value == SmartConnectMode.group && next.smartGroup.isEmpty && groups.isNotEmpty) {
-                next = next.copyWith(smartGroup: groups.first);
-              }
-              return next;
-            });
-          },
-        ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('XHTTP в автовыборе'),
-          subtitle: const Text(
-            'Экспериментальные профили подставляются сами только с этим согласием. Вручную выбранный профиль не меняется.',
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surfaceContainerLowest,
+            border: Border.all(color: theme.colorScheme.outlineVariant),
+            borderRadius: BorderRadius.circular(14),
           ),
-          value: state.settings.allowExperimentalCandidates,
-          onChanged: (value) {
-            state.updateSettings((current) => current.copyWith(allowExperimentalCandidates: value));
-          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              children: [
+                Icon(
+                  PhosphorIconsRegular.slidersHorizontal,
+                  size: 18,
+                  color: theme.colorScheme.primary,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: DropdownButton<SmartConnectMode>(
+                    isExpanded: true,
+                    underline: const SizedBox.shrink(),
+                    icon: const Icon(PhosphorIconsRegular.caretDown, size: 16),
+                    style: theme.textTheme.bodyMedium,
+                    selectedItemBuilder: (_) => [
+                      for (final item in SmartConnectMode.values)
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            'Сервер: ${item.label}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    value: mode,
+                    items: [
+                      for (final item in SmartConnectMode.values)
+                        DropdownMenuItem(
+                          value: item,
+                          child: Text('Сервер: ${item.label}'),
+                        ),
+                    ],
+                    onChanged: (value) {
+                      if (value == null) return;
+                      state.updateSettings((current) {
+                        var next = current.copyWith(smartMode: value);
+                        if (value == SmartConnectMode.subscription &&
+                            next.smartSubscriptionId == null &&
+                            state.subscriptions.isNotEmpty) {
+                          next = next.copyWith(
+                            smartSubscriptionId: state.subscriptions.first.id,
+                          );
+                        }
+                        if (value == SmartConnectMode.group &&
+                            next.smartGroup.isEmpty &&
+                            groups.isNotEmpty) {
+                          next = next.copyWith(smartGroup: groups.first);
+                        }
+                        return next;
+                      });
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
+        if (mode != SmartConnectMode.manual)
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('XHTTP в автовыборе'),
+            subtitle: const Text(
+              'Разрешить автоматический выбор экспериментальных профилей.',
+            ),
+            value: state.settings.allowExperimentalCandidates,
+            onChanged: (value) {
+              state.updateSettings(
+                (current) =>
+                    current.copyWith(allowExperimentalCandidates: value),
+              );
+            },
+          ),
         if (mode == SmartConnectMode.subscription)
           DropdownButton<String>(
             isExpanded: true,
-            value: state.subscriptions.any((source) => source.id == state.settings.smartSubscriptionId)
+            value:
+                state.subscriptions.any(
+                  (source) => source.id == state.settings.smartSubscriptionId,
+                )
                 ? state.settings.smartSubscriptionId
                 : null,
             hint: const Text('Подписка для автовыбора'),
             items: [
               for (final source in state.subscriptions)
-                DropdownMenuItem(value: source.id, child: Text(source.displayName, overflow: TextOverflow.ellipsis)),
+                DropdownMenuItem(
+                  value: source.id,
+                  child: Text(
+                    source.displayName,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
             ],
             onChanged: state.subscriptions.isEmpty
                 ? null
                 : (id) {
                     if (id == null) return;
-                    state.updateSettings((current) => current.copyWith(smartSubscriptionId: id));
+                    state.updateSettings(
+                      (current) => current.copyWith(smartSubscriptionId: id),
+                    );
                   },
           ),
         if (mode == SmartConnectMode.group)
           DropdownButton<String>(
             isExpanded: true,
-            value: groups.contains(state.settings.smartGroup) ? state.settings.smartGroup : null,
+            value: groups.contains(state.settings.smartGroup)
+                ? state.settings.smartGroup
+                : null,
             hint: const Text('Группа для автовыбора'),
             items: [
-              for (final name in groups) DropdownMenuItem(value: name, child: Text(name, overflow: TextOverflow.ellipsis)),
+              for (final name in groups)
+                DropdownMenuItem(
+                  value: name,
+                  child: Text(name, overflow: TextOverflow.ellipsis),
+                ),
             ],
             onChanged: groups.isEmpty
                 ? null
                 : (name) {
                     if (name == null) return;
-                    state.updateSettings((current) => current.copyWith(smartGroup: name));
+                    state.updateSettings(
+                      (current) => current.copyWith(smartGroup: name),
+                    );
                   },
           ),
         if (explanation != null && mode != SmartConnectMode.manual)
-          Text(explanation, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+          Text(
+            explanation,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
       ],
     );
   }
@@ -391,7 +502,7 @@ class _PowerButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final ink = connected ? const Color(0xFFFFFFFF) : scheme.onSurfaceVariant;
+    const ink = Colors.white;
     return SizedBox.square(
       dimension: size,
       child: Stack(
@@ -420,18 +531,22 @@ class _PowerButton extends StatelessWidget {
                     ? const LinearGradient(
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
-                        colors: [Color(0xFFE97F52), Color(0xFFBA4A28)],
+                        colors: [Color(0xFF09856B), Color(0xFF006456)],
                       )
-                    : null,
-                boxShadow: connected
-                    ? [
-                        BoxShadow(
-                          color: connectionAccent.withValues(alpha: .27),
-                          blurRadius: 24,
-                          offset: const Offset(0, 7),
-                        ),
-                      ]
-                    : null,
+                    : const LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [Color(0xFF417AFF), Color(0xFF1942AF)],
+                      ),
+                boxShadow: [
+                  BoxShadow(
+                    color:
+                        (connected ? const Color(0xFF008C77) : connectionAccent)
+                            .withValues(alpha: .27),
+                    blurRadius: 24,
+                    offset: const Offset(0, 7),
+                  ),
+                ],
               ),
               child: SizedBox.square(
                 dimension: size * .73,
@@ -470,20 +585,20 @@ class _PowerRing extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final center = size.center(Offset.zero);
-    final radius = size.shortestSide / 2 - 1;
+    final radius = size.shortestSide / 2 - 3;
+    final accent = active ? const Color(0xFF09977C) : connectionAccent;
     final line = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.5
+      ..strokeWidth = 2
       ..strokeCap = StrokeCap.round
       ..color = track;
-    canvas.drawCircle(center, radius, line);
-    if (active) {
-      line.color = connectionAccent;
-      canvas.drawArc(
-        Rect.fromCircle(center: center, radius: radius),
-        -math.pi / 2,
-        math.pi * 1.5,
-        false,
+    canvas.drawCircle(center, radius - 7, line);
+    for (var i = 0; i < 48; i++) {
+      final direction = Offset.fromDirection(math.pi * i / 24);
+      line.color = accent.withValues(alpha: i % 4 == 0 ? .9 : .32);
+      canvas.drawLine(
+        center + direction * radius,
+        center + direction * (radius - (i % 4 == 0 ? 5 : 2)),
         line,
       );
     }
@@ -519,15 +634,15 @@ class _ProfileButton extends StatelessWidget {
         children: [
           DecoratedBox(
             decoration: BoxDecoration(
-              color: connectionAccent.withValues(alpha: .10),
+              color: scheme.primary.withValues(alpha: .10),
               borderRadius: BorderRadius.circular(9),
             ),
-            child: const SizedBox.square(
+            child: SizedBox.square(
               dimension: 32,
               child: Icon(
                 PhosphorIconsRegular.hardDrives,
                 size: 17,
-                color: connectionAccent,
+                color: scheme.primary,
               ),
             ),
           ),
@@ -628,7 +743,7 @@ class _TrafficSummary extends StatelessWidget {
         final upRate = active ? _rate(account.uploadRate) : '—';
         return DecoratedBox(
           decoration: BoxDecoration(
-            color: scheme.surfaceContainerLow,
+            color: scheme.surfaceContainerLowest,
             border: Border.all(color: scheme.outlineVariant),
             borderRadius: BorderRadius.circular(14),
           ),
@@ -692,7 +807,21 @@ class _Metric extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(label, style: muted),
+        Row(
+          children: [
+            Icon(
+              label == 'Принято'
+                  ? PhosphorIconsRegular.arrowDownLeft
+                  : label == 'Отдано'
+                  ? PhosphorIconsRegular.arrowUpRight
+                  : PhosphorIconsRegular.waveform,
+              size: 14,
+              color: theme.colorScheme.primary,
+            ),
+            const SizedBox(width: 4),
+            Flexible(child: Text(label, style: muted)),
+          ],
+        ),
         Text(
           value,
           style: theme.textTheme.bodyMedium?.copyWith(
