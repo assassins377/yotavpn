@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:yotavpn/config/app_settings.dart';
 import 'package:yotavpn/core/fake_core_service.dart';
 import 'package:yotavpn/main.dart';
+import 'package:yotavpn/platform/releases.dart';
 import 'package:yotavpn/platform/system_proxy.dart';
 import 'package:yotavpn/profiles/link_parser.dart';
 import 'package:yotavpn/profiles/profile_store.dart';
@@ -131,6 +132,25 @@ void main() {
     tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
     await tester.pumpAndSettle();
     expect(_appBrightness(tester), Brightness.dark);
+  });
+
+  testWidgets('updates remain reachable on a narrow phone with large text', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.4;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final state = _state(isAndroid: true);
+    await state.load();
+    await tester.pumpWidget(YotaApp(state: state));
+    await tester.tap(find.byTooltip('Обновления · v$appVersion'));
+    await tester.pumpAndSettle();
+    expect(find.text('Проверить').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('Закрыть'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('connect-button')).hitTestable(), findsOneWidget);
   });
 
   testWidgets('Android keeps the connect action visible on a narrow screen with larger text', (tester) async {

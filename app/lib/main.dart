@@ -18,6 +18,8 @@ import 'core/work_log.dart';
 import 'profiles/profile.dart';
 import 'profiles/profile_store.dart' show ProfileStorageException;
 import 'ui/app_state.dart';
+import 'platform/releases.dart';
+import 'ui/update_dialog.dart';
 import 'ui/app_theme.dart';
 import 'ui/diagnostics_panel.dart';
 import 'ui/guide_screen.dart';
@@ -206,7 +208,25 @@ class _RootScreenState extends State<RootScreen> {
     }
   }
 
-  AppBar _header(Widget title, {Widget? leading}) => AppBar(
+  void _updates() {
+    showDialog<void>(context: context, builder: (_) => const UpdateDialog());
+  }
+
+  AppBar _header(Widget title, {Widget? leading, bool updates = false}) => AppBar(
+    actions: updates ? [
+      if (MediaQuery.sizeOf(context).width >= 400 && MediaQuery.textScalerOf(context).scale(14) <= 16)
+        TextButton.icon(
+          onPressed: _updates,
+          icon: const Icon(PhosphorIconsRegular.downloadSimple, size: 17),
+          label: const Text('v$appVersion'),
+        )
+      else
+        IconButton(
+          tooltip: 'Обновления · v$appVersion',
+          onPressed: _updates,
+          icon: const Icon(PhosphorIconsRegular.downloadSimple),
+        ),
+    ] : null,
     toolbarHeight: 56,
     centerTitle: false,
     title: title,
@@ -295,6 +315,7 @@ class _RootScreenState extends State<RootScreen> {
       child: Scaffold(
         appBar: _header(
           home ? const _BrandTitle() : Text(_section.title),
+          updates: home || _section == _Section.settings,
           leading: home
               ? null
               : IconButton(

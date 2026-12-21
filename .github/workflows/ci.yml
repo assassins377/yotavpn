@@ -34,7 +34,7 @@ jobs:
         run: make test TAGS="$GO_TAGS" LINKNAME_FLAGS="$GO_LINKNAME_FLAGS" GO_TEST_FLAGS="-race -count=1"
       - run: go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w $GO_LINKNAME_FLAGS" -o bin/yotacheck ./cmd/yotacheck
       - run: make linux LINUX_OUT=bin TAGS="$GO_TAGS" LINKNAME_FLAGS="$GO_LINKNAME_FLAGS"
-      - run: CGO_ENABLED=0 go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w $GO_LINKNAME_FLAGS -X github.com/assassins377/yotavpn/core/internal/daemon.Version=0.1.25" -o bin/yotavpnd ./cmd/yotavpnd
+      - run: CGO_ENABLED=0 go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w $GO_LINKNAME_FLAGS -X github.com/assassins377/yotavpn/core/internal/daemon.Version=0.1.26" -o bin/yotavpnd ./cmd/yotavpnd
       - uses: actions/upload-artifact@v4
         with:
           name: core-linux
@@ -166,7 +166,7 @@ jobs:
         run: |
           mkdir -p ../app/native/windows
           CGO_ENABLED=1 go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w $GO_LINKNAME_FLAGS" -buildmode=c-shared -o ../app/native/windows/yotacore.dll ./cshared
-          CGO_ENABLED=0 go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w $GO_LINKNAME_FLAGS -X github.com/assassins377/yotavpn/core/internal/daemon.Version=0.1.25" -o ../app/native/windows/yotavpnd.exe ./cmd/yotavpnd
+          CGO_ENABLED=0 go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w $GO_LINKNAME_FLAGS -X github.com/assassins377/yotavpn/core/internal/daemon.Version=0.1.26" -o ../app/native/windows/yotavpnd.exe ./cmd/yotavpnd
       - working-directory: app
         run: flutter build windows --release
       - name: Check the Windows daemon is packaged
@@ -182,6 +182,14 @@ jobs:
       - name: Check the fixed Windows window
         shell: pwsh
         run: ./app/tool/check_windows_window.ps1 -Executable ./app/build/windows/x64/runner/Release/yotavpn.exe
+      - name: Build and test the per-user Windows installer
+        shell: pwsh
+        run: ./app/tool/build_installer.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-setup
+          path: app/build/installer/*-setup.exe
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: yotavpn-windows
@@ -414,6 +422,10 @@ jobs:
           path: windows
       - uses: actions/download-artifact@v4
         with:
+          name: windows-setup
+          path: setup
+      - uses: actions/download-artifact@v4
+        with:
           name: ${{ env.PUBLISH_RELEASE == 'true' && 'yotavpn-android-release' || 'yotavpn-debug-apk' }}
           path: android
       - uses: actions/download-artifact@v4
@@ -446,7 +458,10 @@ jobs:
             "yotavpn-$version-1-x86_64.pkg.tar.zst"
             "yotavpn-$version-linux-x64.rpm"
           )
+          installer="yotavpn-$version-windows-x64-setup.exe"
+          test -s "setup/$installer"
           mkdir release-files
+          cp "setup/$installer" release-files/
           for asset in "${linux_assets[@]}"; do
             test -s "dist/$asset"
             cp "dist/$asset" release-files/
@@ -455,7 +470,7 @@ jobs:
           cp "$android_source" "release-files/$android_asset"
           (
             cd release-files
-            sha256sum -- "$windows_asset" "$android_asset" "${linux_assets[@]}" > SHA256SUMS
+            sha256sum -- "$windows_asset" "$installer" "$android_asset" "${linux_assets[@]}" > SHA256SUMS
             sha256sum --check --strict SHA256SUMS
           )
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"

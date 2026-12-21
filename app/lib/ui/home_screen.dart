@@ -39,11 +39,11 @@ class HomeScreen extends StatelessWidget {
     listenable: state.homeListenable,
     builder: (context, _) => LayoutBuilder(
       builder: (context, constraints) {
-        const verticalPadding = 20.0;
+        const verticalPadding = 12.0;
         final wide = constraints.maxWidth >= 600;
         final ringSize = wide
             ? 184.0
-            : (constraints.maxWidth * .54).clamp(132.0, 192.0);
+            : math.min(constraints.maxWidth * .46, constraints.maxHeight * .32).clamp(156.0, 176.0);
         return SingleChildScrollView(
           padding: const EdgeInsets.symmetric(
             horizontal: 18,
@@ -204,9 +204,12 @@ class _ConnectionControls extends StatelessWidget {
         ],
         if (state.lastError case final error?) ...[
           const SizedBox(height: 10),
-          Text(
-            error,
-            style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
+          DecoratedBox(
+            decoration: BoxDecoration(color: scheme.errorContainer, borderRadius: BorderRadius.circular(12)),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: SelectableText(error, style: theme.textTheme.bodySmall?.copyWith(color: scheme.onErrorContainer)),
+            ),
           ),
         ],
         if (state.isWindows && state.core is DesktopCoreService && !running)
@@ -625,6 +628,7 @@ class _TrafficSummary extends StatelessWidget {
         final upRate = active ? _rate(account.uploadRate) : '—';
         return DecoratedBox(
           decoration: BoxDecoration(
+            color: scheme.surfaceContainerLow,
             border: Border.all(color: scheme.outlineVariant),
             borderRadius: BorderRadius.circular(14),
           ),

@@ -1,6 +1,6 @@
 # Сборка YotaVPN
 
-Версия приложения `0.1.25+26`. Ядро — sing-box 1.14.9 с форком `v1.14.9-yotavpn.2`. Теги Go: `with_quic,with_utls,with_gvisor,with_clash_api,badlinkname,tfogo_checklinkname0`. К флагам линковки добавляется `-checklinkname=0`.
+Версия приложения `0.1.26+27`. Ядро — sing-box 1.14.9 с форком `v1.14.9-yotavpn.2`. Теги Go: `with_quic,with_utls,with_gvisor,with_clash_api,badlinkname,tfogo_checklinkname0`. К флагам линковки добавляется `-checklinkname=0`.
 
 Команды ядра описаны в `README.md` (`make -C core`). Ниже — что реально собрано 2026-12-19 на Windows и как владелец подключает свой ключ Android. Каталоги `core/bin/` и `app/native/` в Git не входят.
 
@@ -189,3 +189,7 @@ storeFile=../keys/yotavpn.jks
 - файла нет и флаг не задан — Gradle останавливается текстом `Stable release is not signed with the debug key`.
 
 Текущий job публикации в `.github/workflows/ci.yml` — prerelease. Он ставит `YOTAVPN_PREVIEW=true`. Стабильную подпись этот workflow не выпускает: для неё переменную убирают и передают `key.properties` через секрет CI, не через файл в Git. Долгоживущий ключ в этом проходе не создавался. Сам Gradle на этой машине не запускался: нет Android SDK и JDK.
+
+### Установщик Windows
+
+После сборки `flutter build windows --release` выполните из корня проекта в PowerShell `./app/tool/build_installer.ps1`. Нужен Inno Setup 6 в стандартной папке Program Files (x86). Результат находится в `app/build/installer`. CI загружает компилятор 6.7.4 с проверкой SHA-256, дважды устанавливает приложение в тестовую папку и удаляет его. Версия клиента в `app/lib/platform/releases.dart` должна совпадать с `app/pubspec.yaml`. Это проверяет `app/test/releases_test.dart`.
