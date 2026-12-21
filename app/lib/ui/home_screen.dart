@@ -12,6 +12,7 @@ import '../core/core_service.dart';
 import '../core/desktop_core_service.dart';
 import '../core/masked_server_ip.dart';
 import '../profiles/profile.dart';
+import '../platform/desktop_guard.dart';
 import 'app_state.dart';
 import 'app_theme.dart';
 
@@ -211,6 +212,19 @@ class _ConnectionControls extends StatelessWidget {
         if (state.isWindows && state.core is DesktopCoreService && !running)
           Text('Используется встроенное ядро. Служба Windows не нужна.',
               textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
+        if (!state.isAndroid)
+          ListenableBuilder(
+            listenable: state.desktopGuard,
+            builder: (_, _) {
+              final guard = state.desktopGuard;
+              if (guard.phase == GuardPhase.off) return const SizedBox.shrink();
+              final mismatch = guard.ownsSession && guard.target != state.guardTarget;
+              return Text(
+                'Kill Switch · ${guard.label}${mismatch ? " · Проверьте узел и TUN в настройках" : ""}',
+                textAlign: TextAlign.center, style: theme.textTheme.bodySmall,
+              );
+            },
+          ),
         _SmartConnectPanel(state: state),
         if (!running && profile?.delayMs != null) ...[
           const SizedBox(height: 6),

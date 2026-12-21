@@ -118,7 +118,8 @@ int main(int argc, char** argv) try {
     std::cout << "WFP validation passed. Transaction aborted." << std::endl;
     return 0;
   }
-  if (argc != 3) throw std::runtime_error("Usage: yota-guard.exe SERVER_IPV4 PORT");
+  const bool ui = argc == 6 && std::string(argv[3]) == "--ui";
+  if (!ui && argc != 3) throw std::runtime_error("Usage: yota-guard.exe SERVER_IPV4 PORT");
   IN_ADDR addr{};
   std::string number(argv[2]);
   if (InetPtonA(AF_INET, argv[1], &addr) != 1 || number.empty() || number.size() > 5 ||
@@ -128,6 +129,19 @@ int main(int argc, char** argv) try {
   auto port = std::stoul(number);
   if (!ip || (ip >> 24) == 127 || (ip >> 24) >= 224 || !port || port > 65535)
     throw std::runtime_error("Invalid IPv4 or port");
+  if (ui) {
+    const auto key = std::string("Local\\YotaGuard-") + argv[5];
+    HANDLE ready = OpenEventA(EVENT_MODIFY_STATE, FALSE, (key + "-ready").c_str());
+    HANDLE waits[] = {OpenEventA(SYNCHRONIZE, FALSE, (key + "-stop").c_str()),
+                      OpenProcess(SYNCHRONIZE, FALSE, std::stoul(argv[4]))};
+    if (!ready || !waits[0] || !waits[1] ||
+        WaitForMultipleObjects(2, waits, FALSE, 0) != WAIT_TIMEOUT) return 1;
+    Session guard;
+    guard.arm(tunnel(), ip, static_cast<UINT16>(port));
+    if (!SetEvent(ready)) return 1;
+    WaitForMultipleObjects(2, waits, FALSE, INFINITE);
+    return 0;
+  }
   DWORD mode;
   if (!GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &mode)) return 1;
   auto luid = tunnel();

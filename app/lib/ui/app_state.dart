@@ -17,6 +17,7 @@ import '../core/traffic_account.dart';
 import '../core/work_log.dart';
 import '../core/masked_server_ip.dart';
 import '../core/profile_check.dart';
+import '../platform/desktop_guard.dart';
 import '../platform/proxy_controller.dart';
 import '../platform/system_proxy.dart';
 import '../profiles/link_parser.dart';
@@ -315,6 +316,15 @@ class AppState extends ChangeNotifier {
   /// running connection: the change takes effect only after reconnecting.
   bool get reconnectNeeded =>
       settingsChangeRequiresReconnect || profileChangeRequiresReconnect || _ruleSetsNeedReconnect;
+
+  final desktopGuard = DesktopGuard();
+  GuardTarget? get guardTarget {
+    if (isAndroid || status != CoreStatus.running || activeSettings?.mode != ConnectionMode.tun ||
+        activeSettings?.smartMode != SmartConnectMode.manual) {
+      return null;
+    }
+    return firstHop(activeProfile, effectiveDetourOf);
+  }
 
   Profile? get activeProfile => _connection.active?.profile;
 
@@ -724,6 +734,7 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    desktopGuard.dispose();
     _performance?.dispose();
     _traffic.dispose();
     unawaited(_probe.cancel());

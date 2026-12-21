@@ -4,6 +4,7 @@ import ipaddress
 import json
 import os
 import shutil
+import select
 import signal
 import subprocess
 import sys
@@ -55,15 +56,21 @@ def main(args):
     if args == ["--self-test"]:
         print(rules("192.0.2.1", 443, 7))
         return
-    if len(args) != 2 or not sys.stdin.isatty() or os.geteuid() != 0:
+    ui = len(args) == 3 and args[0] == "--ui"
+    if ui:
+        args = args[1:]
+    if len(args) != 2 or (not ui and not sys.stdin.isatty()) or os.geteuid() != 0:
         raise ValueError("Usage in a local root terminal: yota-guard.py SERVER_IPV4 PORT")
     nft = tool("nft")
     index = tunnel()
     batch = rules(args[0], int(args[1]), index)
-    print(batch)
-    print("System-wide block. No remote sessions. Emergency recovery: nft delete table inet", TABLE)
-    if input("Type LOCK to arm, then Enter to unlock: ") != "LOCK":
+    if not ui:
+        print(batch)
+        print("System-wide block. No remote sessions. Emergency recovery: nft delete table inet", TABLE)
+    if not ui and input("Type LOCK to arm, then Enter to unlock: ") != "LOCK":
         return
+    if ui and select.select([sys.stdin], [], [], 0)[0]:
+        return  # The window cancelled while the authorization prompt was open.
     if tunnel() != index:
         raise ValueError("TUN changed, retry")
     # Block termination until we know whether this process owns the new table.
@@ -76,11 +83,15 @@ def main(args):
     subprocess.run([nft, "-f", "-"], input=batch, text=True, check=True)
     try:
         signal.pthread_sigmask(signal.SIG_UNBLOCK, signals)
-        input("LOCKED. Keep this terminal open. Press Enter to unlock.")
+        if ui:
+            print("LOCKED", flush=True)
+            sys.stdin.readline()
+        else:
+            input("LOCKED. Keep this terminal open. Press Enter to unlock.")
     finally:
         signal.pthread_sigmask(signal.SIG_BLOCK, signals)
         subprocess.run([nft, "delete", "table", "inet", TABLE], check=True)
-        print("Unlocked")
+        print("Unlocked", flush=True)
 
 
 if __name__ == "__main__":

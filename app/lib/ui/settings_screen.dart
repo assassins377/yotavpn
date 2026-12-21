@@ -11,6 +11,8 @@ import '../profiles/profile_store.dart' show ProfileStorageException;
 import 'android_apps_dialog.dart';
 import 'app_state.dart';
 import 'running_apps_dialog.dart';
+import 'startup_tile.dart';
+import '../platform/desktop_guard.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({
@@ -30,7 +32,10 @@ class SettingsScreen extends StatelessWidget {
 
   Future<void> _guard(BuildContext context) async {
     final android = state.isAndroid;
-    final windows = state.isWindows;
+    final guard = state.desktopGuard;
+    final target = state.guardTarget;
+    final stop = guard.ownsSession;
+    final address = target == null ? null : '${target.host}:${target.port}';
     final open = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -39,22 +44,32 @@ class SettingsScreen extends StatelessWidget {
             ? 'В настройках VPN откройте YotaVPN, включите «Постоянная VPN» и «Блокировать соединения без VPN». '
               'Android может заблокировать исключённые приложения. После перезагрузки подключите профиль вручную. '
               'Для возврата доступа без VPN выключите блокировку там же.'
-            : 'Экспериментальная защита всего компьютера. Окно не проверяет состояние фильтра. '
-              'Сначала подключите TUN с фиксированным IPv4 первого узла. В локальном терминале из папки программы запустите '
-              '${windows ? "от администратора" : "с правами root"} и замените пример на IP и порт первого узла.\n\n'
-              '${windows ? r".\yota-guard.exe" : "./yota-guard.py"} 192.0.2.1 443\n\n'
-              'Введите LOCK. Для снятия блокировки нажмите Enter в этом терминале. '
-              'Прямой доступ к указанному IP и порту останется у всех программ. Другие прямые соединения, включая локальную сеть, будут ограничены. '
-              'Не запускайте через удалённый доступ. '
-              '${windows ? "Закрытие терминала снимает защиту." : "Аварийное снятие от root — nft delete table inet yotavpn_guard_v1"}')),
+            : stop
+            ? 'Снять фильтр со всего компьютера? Если VPN не работает, приложения смогут выйти в сеть напрямую.'
+            : '${address == null ? "Подключите TUN вручную с фиксированным IPv4 и одним портом первого узла." : "Все приложения сохранят прямой доступ к $address по TCP и UDP."} '
+              'Экспериментальная блокировка ограничит сеть всего компьютера, включая локальные адреса и DNS. '
+              'Не включайте её удалённо. После смены сервера или пересоздания TUN потребуется заново включить фильтр. '
+              'Отключение VPN не снимает фильтр. Для снятия вернитесь сюда или завершите приложение. '
+              '${state.isWindows ? "При ручном запуске через терминал действуют LOCK и Enter." : "Нужны pkexec, nft и ip. Аварийное снятие от root — nft delete table inet yotavpn_guard_v1. Для отдельной утилиты используйте LOCK и Enter."}')),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Закрыть')),
-          if (android)
-            TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Открыть настройки VPN')),
+          if (android || stop || target != null)
+            TextButton(onPressed: () => Navigator.pop(context, true),
+              child: Text(android ? 'Открыть настройки VPN' : stop ? 'Снять блокировку' : 'Включить блокировку')),
         ],
       ),
     );
-    if (open != true) return;
+    if (open != true || !context.mounted) return;
+    if (!android) {
+      if (stop && guard.ownsSession) {
+        await guard.stop();
+      } else if (!stop && target != null && target == state.guardTarget && !guard.ownsSession) {
+        await guard.start(target);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Подключение изменилось. Проверьте настройки снова.')));
+      }
+      return;
+    }
     try {
       if (await _android.invokeMethod<bool>('vpnSettings') == true) return;
     } on PlatformException {
@@ -347,10 +362,13 @@ class SettingsScreen extends StatelessWidget {
             ],
           ],
           const Divider(),
-          ListTile(
-            title: const Text('Kill Switch'),
-            subtitle: Text(android ? 'Блокировка без VPN в настройках Android' : 'Только TUN · ручное включение в терминале'),
-            onTap: () => _guard(context),
+          ListenableBuilder(
+            listenable: state.desktopGuard,
+            builder: (context, _) => ListTile(
+              title: const Text('Kill Switch'),
+              subtitle: Text(android ? 'Блокировка без VPN в настройках Android' : state.desktopGuard.label),
+              onTap: state.desktopGuard.phase == GuardPhase.stopping ? null : () => _guard(context),
+            ),
           ),
           SwitchListTile(
             title: const Text('Российские сайты напрямую'),
@@ -532,6 +550,7 @@ class SettingsScreen extends StatelessWidget {
                     (c) => c.copyWith(logLevel: v ? 'debug' : 'info'),
                   ),
           ),
+          if (!android) const StartupTile(),
           const ListTile(
             title: Text('Ядро'),
             subtitle: Text('sing-box $singBoxVersion'),

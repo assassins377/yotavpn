@@ -1,3 +1,4 @@
+import io
 import runpy
 import unittest
 from pathlib import Path
@@ -26,6 +27,22 @@ class GuardTest(unittest.TestCase):
         for port in [-1, 0, 65536, "443"]:
             with self.assertRaises(ValueError):
                 rules("192.0.2.1", port, 7)
+
+    def test_ui_cancel_and_pipe_close(self):
+        for cancelled in (True, False):
+            with patch.dict(main.__globals__, tunnel=lambda: 7, tool=lambda _: "/usr/sbin/nft"), \
+                 patch("os.geteuid", return_value=0), patch("sys.stdin", io.StringIO()), \
+                 patch("signal.signal"), patch("signal.pthread_sigmask"), \
+                 patch("select.select", return_value=([1] if cancelled else [], [], [])), \
+                 patch("sys.stdout", new_callable=io.StringIO) as out, patch("subprocess.run") as run:
+                main(["--ui", "192.0.2.1", "443"])
+                if cancelled:
+                    run.assert_not_called()
+                    self.assertEqual(out.getvalue(), "")
+                else:
+                    self.assertEqual(out.getvalue(), "LOCKED\nUnlocked\n")
+                    self.assertEqual(run.call_count, 2)
+                    self.assertEqual(run.call_args.args[0][1:], ["delete", "table", "inet", "yotavpn_guard_v1"])
 
     def test_ownership_and_cleanup(self):
         for confirm, collision, expected in [("NO", False, 0), ("LOCK", True, 1), ("LOCK", False, 2)]:

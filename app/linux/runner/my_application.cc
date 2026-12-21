@@ -1,4 +1,5 @@
 #include "my_application.h"
+#include "tray.h"
 
 #include <flutter_linux/flutter_linux.h>
 
@@ -45,6 +46,7 @@ static void my_application_activate(GApplication* application) {
         directory, "share", "icons", "hicolor", "128x128", "apps",
         APPLICATION_ID ".png", nullptr);
     gtk_window_set_icon_from_file(window, icon, nullptr);
+    install_tray(window, icon);
   }
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();

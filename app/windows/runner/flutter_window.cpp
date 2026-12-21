@@ -12,6 +12,7 @@
 
 #include "flutter/generated_plugin_registrant.h"
 #include "utils.h"
+#include "desktop_controls.h"
 
 namespace {
 
@@ -84,11 +85,32 @@ bool FlutterWindow::OnCreate() {
   if (!flutter_controller_->engine() || !flutter_controller_->view()) {
     return false;
   }
+  tray_ready_ = desktop::Icon(GetHandle(), NIM_ADD);
   RegisterPlugins(flutter_controller_->engine());
   flutter::MethodChannel<flutter::EncodableValue> platform_channel(
       flutter_controller_->engine()->messenger(), "io.yotavpn/windows",
       &flutter::StandardMethodCodec::GetInstance());
   platform_channel.SetMethodCallHandler([this](const auto& call, auto result) {
+    if (call.method_name() == "guardStart") {
+      const auto* arg = call.arguments();
+      const auto* address = arg ? std::get_if<std::string>(arg) : nullptr;
+      result->Success(flutter::EncodableValue(address && guard_.Start(GetHandle(), *address)));
+      return;
+    }
+    if (call.method_name() == "guardRead" || call.method_name() == "guardStop") {
+      result->Success(flutter::EncodableValue(guard_.Status(call.method_name() == "guardStop")));
+      return;
+    }
+    if (call.method_name() == "startupRead" || call.method_name() == "startupOn" ||
+        call.method_name() == "startupOff") {
+      bool enabled = false;
+      if (desktop::Startup(call.method_name(), &enabled)) {
+        result->Success(flutter::EncodableValue(enabled));
+      } else {
+        result->Error("startup", "Cannot access this copy's startup entry.");
+      }
+      return;
+    }
     if (call.method_name() == "listRunningExecutables") {
       auto executables = RunningExecutables();
       if (executables) {
@@ -135,6 +157,9 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  guard_.Close();
+  if (tray_ready_) desktop::Icon(GetHandle(), NIM_DELETE);
+  tray_ready_ = false;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -146,6 +171,20 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  static const UINT explorer = RegisterWindowMessageW(L"TaskbarCreated");
+  if (explorer && message == explorer) {
+    tray_ready_ = desktop::Icon(hwnd, NIM_ADD);
+    if (!tray_ready_) desktop::Restore(hwnd);
+  }
+  if (message == desktop::trayMessage) {
+    desktop::Tray(hwnd, lparam);
+    return 0;
+  }
+  if (message == WM_SYSCOMMAND && (wparam & 0xfff0) == SC_MINIMIZE &&
+      tray_ready_ && desktop::Icon(hwnd, NIM_MODIFY)) {
+    ShowWindow(hwnd, SW_HIDE);
+    return 0;
+  }
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
