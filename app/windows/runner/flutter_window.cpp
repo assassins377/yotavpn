@@ -177,7 +177,12 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     if (!tray_ready_) desktop::Restore(hwnd);
   }
   if (message == desktop::trayMessage) {
-    desktop::Tray(hwnd, lparam);
+    if (desktop::Tray(hwnd, lparam) && flutter_controller_) {
+      flutter::MethodChannel<flutter::EncodableValue> tray(
+          flutter_controller_->engine()->messenger(), "io.yotavpn/tray",
+          &flutter::StandardMethodCodec::GetInstance());
+      tray.InvokeMethod("pickProfile", nullptr);
+    }
     return 0;
   }
   if (message == WM_SYSCOMMAND && (wparam & 0xfff0) == SC_MINIMIZE &&

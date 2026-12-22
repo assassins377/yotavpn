@@ -174,6 +174,29 @@ class _RootScreenState extends State<RootScreen> {
   AppState get state => widget.state;
   _Section _section = _Section.protection;
 
+  static const _tray = MethodChannel('io.yotavpn/tray');
+
+  @override
+  void initState() {
+    super.initState();
+    if (Platform.isWindows || Platform.isLinux) {
+      _tray.setMethodCallHandler((call) async {
+        if (call.method != 'pickProfile') throw MissingPluginException();
+        if (mounted && ModalRoute.isCurrentOf(context) == true) {
+          await _pickProfile();
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    if (Platform.isWindows || Platform.isLinux) {
+      _tray.setMethodCallHandler(null);
+    }
+    super.dispose();
+  }
+
   void _selectSection(_Section section) {
     if (_section != section) setState(() => _section = section);
   }

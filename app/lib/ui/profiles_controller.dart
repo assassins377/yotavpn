@@ -198,6 +198,8 @@ class ProfilesController extends ChangeNotifier {
 
   Future<void> select(String id) => gate.run(() async {
     requireLoaded();
+    // A subscription refresh can remove the row while a selection is queued.
+    if (!profiles.any((profile) => profile.id == id)) return;
     await _saveSelectedId(id);
     publish();
   });

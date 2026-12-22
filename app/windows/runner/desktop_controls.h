@@ -23,20 +23,22 @@ inline void Restore(HWND hwnd) {
   SetForegroundWindow(hwnd);
 }
 
-inline void Tray(HWND hwnd, LPARAM event) {
+inline bool Tray(HWND hwnd, LPARAM event) {
   if (event == WM_LBUTTONUP) Restore(hwnd);
-  if (event != WM_RBUTTONUP) return;
+  if (event != WM_RBUTTONUP) return false;
   POINT mouse{};
   GetCursorPos(&mouse);
   auto menu = CreatePopupMenu();
   AppendMenuW(menu, MF_STRING, 1, L"YotaVPN");
+  AppendMenuW(menu, MF_STRING, 3, L"\u0412\u044b\u0431\u0440\u0430\u0442\u044c \u0441\u0435\u0440\u0432\u0435\u0440\u2026");
   AppendMenuW(menu, MF_STRING, 2, L"\u0412\u044b\u0445\u043e\u0434");
   SetForegroundWindow(hwnd);
   const auto item = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
                                     mouse.x, mouse.y, 0, hwnd, nullptr);
   DestroyMenu(menu);
-  if (item == 1) Restore(hwnd);
+  if (item == 1 || item == 3) Restore(hwnd);
   if (item == 2) PostMessageW(hwnd, WM_CLOSE, 0, 0);
+  return item == 3;
 }
 
 inline bool Startup(const std::string& action, bool* enabled) {

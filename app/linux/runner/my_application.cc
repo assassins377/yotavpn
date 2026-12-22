@@ -39,14 +39,14 @@ static void my_application_activate(GApplication* application) {
 
   gtk_window_set_title(window, "yotavpn");
   gtk_window_set_icon_name(window, APPLICATION_ID);
+  g_autofree char* icon = nullptr;
   g_autofree char* executable = g_file_read_link("/proc/self/exe", nullptr);
   if (executable != nullptr) {
     g_autofree char* directory = g_path_get_dirname(executable);
-    g_autofree char* icon = g_build_filename(
+    icon = g_build_filename(
         directory, "share", "icons", "hicolor", "128x128", "apps",
         APPLICATION_ID ".png", nullptr);
     gtk_window_set_icon_from_file(window, icon, nullptr);
-    install_tray(window, icon);
   }
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
@@ -73,6 +73,7 @@ static void my_application_activate(GApplication* application) {
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
 
+  if (icon) install_tray(window, icon, fl_engine_get_binary_messenger(fl_view_get_engine(view)));
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
 
