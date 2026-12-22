@@ -138,11 +138,11 @@ class CoreDiagnostics {
         outcomes.add(const ControlProbe(succeeded: false, timedOut: true));
       }
     }
-    final dnsResolved = dnsProbe ? await _dnsThroughCore() : true;
+    final dnsResolved = dnsProbe ? await dnsThroughCore() : true;
     throw TunnelProbeException(classifyTunnelProbes(outcomes, dnsResolved: dnsResolved));
   }
 
-  Future<bool> _dnsThroughCore() async {
+  Future<bool> dnsThroughCore() async {
     final client = _client();
     try {
       final response = await _get(client, '/dns/query', {'name': tunnelDnsName, 'type': 'A'});

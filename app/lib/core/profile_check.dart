@@ -11,15 +11,25 @@ enum ProfileCheckStatus {
   dnsTimeout('DNS не ответил вовремя.'),
   portUnavailable('Не удалось открыть TCP-соединение с входным сервером.'),
   reservedAddress('Проверка TCP доступна для публичных адресов.'),
-  udpResolved('Адрес входного сервера найден. UDP проверяется при подключении VPN.'),
-  reachable('TCP-порт входного сервера доступен. VPN проверяется при подключении.');
+  udpResolved(
+    'Адрес входного сервера найден. UDP проверяется при подключении VPN.',
+  ),
+  reachable(
+    'TCP-порт входного сервера доступен. VPN проверяется при подключении.',
+  );
 
   const ProfileCheckStatus(this.label);
   final String label;
 }
 
 class ProfileCheckResult {
-  const ProfileCheckResult({required this.type, required this.mode, required this.status});
+  const ProfileCheckResult({
+    required this.type,
+    required this.mode,
+    required this.status,
+    this.literal = false,
+  });
+  final bool literal;
 
   final ProfileType type;
   final ConnectionMode mode;
@@ -31,7 +41,23 @@ class ProfileCheckResult {
       'YotaVPN · Проверка профиля\n'
       'Протокол ${type.name}\n'
       'Режим ${mode == ConnectionMode.tun ? 'TUN' : 'системный прокси'}\n'
-      '${status.label}';
+      '$steps\n${status.label}';
+
+  String get steps {
+    final dns = switch (status) {
+      ProfileCheckStatus.invalidConfig => 'пропущен',
+      ProfileCheckStatus.dnsFailed => 'ошибка',
+      ProfileCheckStatus.dnsTimeout => 'таймаут',
+      _ => literal ? 'указан IP' : 'адрес найден',
+    };
+    final tcp = switch (status) {
+      ProfileCheckStatus.reachable => 'доступен',
+      ProfileCheckStatus.portUnavailable => 'нет соединения',
+      ProfileCheckStatus.udpResolved => 'профиль UDP',
+      _ => 'пропущен',
+    };
+    return 'DNS · $dns\nTCP сервера · $tcp\nТрафик через VPN · туннель не запущен';
+  }
 }
 
 Future<ProfileCheckResult> checkProfile(
@@ -42,8 +68,13 @@ Future<ProfileCheckResult> checkProfile(
   Future<List<InternetAddress>> Function(String)? resolve,
   Future<void> Function(List<InternetAddress>, int)? checkPort,
 }) async {
-  ProfileCheckResult result(ProfileCheckStatus status) =>
-      ProfileCheckResult(type: profile.type, mode: settings.mode, status: status);
+  var literal = false;
+  ProfileCheckResult result(ProfileCheckStatus status) => ProfileCheckResult(
+    type: profile.type,
+    mode: settings.mode,
+    status: status,
+    literal: literal,
+  );
 
   late final Map<String, dynamic> endpoint;
   try {
@@ -64,7 +95,11 @@ Future<ProfileCheckResult> checkProfile(
   late final List<InternetAddress> addresses;
   try {
     final ip = InternetAddress.tryParse(host);
-    addresses = ip == null ? await (resolve ?? InternetAddress.lookup)(host).timeout(const Duration(seconds: 4)) : [ip];
+    literal = ip != null;
+    addresses = ip == null
+        ? await (resolve ?? InternetAddress.lookup)(host)
+              .timeout(const Duration(seconds: 4))
+        : [ip];
     if (addresses.isEmpty) return result(ProfileCheckStatus.dnsFailed);
   } on TimeoutException {
     return result(ProfileCheckStatus.dnsTimeout);
@@ -93,7 +128,10 @@ bool _isProbeAddress(InternetAddress address) {
   final bytes = address.rawAddress;
   if (bytes.length == 4) return _isPublicIpv4(bytes);
   if (bytes.length != 16) return false;
-  final mapped = bytes.take(10).every((octet) => octet == 0) && bytes[10] == 255 && bytes[11] == 255;
+  final mapped =
+      bytes.take(10).every((octet) => octet == 0) &&
+      bytes[10] == 255 &&
+      bytes[11] == 255;
   final nat64 =
       bytes[0] == 0 &&
       bytes[1] == 0x64 &&
@@ -115,7 +153,8 @@ bool _isProbeAddress(InternetAddress address) {
 
 bool _isPublicIpv4(List<int> bytes) => switch ((bytes[0], bytes[1], bytes[2])) {
   (0 || 10 || 127 || >= 224, _, _) => false,
-  (100, >= 64 && <= 127, _) => false, // Shared address space and cloud metadata.
+  (100, >= 64 && <= 127, _) =>
+    false, // Shared address space and cloud metadata.
   (169, 254, _) => false,
   (172, >= 16 && <= 31, _) => false,
   (192, 0, 0 || 2) || (192, 88, 99) || (192, 168, _) => false,
@@ -131,7 +170,9 @@ Future<void> _checkTcpPort(List<InternetAddress> addresses, int port) async {
     if (remaining <= Duration.zero) break;
     try {
       const perAddress = Duration(milliseconds: 1200);
-      final timeout = addresses.length == 1 || remaining < perAddress ? remaining : perAddress;
+      final timeout = addresses.length == 1 || remaining < perAddress
+          ? remaining
+          : perAddress;
       final socket = await Socket.connect(address, port, timeout: timeout);
       socket.destroy();
       return;

@@ -10,6 +10,7 @@ import '../core/core_service.dart';
 import '../core/daemon_core_service.dart';
 import '../core/desktop_core_service.dart';
 import '../core/profile_check.dart';
+import '../core/network_report.dart';
 import 'app_state.dart';
 import 'session_dashboard.dart';
 import 'profile_comparison_dialog.dart';
@@ -48,6 +49,8 @@ class DiagnosticsScreen extends StatelessWidget {
           if (state.core case DaemonCoreService(:final daemonVersion?) when state.isWindows)
             Text('Версия демона Windows: $daemonVersion'),
           const SizedBox(height: 16),
+          if (diagnostics != null)
+            _TunnelCheck(key: ValueKey(diagnostics), core: diagnostics, port: settings.mode == ConnectionMode.systemProxy ? settings.proxyPort : null),
           if (diagnostics != null)
             DiagnosticsPanel(
               key: ObjectKey(diagnostics),
@@ -99,6 +102,7 @@ class _ProfileCheckPanel extends StatefulWidget {
 }
 
 class _ProfileCheckPanelState extends State<_ProfileCheckPanel> {
+  String _network = '';
   ProfileCheckResult? _result;
   bool _checking = false;
   bool _failed = false;
@@ -111,7 +115,9 @@ class _ProfileCheckPanelState extends State<_ProfileCheckPanel> {
       _failed = false;
     });
     try {
+      final network = networkStep();
       final result = await widget.state.checkSelectedProfile();
+      _network = await network;
       if (mounted) setState(() => _result = result);
     } catch (_) {
       if (mounted) setState(() => _failed = true);
@@ -123,7 +129,7 @@ class _ProfileCheckPanelState extends State<_ProfileCheckPanel> {
   Future<void> _copy(ProfileCheckResult result) async {
     var message = 'Отчёт скопирован';
     try {
-      await Clipboard.setData(ClipboardData(text: result.report));
+      await Clipboard.setData(ClipboardData(text: '$_network\n${result.report}'));
     } catch (_) {
       message = 'Не удалось скопировать отчёт';
     }
@@ -163,6 +169,7 @@ class _ProfileCheckPanelState extends State<_ProfileCheckPanel> {
       ),
       if (_result case final result?) ...[
         const SizedBox(height: 8),
+        Text('$_network\n${result.steps}'),
         Text(result.status.label),
         TextButton(
           onPressed: () => _copy(result),
@@ -290,4 +297,75 @@ class _TrafficRate extends StatelessWidget {
       ],
     );
   }
+}
+
+class _TunnelCheck extends StatefulWidget {
+  const _TunnelCheck({super.key, required this.core, required this.port});
+  final CoreDiagnostics core;
+  final int? port;
+
+  @override
+  State<_TunnelCheck> createState() => _TunnelCheckState();
+}
+
+class _TunnelCheckState extends State<_TunnelCheck> {
+  String? report;
+  String? address;
+  bool busy = false;
+
+  Future<void> run(bool ip) async {
+    if (busy) return;
+    setState(() {
+      busy = true;
+      if (ip) {
+        address = null;
+      } else {
+        report = null;
+      }
+    });
+    try {
+      if (ip) {
+        address = await proxyAddress(widget.port!);
+      } else {
+        report = await tunnelReport(widget.core);
+      }
+    } catch (_) {
+      if (ip) {
+        address = 'Не удалось получить IP через прокси.';
+      } else {
+        report = 'Проверка подключения недоступна.';
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> copy() async {
+    var message = 'Отчёт скопирован';
+    try {
+      await Clipboard.setData(ClipboardData(text: report!));
+    } catch (_) {
+      message = 'Не удалось скопировать отчёт';
+    }
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      FilledButton(onPressed: busy ? null : () => run(false), child: const Text('Проверить подключение')),
+      if (busy) const LinearProgressIndicator(),
+      if (report case final text?) ...[
+        Text(text),
+        TextButton(onPressed: copy, child: const Text('Скопировать отчёт')),
+      ],
+      if (widget.port != null) ...[
+        TextButton(onPressed: busy ? null : () => run(true), child: const Text('Показать внешний IP через ipify.org')),
+        if (address case final ip?) Text(ip),
+        const Text('Адрес зависит от правил маршрутизации и не включается в отчёт.'),
+      ],
+      const SizedBox(height: 12),
+    ],
+  );
 }

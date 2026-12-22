@@ -121,7 +121,7 @@ _Link _split(String link, String link0) {
   String? ports;
   if (rest.startsWith('[')) {
     final close = rest.indexOf(']');
-    if (close < 0) throw LinkParseException('Некорректный IPv6-адрес', link0);
+    if (close < 0) throw LinkParseException('Некорректный IPv6-адрес. Заключите адрес в квадратные скобки.', link0);
     host = rest.substring(1, close);
     final tail = rest.substring(close + 1);
     if (tail.startsWith(':')) ports = tail.substring(1);
@@ -149,7 +149,7 @@ class _Ports {
 
 int _checkPort(String s, String link) {
   final p = int.tryParse(s.trim());
-  if (p == null || p <= 0 || p > 65535) throw LinkParseException('Некорректный порт "$s"', link);
+  if (p == null || p <= 0 || p > 65535) throw LinkParseException('Некорректный порт. Укажите число от 1 до 65535.', link);
   return p;
 }
 
@@ -287,7 +287,7 @@ _Common _common(_Link l, String link, {required String defaultSecurity}) {
   c.host = l.q('host');
   c.insecure = l.flag('allowInsecure', 'insecure', 'skip_cert_verify');
   if (security == 'reality' && c.pbk.isEmpty) {
-    throw LinkParseException('Для Reality не указан pbk (публичный ключ)', link);
+    throw LinkParseException('Для Reality не указан pbk (публичный ключ). Запросите полную ссылку у поставщика.', link);
   }
   if (c.transport == 'grpc' && c.serviceName.isEmpty && c.path.isNotEmpty && !c.path.startsWith('/')) {
     c.serviceName = c.path;
