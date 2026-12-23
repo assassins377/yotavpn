@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
-const appVersion = '0.1.27';
+const appVersion = '0.1.28';
 const releasesUrl = 'https://github.com/assassins377/yotavpn/releases';
 const _limit = 160 * 1024 * 1024;
 
