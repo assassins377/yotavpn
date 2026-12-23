@@ -105,7 +105,7 @@ type LogLine struct {
 // A nil engine binds yotacore.
 func New(workDir string, engine Engine) *Session {
 	if engine == nil {
-		engine = yotaEngine{}
+		engine = &yotaEngine{}
 	}
 	s := &Session{
 		workDir: workDir,

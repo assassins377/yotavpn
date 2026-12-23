@@ -30,6 +30,10 @@ jobs:
           cache-dependency-path: core/go.sum
       - run: go build ./...
       - run: go vet -tags "$GO_TAGS" ./...
+      - name: Test Linux routing conflicts in an isolated namespace
+        run: |
+          go test -c -o "$RUNNER_TEMP/tunlease.test" ./internal/tunlease
+          sudo "$RUNNER_TEMP/tunlease.test" -test.v -test.run TestClearStaleRoutesInNewNamespace
       - name: Run core tests with the build's linkname settings
         run: make test TAGS="$GO_TAGS" LINKNAME_FLAGS="$GO_LINKNAME_FLAGS" GO_TEST_FLAGS="-race -count=1"
       - run: go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w $GO_LINKNAME_FLAGS" -o bin/yotacheck ./cmd/yotacheck
@@ -224,6 +228,10 @@ jobs:
           python3 -I app/guard/test_guard.py
           app/build/linux/x64/release/bundle/yota-guard.py --self-test > "$RUNNER_TEMP/guard.nft"
           sudo unshare --net bash -ec 'nft -f "$1"; nft list table inet yotavpn_guard_v1; nft delete table inet yotavpn_guard_v1' _ "$RUNNER_TEMP/guard.nft"
+      - name: Recover Linux routes after SIGKILL while retaining the guard
+        run: |
+          chmod +x app/native/linux/yotavpnd
+          sudo timeout 60 unshare --net --mount --propagation private bash -ec 'mount -t sysfs sysfs /sys; exec python3 -I app/guard/test_crash_linux.py app/native/linux/yotavpnd app/guard/yota-guard.py'
       - name: Test KDE system proxy with KConfig and a private session bus
         working-directory: app
         env:
