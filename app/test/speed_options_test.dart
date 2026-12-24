@@ -137,7 +137,7 @@ void main() {
     final scroll = find.byType(Scrollable).last;
     final ipv6 = find.byKey(const Key('ipv6-switch'));
     await tester.scrollUntilVisible(ipv6.hitTestable(), 250, scrollable: scroll);
-    expect(find.text('Включайте, только если сервер поддерживает IPv6'), findsOneWidget);
+    expect(find.textContaining('Сервер VPN должен поддерживать IPv6'), findsOneWidget);
     await tester.tap(ipv6);
     await tester.pumpAndSettle();
     expect(state.settings.enableIpv6, isTrue);
@@ -147,7 +147,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(state.settings.blockQuic, isTrue);
     await tester.scrollUntilVisible(find.byKey(const Key('hy2-up')), 300, scrollable: scroll);
-    expect(find.text('0 — авто (BBR); укажите реальную скорость канала для Brutal'), findsOneWidget);
+    expect(find.textContaining('Оставьте 0 для автоматической настройки'), findsOneWidget);
     await tester.enterText(find.byKey(const Key('hy2-up')), '25');
     await tester.enterText(find.byKey(const Key('hy2-down')), '9x0');
     await tester.pumpAndSettle();

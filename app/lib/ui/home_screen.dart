@@ -410,7 +410,7 @@ class _SmartConnectPanel extends StatelessWidget {
             contentPadding: EdgeInsets.zero,
             title: const Text('XHTTP в автовыборе'),
             subtitle: const Text(
-              'Разрешить автоматический выбор экспериментальных профилей.',
+              'Сначала проверьте профиль XHTTP вручную. Включите эту опцию, чтобы YotaVPN мог выбирать его автоматически.',
             ),
             value: state.settings.allowExperimentalCandidates,
             onChanged: (value) {

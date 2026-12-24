@@ -308,6 +308,7 @@ class _RootScreenState extends State<RootScreen> {
       ListTile(
         leading: const Icon(PhosphorIconsRegular.gauge),
         title: const Text('Диагностика'),
+        subtitle: const Text('Проверить сервер до подключения или узнать, проходит ли трафик через VPN.'),
         trailing: const Icon(PhosphorIconsRegular.caretRight),
         onTap: () => _open(
           context,
@@ -319,6 +320,7 @@ class _RootScreenState extends State<RootScreen> {
         ListTile(
           leading: const Icon(PhosphorIconsRegular.path),
           title: const Text('Маршруты'),
+          subtitle: const Text('Посмотреть соединения программ в режиме TUN и настроить правила.'),
           trailing: const Icon(PhosphorIconsRegular.caretRight),
           onTap: () => _open(context, 'Маршруты', (_) {
             final diagnostics =
@@ -336,6 +338,7 @@ class _RootScreenState extends State<RootScreen> {
       ListTile(
         leading: const Icon(PhosphorIconsRegular.article),
         title: const Text('Логи'),
+        subtitle: const Text('Посмотреть события и ошибки подключения.'),
         trailing: const Icon(PhosphorIconsRegular.caretRight),
         onTap: () => _open(context, 'Логи', (_) => LogsScreen(state: state)),
       ),

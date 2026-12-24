@@ -105,6 +105,7 @@ void main() {
 
     await tester.tap(find.text('Только выбранные'));
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Список пуст'), 160);
     expect(find.text('Список пуст'), findsOneWidget);
 
     await tester.tap(find.text('Выбрать приложения'));

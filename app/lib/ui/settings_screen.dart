@@ -182,13 +182,30 @@ class SettingsScreen extends StatelessWidget {
       // can never be based on (and overwrite with) default values.
       final locked = state.isLoadingProfiles || state.settingsLoadError != null;
       final busy = state.isActive || locked;
+      final directByDefault = s.routeMode == RouteMode.selected ||
+          (s.routeMode == RouteMode.custom && s.customDefault == RouteAction.direct);
+      final blockedByDefault = s.routeMode == RouteMode.custom && s.customDefault == RouteAction.block;
+      final dnsPolicy = directByDefault
+          ? 'По умолчанию используется DNS устройства.'
+          : blockedByDefault
+          ? 'Запросы без подходящего правила блокируются.'
+          : 'По умолчанию запросы идут через VPN.';
       return ListView(
         children: [
           if (shortcuts.isNotEmpty) ...[...shortcuts, const Divider()],
+          if (state.isActive)
+            const ListTile(
+              leading: Icon(PhosphorIconsRegular.info),
+              title: Text('Изменение настроек сети'),
+              subtitle: Text(
+                'Чтобы изменить недоступные параметры сети, отключите VPN. '
+                'Новый режим и правила вступят в силу при следующем подключении.',
+              ),
+            ),
           SwitchListTile(
             title: const Text('Автопереподключение'),
             subtitle: const Text(
-              'Восстановить соединение после обрыва, пока приложение запущено',
+              'Восстановить VPN после обрыва, пока приложение работает. После ручного отключения VPN останется выключенным.',
             ),
             value: s.autoReconnect,
             onChanged: locked
@@ -200,7 +217,9 @@ class SettingsScreen extends StatelessWidget {
           ),
           ListTile(
             title: const Text('Одновременные проверки'),
-            subtitle: Text('Сейчас ${s.probeParallelism}. Полная проверка идёт через ядро, не больше этого числа серверов за раз.'),
+            subtitle: const Text(
+              'Сколько серверов проверять за раз. Выберите 1 для слабой сети или 5, чтобы быстрее проверить большой список.',
+            ),
             trailing: DropdownButton<int>(
               value: s.probeParallelism == 1 || s.probeParallelism == 3 || s.probeParallelism == 5 ? s.probeParallelism : 3,
               items: const [
@@ -216,7 +235,10 @@ class SettingsScreen extends StatelessWidget {
                     },
             ),
           ),
-          const ListTile(title: Text('Режим подключения')),
+          const ListTile(
+            title: Text('Режим подключения'),
+            subtitle: Text('Режим определяет, какие соединения попадут в YotaVPN.'),
+          ),
           RadioGroup<ConnectionMode>(
             groupValue: s.mode,
             onChanged: (v) {
@@ -232,10 +254,10 @@ class SettingsScreen extends StatelessWidget {
                   title: const Text('TUN (весь трафик)'),
                   subtitle: Text(
                     android
-                        ? 'На Android трафик идёт через VPN-туннель. Ниже можно ограничить его отдельными приложениями'
+                        ? 'Android направляет трафик в VPN. Ниже можно ограничить его отдельными приложениями.'
                         : state.isWindows
-                        ? 'На Windows нужны права администратора'
-                        : 'На Linux нужен компонент TUN и доступ к группе yotavpn',
+                        ? 'Подходит для игр и программ, которые не используют прокси. В Windows нужен доступ к службе VPN или права администратора.'
+                        : 'Подходит для игр и программ, которые не используют прокси. В Linux нужен установленный компонент TUN.',
                   ),
                 ),
                 if (!android)
@@ -243,9 +265,8 @@ class SettingsScreen extends StatelessWidget {
                     value: ConnectionMode.systemProxy,
                     title: const Text('Системный прокси'),
                     subtitle: Text(
-                      state.systemProxy is KdeSystemProxy
-                          ? 'KDE Plasma · 127.0.0.1:${s.proxyPort} · без прав администратора'
-                          : '127.0.0.1:${s.proxyPort}, без прав администратора (Windows/Linux)',
+                      'Работает без прав администратора. Программы, которые игнорируют настройки прокси, выходят в сеть напрямую.\n'
+                      '${state.systemProxy is KdeSystemProxy ? "KDE Plasma · " : ""}127.0.0.1:${s.proxyPort}',
                     ),
                   ),
               ],
@@ -255,7 +276,7 @@ class SettingsScreen extends StatelessWidget {
             ListTile(
               title: const Text('Приложения напрямую'),
               subtitle: const Text(
-                'Соединения выбранных программ идут напрямую. Изменения применятся после ручного переподключения.',
+                'Добавьте .exe, если программа не работает через VPN. Она будет подключаться напрямую, даже если для сайта задано правило VPN.',
               ),
               trailing: IconButton(
                 tooltip: 'Добавить .exe',
@@ -299,9 +320,7 @@ class SettingsScreen extends StatelessWidget {
           if (android) ...[
             const ListTile(
               title: Text('Приложения в туннеле'),
-              subtitle: Text(
-                'Изменения применятся после ручного переподключения.',
-              ),
+              subtitle: Text('Приложения вне туннеля используют обычное соединение. Android может заблокировать его при включённом Kill Switch.'),
             ),
             RadioGroup<AndroidSplit>(
               groupValue: s.androidSplit,
@@ -318,6 +337,11 @@ class SettingsScreen extends StatelessWidget {
                     RadioListTile<AndroidSplit>(
                       value: split,
                       title: Text(split.label),
+                      subtitle: Text(switch (split) {
+                        AndroidSplit.all => 'Передавать трафик всех приложений в VPN.',
+                        AndroidSplit.onlySelected => 'Например, использовать VPN только для браузера.',
+                        AndroidSplit.exceptSelected => 'Например, оставить приложение банка вне VPN.',
+                      }),
                     ),
                 ],
               ),
@@ -366,19 +390,32 @@ class SettingsScreen extends StatelessWidget {
             listenable: state.desktopGuard,
             builder: (context, _) => ListTile(
               title: const Text('Kill Switch'),
-              subtitle: Text(android ? 'Блокировка без VPN в настройках Android' : state.desktopGuard.label),
+              subtitle: Text(
+                android
+                    ? 'Запрещает доступ к сети без VPN. Включается в настройках Android.'
+                    : state.desktopGuard.phase == GuardPhase.off
+                    ? 'Ограничивает прямой доступ в сеть при обрыве VPN. Для включения выберите сервер вручную и подключитесь в режиме TUN.'
+                    : state.desktopGuard.label,
+              ),
               onTap: state.desktopGuard.phase == GuardPhase.stopping ? null : () => _guard(context),
             ),
           ),
           SwitchListTile(
             title: const Text('Российские сайты напрямую'),
-            subtitle: const Text('.ru / .su / .рф и geoip:ru мимо прокси'),
+            subtitle: Text(
+              s.routeMode == RouteMode.all
+                  ? 'Чтобы открывать российские сайты без VPN, выберите «VPN с исключениями» ниже.'
+                  : 'Открывать сайты .ru, .su, .рф и сайты из российских списков без VPN. При прямом подключении сайт видит ваш обычный IP.',
+            ),
             value: s.ruDirect,
             onChanged: busy
                 ? null
                 : (v) => _save(context, (c) => c.copyWith(ruDirect: v)),
           ),
-          const ListTile(title: Text('Маршрут трафика')),
+          const ListTile(
+            title: Text('Маршрут трафика'),
+            subtitle: Text('Выберите, какие сайты открывать через VPN. Исключения для приложений и локальной сети действуют отдельно.'),
+          ),
           RadioGroup<RouteMode>(
             groupValue: displayedRouteMode(
               mode: s.routeMode,
@@ -393,45 +430,52 @@ class SettingsScreen extends StatelessWidget {
             child: Column(
               children: [
                 for (final mode in const [RouteMode.all, RouteMode.selected, RouteMode.exclusions, RouteMode.custom])
-                  RadioListTile<RouteMode>(value: mode, title: Text(mode.label)),
+                  RadioListTile<RouteMode>(
+                    value: mode,
+                    title: Text(mode.label),
+                    subtitle: Text(switch (mode) {
+                      RouteMode.all => 'Использовать VPN без ваших правил и списков сайтов.',
+                      RouteMode.selected => 'VPN только для нужных сайтов. Добавьте их в «Правила маршрутизации» с действием «Через VPN».',
+                      RouteMode.exclusions => 'Использовать VPN по умолчанию. Для отдельных сайтов можно выбрать прямой доступ или блокировку.',
+                      RouteMode.custom => 'Задайте правила и выберите, что делать с остальными соединениями.',
+                      RouteMode.legacy => mode.label,
+                    }),
+                  ),
               ],
             ),
           ),
-          if (displayedRouteMode(
-                mode: s.routeMode,
-                ruDirect: s.ruDirect,
-                hasDirectApps: s.directAppPaths.isNotEmpty,
-                androidExcept: s.androidSplit == AndroidSplit.exceptSelected && s.androidPackages.isNotEmpty,
-              ) ==
-              RouteMode.selected)
-            const ListTile(title: Text(directDefaultWarning)),
-          if (s.routeMode == RouteMode.custom && s.customDefault == RouteAction.direct)
-            const ListTile(title: Text(directDefaultWarning)),
-          if (s.routeMode == RouteMode.custom && s.customDefault == RouteAction.block)
-            const ListTile(title: Text(blockDefaultWarning)),
+          if (directByDefault) const ListTile(title: Text(directDefaultWarning)),
+          if (blockedByDefault) const ListTile(title: Text(blockDefaultWarning)),
           if (s.routeMode == RouteMode.all && (s.ruDirect || s.rules.isNotEmpty || s.categories.isNotEmpty))
             const ListTile(
-              title: Text('Сохранённые правила и списки остаются, но в этом режиме в туннель не подставляются.'),
+              title: Text('Чтобы снова применять сохранённые правила, выберите другой маршрут.'),
             ),
           if (s.routeMode == RouteMode.custom)
             ListTile(
               title: const Text('Остальной трафик'),
-              trailing: DropdownButton<RouteAction>(
-                value: s.customDefault,
-                items: [
-                  for (final action in RouteAction.values) DropdownMenuItem(value: action, child: Text(action.label)),
+              subtitle: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Что делать, если ни одно правило не подошло.'),
+                  DropdownButton<RouteAction>(
+                    isExpanded: true,
+                    value: s.customDefault,
+                    items: [
+                      for (final action in RouteAction.values) DropdownMenuItem(value: action, child: Text(action.label)),
+                    ],
+                    onChanged: locked
+                        ? null
+                        : (value) {
+                            if (value == null) return;
+                            _save(context, (current) => current.copyWith(customDefault: value));
+                          },
+                  ),
                 ],
-                onChanged: locked
-                    ? null
-                    : (value) {
-                        if (value == null) return;
-                        _save(context, (current) => current.copyWith(customDefault: value));
-                      },
               ),
             ),
           ListTile(
             title: const Text('Правила маршрутизации'),
-            subtitle: const Text('Домены, адреса, категории и проверка. Активный туннель не перезапускается.'),
+            subtitle: const Text('Укажите сайт или IP-адрес и выберите действие. Здесь же можно проверить, какое правило сработает.'),
             trailing: const Icon(PhosphorIconsRegular.caretRight),
             onTap: locked
                 ? null
@@ -448,13 +492,16 @@ class SettingsScreen extends StatelessWidget {
           ),
           ListTile(
             title: const Text('DNS через прокси (DoH)'),
-            subtitle: Text(s.dohServer),
+            subtitle: Text(
+              'DNS находит IP-адрес сайта по его имени. $dnsPolicy\n'
+              'DNS-сервер для запросов через VPN — ${s.dohServer}. Соединение с ним защищено HTTPS.',
+            ),
           ),
           SwitchListTile(
             key: const Key('ipv6-switch'),
             title: const Text('Поддержка IPv6'),
             subtitle: const Text(
-              'Включайте, только если сервер поддерживает IPv6',
+              'Включите для сайтов, доступных только по IPv6. Сервер VPN должен поддерживать IPv6.',
             ),
             value: s.enableIpv6,
             onChanged: busy
@@ -463,9 +510,9 @@ class SettingsScreen extends StatelessWidget {
           ),
           SwitchListTile(
             key: const Key('block-quic-switch'),
-            title: const Text('Блокировать QUIC (UDP 443)'),
+            title: const Text('Блокировать QUIC'),
             subtitle: const Text(
-              'Переключает YouTube и браузер на TCP — часто ускоряет работу поверх Hysteria2',
+              'Попробуйте, если видео тормозит. Браузер может перейти на TCP. Если сайт перестал открываться, выключите эту опцию.',
             ),
             value: s.blockQuic,
             onChanged: busy
@@ -473,9 +520,9 @@ class SettingsScreen extends StatelessWidget {
                 : (v) => _save(context, (c) => c.copyWith(blockQuic: v)),
           ),
           const ListTile(
-            title: Text('Hysteria2: скорость канала, Мбит/с'),
+            title: Text('Скорость Hysteria2, Мбит/с'),
             subtitle: Text(
-              '0 — авто (BBR); укажите реальную скорость канала для Brutal',
+              'Оставьте 0 для автоматической настройки или укажите скорость отправки и скачивания без VPN. Значения из профиля имеют приоритет.',
             ),
           ),
           Padding(
@@ -485,7 +532,7 @@ class SettingsScreen extends StatelessWidget {
                 Expanded(
                   child: MbpsField(
                     key: const Key('hy2-up'),
-                    label: 'Отдача (up_mbps)',
+                    label: 'Отдача',
                     value: s.hy2UpMbps,
                     enabled: !busy,
                     onChanged: (v) =>
@@ -496,7 +543,7 @@ class SettingsScreen extends StatelessWidget {
                 Expanded(
                   child: MbpsField(
                     key: const Key('hy2-down'),
-                    label: 'Загрузка (down_mbps)',
+                    label: 'Загрузка',
                     value: s.hy2DownMbps,
                     enabled: !busy,
                     onChanged: (v) =>
@@ -507,7 +554,10 @@ class SettingsScreen extends StatelessWidget {
             ),
           ),
           const Divider(),
-          const ListTile(title: Text('Тема оформления')),
+          const ListTile(
+            title: Text('Тема оформления'),
+            subtitle: Text('«Системная» повторяет тему устройства. Оформление меняется сразу.'),
+          ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
             child: SegmentedButton<ThemePreference>(
@@ -540,7 +590,7 @@ class SettingsScreen extends StatelessWidget {
           SwitchListTile(
             title: const Text('Подробные логи (debug)'),
             subtitle: const Text(
-              'Для поиска проблем; применяется при следующем подключении',
+              'Включите перед повторным подключением, чтобы найти причину ошибки. В журнале могут быть адреса сайтов.',
             ),
             value: s.logLevel == 'debug' || s.logLevel == 'trace',
             onChanged: locked
@@ -553,15 +603,8 @@ class SettingsScreen extends StatelessWidget {
           if (!android) const StartupTile(),
           const ListTile(
             title: Text('Ядро'),
-            subtitle: Text('sing-box $singBoxVersion'),
+            subtitle: Text('sing-box $singBoxVersion обрабатывает сетевые соединения. Версия пригодится при обращении за помощью.'),
           ),
-          if (state.isActive)
-            const Padding(
-              padding: EdgeInsets.all(16),
-              child: Text(
-                'Изменения применятся после ручного переподключения.',
-              ),
-            ),
         ],
       );
     },
