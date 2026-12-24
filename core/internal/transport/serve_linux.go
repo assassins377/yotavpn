@@ -22,6 +22,9 @@ func Serve(socketPath string, session *daemon.Session, server *ipc.Server) error
 	}
 	defer ln.Close()
 	if dir, err := RuntimeDir(); err == nil {
+		if state, err := tunlease.StateDir(dir); err == nil {
+			dir = state
+		}
 		if err := tunlease.Recover(dir); err != nil {
 			log.Printf("Linux TUN recovery: %v", err)
 		}

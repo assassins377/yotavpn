@@ -31,6 +31,9 @@ static void tray_pick(GtkMenuItem*, gpointer data) {
   auto* channel = FL_METHOD_CHANNEL(g_object_get_data(G_OBJECT(win), "yota-picker"));
   fl_method_channel_invoke_method(channel, "pickProfile", nullptr, nullptr, nullptr, nullptr);
 }
+static void tray_quit(GtkMenuItem*, gpointer data) {
+  gtk_window_close(GTK_WINDOW(data));
+}
 static void install_tray(GtkWindow* win, const char* file, FlBinaryMessenger* messenger) {
   if (!g_file_test(file, G_FILE_TEST_IS_REGULAR)) return;
   auto* icon = gtk_status_icon_new_from_file(file);
@@ -43,6 +46,10 @@ static void install_tray(GtkWindow* win, const char* file, FlBinaryMessenger* me
   gtk_menu_shell_append(GTK_MENU_SHELL(menu), pick);
   gtk_widget_show(pick);
   g_signal_connect_object(pick, "activate", G_CALLBACK(tray_pick), win, G_CONNECT_DEFAULT);
+  auto* quit = gtk_menu_item_new_with_label("Выход");
+  gtk_menu_shell_append(GTK_MENU_SHELL(menu), quit);
+  gtk_widget_show(quit);
+  g_signal_connect_object(quit, "activate", G_CALLBACK(tray_quit), win, G_CONNECT_DEFAULT);
   g_signal_connect_object(icon, "popup-menu", G_CALLBACK(tray_popup), menu, G_CONNECT_DEFAULT);
   gtk_status_icon_set_tooltip_text(icon, "YotaVPN");
   g_object_set_data_full(G_OBJECT(win), "yota-tray", icon, g_object_unref);

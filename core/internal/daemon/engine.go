@@ -17,7 +17,11 @@ type Engine interface {
 type yotaEngine struct{ lease *tunlease.Lease }
 
 func (e *yotaEngine) Start(workDir, configJSON string) (int, error) {
-	lease, config, err := tunlease.Prepare(workDir, configJSON, false)
+	leaseDir := workDir
+	if dir, err := tunlease.StateDir(workDir); err == nil && dir != "" {
+		leaseDir = dir
+	}
+	lease, config, err := tunlease.Prepare(leaseDir, configJSON, false)
 	if err != nil {
 		return 0, err
 	}

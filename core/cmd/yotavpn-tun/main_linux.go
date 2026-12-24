@@ -85,6 +85,9 @@ func run(ctx context.Context, cancel context.CancelFunc, stdin io.Reader, send f
 	if ctx.Err() != nil {
 		return nil
 	}
+	if dir, err := tunlease.StateDir(tunlease.LegacyRuntimeDir()); err == nil {
+		cache = dir
+	}
 	lease, config, err := tunlease.Prepare(cache, string(req.Config), true)
 	if err != nil {
 		return err
