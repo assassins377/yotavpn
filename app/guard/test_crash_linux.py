@@ -1,7 +1,7 @@
 """Integration test for CI. Only run inside a fresh network and mount namespace."""
+import errno
 import json
 import os
-from pathlib import Path
 import socket
 import subprocess
 import sys
@@ -19,7 +19,8 @@ def policy():
 
 
 def daemon(stack, directory):
-    proc = subprocess.Popen([sys.argv[1], "run"], env={**os.environ, "XDG_RUNTIME_DIR": directory})
+    proc = subprocess.Popen([sys.argv[1], "run"], env={**os.environ, "XDG_RUNTIME_DIR": directory,
+                                               "XDG_CACHE_HOME": directory + "/cache"})
     stack.callback(proc.wait, 5)
     stack.callback(proc.kill)
     peer = stack.enter_context(socket.socket(socket.AF_UNIX))
@@ -46,13 +47,39 @@ def daemon(stack, directory):
     return proc, call
 
 
-def probe():
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+V4 = "198.51.100.10"
+V6 = "2001:db8:2::10"
+# A query for guard.test. No network outside this namespace is reachable.
+QUERY = bytes.fromhex("523401000001000000000000") + b"\x05guard\x04test\x00\x00\x01\x00\x01"
+
+
+def check_output(allowed):
+    for family, host in [(socket.AF_INET, V4), (socket.AF_INET6, V6)]:
+        for port in (12345, 53):
+            with socket.socket(family, socket.SOCK_DGRAM) as sock:
+                try:
+                    sock.sendto(QUERY if port == 53 else b"probe", (host, port))
+                except PermissionError:
+                    assert not allowed, (host, port, "unexpected block")
+                else:
+                    assert allowed, (host, port, "guard allowed direct traffic")
+
+
+def check_tunnel():
+    with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as sock:
         try:
-            sock.sendto(b"probe", ("198.51.100.10", 12345))
-        except PermissionError:
-            return False
-    return True
+            sock.sendto(b"probe", (V6, 12345))
+        except OSError as error:
+            assert error.errno in (errno.ENETUNREACH, errno.EHOSTUNREACH), error
+        else:
+            raise AssertionError("strict_route allowed IPv6 outside IPv4-only TUN")
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.settimeout(5)
+        sock.sendto(QUERY, (V4, 53))
+        answer = sock.recv(2048)
+        assert answer[:2] == QUERY[:2] and answer[2] & 128
+        assert answer.endswith(socket.inet_aton("203.0.113.42")), answer
+    print("PASS: DNS intercepted and IPv6 unreachable in IPv4-only TUN")
 
 
 def main():
@@ -64,15 +91,22 @@ def main():
     command("ip", "link", "set", "wan0", "up")
     command("ip", "route", "add", "default", "dev", "wan0")
     command("ip", "rule", "add", "priority", "123", "lookup", "123")
+    command("ip", "-6", "addr", "add", "2001:db8:1::2/64", "dev", "wan0", "nodad")
+    command("ip", "-6", "route", "add", "default", "dev", "wan0")
     before = policy()
-    assert probe()
+    check_output(True)
     with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
         proc, call = daemon(stack, directory)
         config = {"inbounds": [{"type": "tun", "address": ["172.19.0.1/30"],
                                  "auto_route": True, "strict_route": True, "stack": "system"}],
-                  "outbounds": [{"type": "direct"}], "route": {"auto_detect_interface": True}}
+                  "outbounds": [{"type": "direct"}],
+                  "dns": {"rules": [{"domain": "guard.test", "action": "predefined",
+                                     "answer": ["guard.test. 60 IN A 203.0.113.42"]}]},
+                  "route": {"auto_detect_interface": True,
+                            "rules": [{"port": 53, "action": "hijack-dns"}]}}
         assert call(2, "start", {"config": config})["state"] == "running"
         assert "17442" in policy()[0]
+        check_tunnel()
         guard = subprocess.Popen([sys.executable, "-I", sys.argv[2], "--ui", "192.0.2.1", "443"],
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         stack.callback(guard.wait, 5)
@@ -87,10 +121,10 @@ def main():
         daemon(stack, directory)
         assert policy() == before, policy()
         assert "dev wan0" in command("ip", "route", "get", "198.51.100.10")
-        assert not probe(), "guard allowed direct traffic after crash"
+        check_output(False)
         guard.stdin.close()
         assert guard.wait(5) == 0
-        assert probe(), "network unavailable after unlock"
+        check_output(True)
         print("PASS: daemon recovery, guard retention and explicit unlock")
 
 
