@@ -14,6 +14,8 @@ import 'package:yotavpn/config/config_generator.dart';
 import 'package:yotavpn/profiles/link_parser.dart';
 import 'package:yotavpn/profiles/profile.dart';
 
+import 'settings_finder.dart';
+
 Map<String, dynamic> tun(Map<String, dynamic> c) => (c['inbounds'] as List).first as Map<String, dynamic>;
 List<Map> rules(Map<String, dynamic> c) => ((c['route'] as Map)['rules'] as List).cast<Map>();
 Map ob(Map<String, dynamic> c) => (c['outbounds'] as List).first as Map;
@@ -134,7 +136,7 @@ void main() {
     await tester.pumpWidget(YotaApp(state: state));
     await tester.tap(find.byKey(const Key('nav-settings')));
     await tester.pumpAndSettle();
-    final scroll = find.byType(Scrollable).last;
+    final scroll = settingsScroll;
     final ipv6 = find.byKey(const Key('ipv6-switch'));
     await tester.scrollUntilVisible(ipv6.hitTestable(), 250, scrollable: scroll);
     expect(find.textContaining('Сервер VPN должен поддерживать IPv6'), findsOneWidget);

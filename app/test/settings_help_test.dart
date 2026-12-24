@@ -10,6 +10,8 @@ import 'package:yotavpn/profiles/secret_store.dart';
 import 'package:yotavpn/ui/app_state.dart';
 import 'package:yotavpn/ui/settings_screen.dart';
 
+import 'settings_finder.dart';
+
 void main() {
   Future<AppState> open(WidgetTester tester, RouteMode mode) async {
     SharedPreferences.setMockInitialValues({});
@@ -77,7 +79,7 @@ void main() {
       await tester.scrollUntilVisible(
         find.textContaining(hint),
         200,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: settingsScroll,
       );
       expect(tester.takeException(), isNull);
     }

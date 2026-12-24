@@ -12,6 +12,7 @@ import 'package:yotavpn/profiles/secret_store.dart';
 import 'package:yotavpn/ui/app_state.dart';
 import 'package:yotavpn/ui/app_theme.dart';
 
+import 'settings_finder.dart';
 import 'support.dart';
 
 AppState _state({bool? isAndroid}) => AppState(
@@ -116,7 +117,7 @@ void main() {
       expect(find.text('Логов пока нет'), findsOneWidget);
       await tester.tap(find.byTooltip('Назад'));
       await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(find.text('Тема оформления'), 300, scrollable: find.byType(Scrollable).last);
+      await tester.scrollUntilVisible(find.text('Тема оформления'), 300, scrollable: settingsScroll);
       expect(find.text('Тема оформления'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
@@ -238,13 +239,13 @@ void main() {
     await tester.tap(find.byKey(const Key('nav-settings')));
     await tester.pumpAndSettle();
     expect(_appBrightness(tester), Brightness.light);
-    await tester.scrollUntilVisible(find.text('Тёмная'), 300, scrollable: find.byType(Scrollable).last);
+    await tester.scrollUntilVisible(find.text('Тёмная'), 300, scrollable: settingsScroll);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Тёмная'));
     await tester.pumpAndSettle();
     expect(state.settings.theme, ThemePreference.dark);
     expect(_appBrightness(tester), Brightness.dark);
-    await tester.scrollUntilVisible(find.text('Светлая'), 300, scrollable: find.byType(Scrollable).last);
+    await tester.scrollUntilVisible(find.text('Светлая'), 300, scrollable: settingsScroll);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Светлая'));
     await tester.pumpAndSettle();
