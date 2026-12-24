@@ -33,7 +33,10 @@ jobs:
       - name: Test Linux routing conflicts in an isolated namespace
         run: |
           go test -c -o "$RUNNER_TEMP/tunlease.test" ./internal/tunlease
-          sudo "$RUNNER_TEMP/tunlease.test" -test.v -test.run TestClearStaleRoutesInNewNamespace
+          for test in TestClearStaleRoutesInNewNamespace TestRecoveryUsesAdoptedFingerprint; do
+            sudo "$RUNNER_TEMP/tunlease.test" -test.v -test.run "^${test}$" | tee "$RUNNER_TEMP/$test.log"
+            grep -F -- "--- PASS: $test (" "$RUNNER_TEMP/$test.log"
+          done
       - name: Run core tests with the build's linkname settings
         run: make test TAGS="$GO_TAGS" LINKNAME_FLAGS="$GO_LINKNAME_FLAGS" GO_TEST_FLAGS="-race -count=1"
       - run: go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w $GO_LINKNAME_FLAGS" -o bin/yotacheck ./cmd/yotacheck

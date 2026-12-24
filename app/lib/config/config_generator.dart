@@ -4,6 +4,7 @@
 import 'dart:convert';
 
 import '../profiles/profile.dart';
+import '../profiles/xhttp_ranges.dart';
 import 'app_settings.dart';
 import 'config_exception.dart';
 import 'route_build.dart';
@@ -355,6 +356,8 @@ class ConfigGenerator {
             'host': p.hostHeader.split(',').map((e) => e.trim()).toList(),
         };
       case 'xhttp':
+        final error = xhttpRangeError(p.xPaddingBytes, p.scMaxEachPostBytes, p.scMinPostsIntervalMs);
+        if (error != null) throw ConfigException(error);
         return {
           'type': 'xhttp',
           'path': p.path.isEmpty ? '/' : p.path,
