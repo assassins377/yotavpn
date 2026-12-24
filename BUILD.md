@@ -1,6 +1,6 @@
 # Сборка YotaVPN
 
-Версия приложения `0.1.30+31`. Ядро — sing-box 1.14.9 с форком `v1.14.9-yotavpn.2`. Теги Go: `with_quic,with_utls,with_gvisor,with_clash_api,badlinkname,tfogo_checklinkname0`. К флагам линковки добавляется `-checklinkname=0`.
+Версия приложения `0.1.31+32`. Ядро — sing-box 1.14.9 с форком `v1.14.9-yotavpn.2`. Теги Go: `with_quic,with_utls,with_gvisor,with_clash_api,badlinkname,tfogo_checklinkname0`. К флагам линковки добавляется `-checklinkname=0`.
 
 Команды ядра описаны в `README.md` (`make -C core`). Ниже — что реально собрано 2026-12-19 на Windows и как владелец подключает свой ключ Android. Каталоги `core/bin/` и `app/native/` в Git не входят.
 
