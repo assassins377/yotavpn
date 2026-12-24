@@ -17,7 +17,7 @@ class NetworkWatch {
   String? _last;
   DateTime? _previous;
   int _epoch = 0;
-  bool _reading = false;
+  Completer<String?>? _pending;
 
   static Future<String> _addresses() async {
     final interfaces = await NetworkInterface.list(includeLinkLocal: false);
@@ -32,7 +32,9 @@ class NetworkWatch {
     if (enabled == (_timer != null)) return;
     if (!enabled) {
       _epoch++;
-      _reading = false;
+      final pending = _pending;
+      if (pending != null && !pending.isCompleted) pending.complete(null);
+      _pending = null;
       _timer?.cancel();
       _timer = null;
       _previous = null;
@@ -47,21 +49,37 @@ class NetworkWatch {
   }
 
   Future<void> sample() async {
-    if (_timer == null || _reading) return;
+    if (_timer == null || _pending != null) return;
     final epoch = _epoch;
     final now = _clock();
     final gap =
         _previous != null &&
         now.difference(_previous!) >= const Duration(seconds: 15);
     _previous = now;
-    _reading = true;
+    final pending = Completer<String?>();
+    _pending = pending;
+    final deadline = Timer(const Duration(seconds: 4), () {
+      if (!pending.isCompleted) pending.complete(null);
+    });
     String? next;
     try {
-      next = await _read();
+      // A stuck enumeration after suspend must not block all future samples.
+      unawaited(
+        _read().then<void>(
+          (value) {
+            if (!pending.isCompleted) pending.complete(value);
+          },
+          onError: (Object _) {
+            if (!pending.isCompleted) pending.complete(null);
+          },
+        ),
+      );
+      next = await pending.future;
     } catch (_) {
       // Enumeration failure is not evidence that the network went down.
     } finally {
-      if (_epoch == epoch) _reading = false;
+      deadline.cancel();
+      if (_epoch == epoch) _pending = null;
     }
     if (_epoch != epoch) return;
     final changed =
