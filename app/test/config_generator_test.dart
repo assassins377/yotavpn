@@ -19,6 +19,28 @@ Map<String, dynamic> ob(Map<String, dynamic> c, String tag) =>
 
 void main() {
   extraProtocolTests();
+  test('XHTTP rejects unsafe imported and stored ranges before starting', () {
+    Profile parse(Map<String, Object> values) {
+      final extra = base64Url.encode(utf8.encode(jsonEncode(values)));
+      return parseLink('vless://$uuid@example.org:443?type=xhttp&security=tls&extra=$extra');
+    }
+    for (final data in <Map<String, Object>>[
+      {'xPaddingBytes': '20-10'},
+      {'xPaddingBytes': 65537},
+      {'xPaddingBytes': {'from': 1}},
+      {'scMaxEachPostBytes': '0-1000'},
+      {'scMaxEachPostBytes': 16777217},
+      {'scMinPostsIntervalMs': 60001},
+      {'scMinPostsIntervalMs': false},
+    ]) {
+      expect(() => parse(data), throwsA(isA<LinkParseException>()));
+    }
+    final good = parse({'xPaddingBytes': {'from': 0, 'to': 100}, 'scMinPostsIntervalMs': 0});
+    expect(good.xPaddingBytes, '0-100');
+    gen.generate(good, const AppSettings());
+    final old = Profile.fromJson({...good.toJson(), 'xPaddingBytes': '999999999'});
+    expect(() => gen.generate(old, const AppSettings()), throwsA(isA<ConfigException>()));
+  });
   test('TUN mode: inbound, route actions, DNS (sing-box 1.12+ format)', () {
     final c = gen.generate(reality, const AppSettings());
     final tun = (c['inbounds'] as List).single as Map;

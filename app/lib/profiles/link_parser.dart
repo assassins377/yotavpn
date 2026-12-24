@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'profile.dart';
+import 'xhttp_ranges.dart';
 
 /// One rejected link with a human readable (Russian) reason.
 class LinkError {
@@ -334,9 +335,18 @@ void _readXhttp(_Common c, _Link l, String link) {
       throw LinkParseException('Параметр XHTTP «$key» не поддерживается', link);
     }
   }
-  c.xPaddingBytes = _extraRange(decoded['xPaddingBytes']);
-  c.scMaxEachPostBytes = _extraRange(decoded['scMaxEachPostBytes']);
-  c.scMinPostsIntervalMs = _extraRange(decoded['scMinPostsIntervalMs']);
+  final Map fields = decoded;
+  String read(String key) {
+    if (!fields.containsKey(key)) return '';
+    final value = _extraRange(fields[key]);
+    if (value.isEmpty) throw LinkParseException('Некорректное поле XHTTP $key', link);
+    return value;
+  }
+  c.xPaddingBytes = read('xPaddingBytes');
+  c.scMaxEachPostBytes = read('scMaxEachPostBytes');
+  c.scMinPostsIntervalMs = read('scMinPostsIntervalMs');
+  final error = xhttpRangeError(c.xPaddingBytes, c.scMaxEachPostBytes, c.scMinPostsIntervalMs);
+  if (error != null) throw LinkParseException(error, link);
 }
 
 String? _decodeExtra(String raw) {
