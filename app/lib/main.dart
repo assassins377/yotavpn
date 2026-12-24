@@ -173,6 +173,7 @@ class RootScreen extends StatefulWidget {
 class _RootScreenState extends State<RootScreen> {
   AppState get state => widget.state;
   _Section _section = _Section.protection;
+  bool _pickerOpen = false;
 
   static const _tray = MethodChannel('io.yotavpn/tray');
 
@@ -182,7 +183,9 @@ class _RootScreenState extends State<RootScreen> {
     if (Platform.isWindows || Platform.isLinux) {
       _tray.setMethodCallHandler((call) async {
         if (call.method != 'pickProfile') throw MissingPluginException();
-        if (mounted && ModalRoute.isCurrentOf(context) == true) {
+        // Another dialog, sheet or pushed page must not swallow the tray
+        // command. Only an already open profile picker is left alone.
+        if (mounted && !_pickerOpen) {
           await _pickProfile();
         }
       });
@@ -206,21 +209,27 @@ class _RootScreenState extends State<RootScreen> {
       _selectSection(_Section.profiles);
       return;
     }
-    final profile = await showModalBottomSheet<Profile>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      useSafeArea: true,
-      backgroundColor: Theme.of(context).colorScheme.surface,
-      constraints: const BoxConstraints(maxWidth: 460),
-      builder: (context) => ProfilePickerSheet(
-        state: state,
-        onManage: () {
-          Navigator.of(context).pop();
-          _selectSection(_Section.profiles);
-        },
-      ),
-    );
+    _pickerOpen = true;
+    final Profile? profile;
+    try {
+      profile = await showModalBottomSheet<Profile>(
+        context: context,
+        isScrollControlled: true,
+        showDragHandle: true,
+        useSafeArea: true,
+        backgroundColor: Theme.of(context).colorScheme.surface,
+        constraints: const BoxConstraints(maxWidth: 460),
+        builder: (context) => ProfilePickerSheet(
+          state: state,
+          onManage: () {
+            Navigator.of(context).pop();
+            _selectSection(_Section.profiles);
+          },
+        ),
+      );
+    } finally {
+      _pickerOpen = false;
+    }
     if (!mounted || profile == null) return;
     try {
       await state.select(profile.id);

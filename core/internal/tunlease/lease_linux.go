@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"syscall"
 
 	"github.com/sagernet/netlink"
@@ -227,4 +228,61 @@ func (l *Lease) clean() error {
 		return err
 	}
 	return nil
+}
+
+// StateDir is the persistent directory for the daemon's rule fingerprint. It is
+// the helper's cache directory, so both owners share one fingerprint. Unlike
+// the runtime directory it survives logout, which matters when the daemon was
+// killed and left policy rules behind.
+func StateDir(legacy string) (string, error) {
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(cache, "yotavpn", "tun")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	if err := adoptLegacy(legacy, dir); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+// adoptLegacy moves a fingerprint written by v0.1.28 into the runtime directory.
+// An existing persistent fingerprint wins, and a legacy symlink is ignored.
+func adoptLegacy(legacy, dir string) error {
+	if legacy == "" || filepath.Clean(legacy) == filepath.Clean(dir) {
+		return nil
+	}
+	dst := filepath.Join(dir, "tun-rules.v1")
+	if _, err := os.Lstat(dst); err == nil || !os.IsNotExist(err) {
+		return nil
+	}
+	src := filepath.Join(legacy, "tun-rules.v1")
+	info, err := os.Lstat(src)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	if err := os.Rename(src, dst); err == nil || os.IsNotExist(err) {
+		return nil
+	}
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return nil
+	}
+	if err := os.WriteFile(dst, data, 0o600); err != nil {
+		return err
+	}
+	_ = os.Remove(src)
+	return nil
+}
+
+// LegacyRuntimeDir is the daemon IPC directory in $XDG_RUNTIME_DIR, where
+// v0.1.28 stored the daemon fingerprint.
+func LegacyRuntimeDir() string {
+	if dir := os.Getenv("XDG_RUNTIME_DIR"); dir != "" {
+		return filepath.Join(dir, "yotavpn")
+	}
+	return filepath.Join("/run/user", strconv.Itoa(os.Getuid()), "yotavpn")
 }
