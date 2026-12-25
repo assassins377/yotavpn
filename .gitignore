@@ -26,6 +26,7 @@ app/android/local.properties
 app/android/key.properties
 *.jks
 *.keystore
+*.p12
 *.apk
 *.aab
 

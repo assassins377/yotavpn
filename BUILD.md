@@ -165,7 +165,7 @@ flutter build apk --release --target-platform=android-arm64 --split-per-abi
 
 Стабильная подпись читает `app/android/key.properties` и keystore владельца. Файла нет и `YOTAVPN_PREVIEW` не задан — `assembleRelease` и `bundleRelease` останавливаются текстом `Stable release is not signed with the debug key`. Flutter может не прокинуть `-P`, поэтому надёжный переключатель — переменная окружения.
 
-Существующий workflow это умеет и в этом проходе не запускался. Job Android на обычном прогоне собирает debug APK и гоняет `:app:testDebugUnitTest`. Preview release APK (`YOTAVPN_PREVIEW=true`, arm64) собирается только когда публикация включена: сообщение коммита на `main` начинается с `Release YotaVPN v` либо ручной `workflow_dispatch`. Комментарий CI предупреждает, что распаковка NDK 28.2 на runner занимала весь диск. Стабильный job с секретом keystore в workflow не добавлен.
+Существующий workflow это умеет и в этом проходе не запускался. Job Android на обычном прогоне собирает debug APK и гоняет `:app:testDebugUnitTest`. Preview release APK (`YOTAVPN_PREVIEW=true`, arm64) собирается только когда публикация включена: сообщение коммита на `main` начинается с `Release YotaVPN v` либо ручной `workflow_dispatch`. Комментарий CI предупреждает, что распаковка NDK 28.2 на runner занимала весь диск. Позже в job Android добавлена релизная подпись из секретов GitHub Actions (см. ниже).
 
 Манифест `app/android/app/src/main/AndroidManifest.xml`: `INTERNET`, `CAMERA`, `ACCESS_NETWORK_STATE`, `CHANGE_NETWORK_STATE`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SYSTEM_EXEMPTED`, `POST_NOTIFICATIONS`. Камера объявлена с `required=false`. `QUERY_ALL_PACKAGES` нет. `allowBackup=false`. Служба `.YotaVpnService` не экспортируется, тип `systemExempted`, permission `BIND_VPN_SERVICE`, action `android.net.VpnService`, `SUPPORTS_ALWAYS_ON=true`. Пакет `io.yotavpn.yotavpn`. Разбор тела `.srs` парсером sing-box на Android появится после нового AAR с экспортом. До этого остаётся структурная проверка на Dart.
 
@@ -188,7 +188,9 @@ storeFile=../keys/yotavpn.jks
 - файла нет, но задано `YOTAVPN_PREVIEW=true` или `-Pyotavpn.preview=true` — подпись debug и сборка явно предварительная;
 - файла нет и флаг не задан — Gradle останавливается текстом `Stable release is not signed with the debug key`.
 
-Текущий job публикации в `.github/workflows/ci.yml` — prerelease. Он ставит `YOTAVPN_PREVIEW=true`. Стабильную подпись этот workflow не выпускает: для неё переменную убирают и передают `key.properties` через секрет CI, не через файл в Git. Долгоживущий ключ в этом проходе не создавался. Сам Gradle на этой машине не запускался: нет Android SDK и JDK.
+Job `Android AAR + APK` в `.github/workflows/ci.yml` читает секреты репозитория `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` и `ANDROID_KEY_PASSWORD`. Если заданы все четыре, keystore декодируется в `${{ runner.temp }}/yotavpn-release.jks`, рядом создаётся `app/android/key.properties` с абсолютным `storeFile`, и `flutter build apk --release` запускается без `YOTAVPN_PREVIEW`. Так собирается release APK и на pull request, и при публикации prerelease. Шаг проверки сверяет SHA-256 сертификата APK через `apksigner` с отпечатком релизного ключа и отвергает `CN=Android Debug`. Файлы подписи удаляются шагом с `if: always()`. Если секретов нет (например, pull request из форка), публикация собирает preview с `YOTAVPN_PREVIEW=true`, а обычный прогон — только debug APK. Если задана только часть секретов, job останавливается и не откатывается на отладочный ключ. Keystore и пароли в репозиторий не попадают.
+
+Смена ключа: APK до v0.1.32 подписаны отладочным ключом. Android не обновляет приложение ключом с другой подписью, поэтому при первом переходе на APK с релизной подписью нужна переустановка: сохранить ссылки профилей, удалить старую установку, поставить новую.
 
 ### Установщик Windows
 
