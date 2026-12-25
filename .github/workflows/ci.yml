@@ -120,28 +120,98 @@ jobs:
         if: env.PUBLISH_RELEASE != 'true'
         working-directory: app
         run: flutter build apk --debug
+      - name: Prepare Android release signing
+        id: android_signing
+        # Secrets are not passed to pull requests from forks. Those runs keep
+        # the explicit preview path (debug key) and still pass.
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          present=0
+          for value in "$KEYSTORE_BASE64" "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD"; do
+            if [ -n "$value" ]; then present=$((present + 1)); fi
+          done
+          if [ "$present" -eq 0 ]; then
+            echo "Android signing secrets are not available; release APKs use the explicit preview (debug) key."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$present" -ne 4 ]; then
+            echo "::error::Android signing secrets are only partly configured; refusing to fall back to the debug key."
+            exit 1
+          fi
+          umask 077
+          keystore="$RUNNER_TEMP/yotavpn-release.jks"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          test -s "$keystore"
+          {
+            printf 'storeFile=%s\n' "$keystore"
+            printf 'storePassword=%s\n' "$KEYSTORE_PASSWORD"
+            printf 'keyAlias=%s\n' "$KEY_ALIAS"
+            printf 'keyPassword=%s\n' "$KEY_PASSWORD"
+          } > app/android/key.properties
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+      - name: Build Android arm64 release APK with the release key
+        # key.properties makes Gradle use signingConfigs.release. YOTAVPN_PREVIEW
+        # is deliberately not set.
+        if: steps.android_signing.outputs.configured == 'true'
+        working-directory: app
+        run: flutter build apk --release --target-platform=android-arm64 --split-per-abi
       - name: Build Android arm64 preview APK
-        # This job publishes a GitHub prerelease. The debug key is allowed only
-        # because YOTAVPN_PREVIEW is set. A stable build must omit the variable
-        # and provide key.properties from the owner's secret store.
-        if: env.PUBLISH_RELEASE == 'true'
+        # No release keystore (for example a fork pull request). The debug key is
+        # allowed only because YOTAVPN_PREVIEW is set.
+        if: env.PUBLISH_RELEASE == 'true' && steps.android_signing.outputs.configured != 'true'
         working-directory: app
         env:
           YOTAVPN_PREVIEW: "true"
         run: flutter build apk --release --target-platform=android-arm64 --split-per-abi
       - name: Check Android release APK
-        if: env.PUBLISH_RELEASE == 'true'
+        if: env.PUBLISH_RELEASE == 'true' || steps.android_signing.outputs.configured == 'true'
         working-directory: app
+        env:
+          SIGNED_WITH_RELEASE_KEY: ${{ steps.android_signing.outputs.configured }}
         run: |
           set -euo pipefail
           apk=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
           signer="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
-          "$signer" verify --print-certs "$apk"
+          certs="$("$signer" verify --print-certs "$apk")"
+          printf '%s\n' "$certs"
+          keytool -printcert -jarfile "$apk" | grep -E 'Owner:|SHA256:'
+          digest="$(printf '%s\n' "$certs" | sed -nE 's/^Signer #1 certificate SHA-256 digest: ([0-9a-fA-F]+)$/\1/p' | tr 'A-F' 'a-f')"
+          if [ "$SIGNED_WITH_RELEASE_KEY" = 'true' ]; then
+            expected="69cd2ac4a7f47b6db188c0b2190f088fb990d2a2d7eb86253faa898546d95dee"
+            if [ "$digest" != "$expected" ]; then
+              echo "::error::Release APK is not signed with the YotaVPN release certificate."
+              exit 1
+            fi
+            if printf '%s\n' "$certs" | grep -Fq 'CN=Android Debug'; then
+              echo "::error::Release APK is signed with the Android debug key."
+              exit 1
+            fi
+            echo "Release APK is signed with the YotaVPN release certificate."
+          else
+            echo "Preview APK: no release keystore was configured for this run."
+          fi
           unzip -Z1 "$apk" lib/arm64-v8a/libgojni.so
+      - name: Remove Android signing files
+        if: always()
+        run: rm -f app/android/key.properties "$RUNNER_TEMP/yotavpn-release.jks"
       - uses: actions/upload-artifact@v4
         if: env.PUBLISH_RELEASE == 'true'
         with:
           name: yotavpn-android-release
+          path: app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        # Pull requests and ordinary pushes keep publishing the debug APK; this
+        # extra artifact lets the release-signed APK be inspected before a release.
+        if: env.PUBLISH_RELEASE != 'true' && steps.android_signing.outputs.configured == 'true'
+        with:
+          name: yotavpn-android-release-signed
           path: app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
           if-no-files-found: error
       - name: Kotlin unit tests (start/stop cancellation)
