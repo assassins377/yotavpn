@@ -1,6 +1,6 @@
 # Сборка YotaVPN
 
-Версия приложения `0.1.32+33`. Ядро — sing-box 1.14.9 с форком `v1.14.9-yotavpn.2`. Теги Go: `with_quic,with_utls,with_gvisor,with_clash_api,badlinkname,tfogo_checklinkname0`. К флагам линковки добавляется `-checklinkname=0`.
+Версия приложения `0.1.33+34`. Ядро — sing-box 1.14.9 с форком `v1.14.9-yotavpn.2`. Теги Go: `with_quic,with_utls,with_gvisor,with_clash_api,badlinkname,tfogo_checklinkname0`. К флагам линковки добавляется `-checklinkname=0`.
 
 Команды ядра описаны в `README.md` (`make -C core`). Ниже — что реально собрано 2026-12-19 на Windows и как владелец подключает свой ключ Android. Каталоги `core/bin/` и `app/native/` в Git не входят.
 
@@ -165,7 +165,7 @@ flutter build apk --release --target-platform=android-arm64 --split-per-abi
 
 Стабильная подпись читает `app/android/key.properties` и keystore владельца. Файла нет и `YOTAVPN_PREVIEW` не задан — `assembleRelease` и `bundleRelease` останавливаются текстом `Stable release is not signed with the debug key`. Flutter может не прокинуть `-P`, поэтому надёжный переключатель — переменная окружения.
 
-Существующий workflow это умеет и в этом проходе не запускался. Job Android на обычном прогоне собирает debug APK и гоняет `:app:testDebugUnitTest`. Preview release APK (`YOTAVPN_PREVIEW=true`, arm64) собирается только когда публикация включена: сообщение коммита на `main` начинается с `Release YotaVPN v` либо ручной `workflow_dispatch`. Комментарий CI предупреждает, что распаковка NDK 28.2 на runner занимала весь диск. Позже в job Android добавлена релизная подпись из секретов GitHub Actions (см. ниже).
+Обычный push и pull request собирают только debug APK и запускают `:app:testDebugUnitTest`. Для публикации из `main` используйте коммит с заголовком `Release YotaVPN v<версия>` или ручной запуск `workflow_dispatch` из этой ветки.
 
 Манифест `app/android/app/src/main/AndroidManifest.xml`: `INTERNET`, `CAMERA`, `ACCESS_NETWORK_STATE`, `CHANGE_NETWORK_STATE`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SYSTEM_EXEMPTED`, `POST_NOTIFICATIONS`. Камера объявлена с `required=false`. `QUERY_ALL_PACKAGES` нет. `allowBackup=false`. Служба `.YotaVpnService` не экспортируется, тип `systemExempted`, permission `BIND_VPN_SERVICE`, action `android.net.VpnService`, `SUPPORTS_ALWAYS_ON=true`. Пакет `io.yotavpn.yotavpn`. Разбор тела `.srs` парсером sing-box на Android появится после нового AAR с экспортом. До этого остаётся структурная проверка на Dart.
 
@@ -188,9 +188,9 @@ storeFile=../keys/yotavpn.jks
 - файла нет, но задано `YOTAVPN_PREVIEW=true` или `-Pyotavpn.preview=true` — подпись debug и сборка явно предварительная;
 - файла нет и флаг не задан — Gradle останавливается текстом `Stable release is not signed with the debug key`.
 
-Job `Android AAR + APK` в `.github/workflows/ci.yml` читает секреты репозитория `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` и `ANDROID_KEY_PASSWORD`. Если заданы все четыре, keystore декодируется в `${{ runner.temp }}/yotavpn-release.jks`, рядом создаётся `app/android/key.properties` с абсолютным `storeFile`, и `flutter build apk --release` запускается без `YOTAVPN_PREVIEW`. Так собирается release APK и на pull request, и при публикации prerelease. Шаг проверки сверяет SHA-256 сертификата APK через `apksigner` с отпечатком релизного ключа и отвергает `CN=Android Debug`. Файлы подписи удаляются шагом с `if: always()`. Если секретов нет (например, pull request из форка), публикация собирает preview с `YOTAVPN_PREVIEW=true`, а обычный прогон — только debug APK. Если задана только часть секретов, job останавливается и не откатывается на отладочный ключ. Keystore и пароли в репозиторий не попадают.
+Только при публикации из `main` шаг подписи Android в `.github/workflows/ci.yml` получает `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` и `ANDROID_KEY_PASSWORD`. При отсутствии любого значения публикация останавливается. Временные файлы ключа и `app/android/key.properties` доступны только владельцу и удаляются после проверки. CI собирает APK без `YOTAVPN_PREVIEW`. Перед загрузкой артефакта `apksigner` проверяет подпись, а workflow сверяет SHA-256 сертификата с закреплённым отпечатком и проверяет наличие `libgojni.so` для arm64.
 
-Смена ключа: APK до v0.1.32 подписаны отладочным ключом. Android не обновляет приложение ключом с другой подписью, поэтому при первом переходе на APK с релизной подписью нужна переустановка: сохранить ссылки профилей, удалить старую установку, поставить новую.
+APK до v0.1.32 включительно подписаны отладочным ключом. При переходе на v0.1.33 сначала сохраните ссылки профилей и подписок, правила и настройки. Затем удалите прежнее приложение и установите новое.
 
 ### Установщик Windows
 

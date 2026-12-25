@@ -41,7 +41,7 @@ jobs:
         run: make test TAGS="$GO_TAGS" LINKNAME_FLAGS="$GO_LINKNAME_FLAGS" GO_TEST_FLAGS="-race -count=1"
       - run: go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w $GO_LINKNAME_FLAGS" -o bin/yotacheck ./cmd/yotacheck
       - run: make linux LINUX_OUT=bin TAGS="$GO_TAGS" LINKNAME_FLAGS="$GO_LINKNAME_FLAGS"
-      - run: CGO_ENABLED=0 go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w $GO_LINKNAME_FLAGS -X github.com/assassins377/yotavpn/core/internal/daemon.Version=0.1.32" -o bin/yotavpnd ./cmd/yotavpnd
+      - run: CGO_ENABLED=0 go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w $GO_LINKNAME_FLAGS -X github.com/assassins377/yotavpn/core/internal/daemon.Version=0.1.33" -o bin/yotavpnd ./cmd/yotavpnd
       - uses: actions/upload-artifact@v4
         with:
           name: core-linux
@@ -121,9 +121,9 @@ jobs:
         working-directory: app
         run: flutter build apk --debug
       - name: Prepare Android release signing
-        id: android_signing
-        # Secrets are not passed to pull requests from forks. Those runs keep
-        # the explicit preview path (debug key) and still pass.
+        # PUBLISH_RELEASE is restricted to releases on main. Never expose
+        # signing inputs to a pull request or an ordinary test build.
+        if: env.PUBLISH_RELEASE == 'true'
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -131,19 +131,12 @@ jobs:
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          present=0
-          for value in "$KEYSTORE_BASE64" "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD"; do
-            if [ -n "$value" ]; then present=$((present + 1)); fi
+          for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Missing Android signing input $name. Release cancelled."
+              exit 1
+            fi
           done
-          if [ "$present" -eq 0 ]; then
-            echo "Android signing secrets are not available; release APKs use the explicit preview (debug) key."
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [ "$present" -ne 4 ]; then
-            echo "::error::Android signing secrets are only partly configured; refusing to fall back to the debug key."
-            exit 1
-          fi
           umask 077
           keystore="$RUNNER_TEMP/yotavpn-release.jks"
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
@@ -154,26 +147,13 @@ jobs:
             printf 'keyAlias=%s\n' "$KEY_ALIAS"
             printf 'keyPassword=%s\n' "$KEY_PASSWORD"
           } > app/android/key.properties
-          echo "configured=true" >> "$GITHUB_OUTPUT"
       - name: Build Android arm64 release APK with the release key
-        # key.properties makes Gradle use signingConfigs.release. YOTAVPN_PREVIEW
-        # is deliberately not set.
-        if: steps.android_signing.outputs.configured == 'true'
+        if: env.PUBLISH_RELEASE == 'true'
         working-directory: app
-        run: flutter build apk --release --target-platform=android-arm64 --split-per-abi
-      - name: Build Android arm64 preview APK
-        # No release keystore (for example a fork pull request). The debug key is
-        # allowed only because YOTAVPN_PREVIEW is set.
-        if: env.PUBLISH_RELEASE == 'true' && steps.android_signing.outputs.configured != 'true'
-        working-directory: app
-        env:
-          YOTAVPN_PREVIEW: "true"
         run: flutter build apk --release --target-platform=android-arm64 --split-per-abi
       - name: Check Android release APK
-        if: env.PUBLISH_RELEASE == 'true' || steps.android_signing.outputs.configured == 'true'
+        if: env.PUBLISH_RELEASE == 'true'
         working-directory: app
-        env:
-          SIGNED_WITH_RELEASE_KEY: ${{ steps.android_signing.outputs.configured }}
         run: |
           set -euo pipefail
           apk=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
@@ -181,42 +161,27 @@ jobs:
           certs="$("$signer" verify --print-certs "$apk")"
           printf '%s\n' "$certs"
           # Newer apksigner labels the line "V2 Signer:"/"V3 Signer:" instead of "Signer #1".
-          keytool -printcert -jarfile "$apk" | grep -E 'Owner:|SHA256:' || true
-          digest="$(printf '%s\n' "$certs" | sed -nE 's/^(Signer #1|V[0-9.]+ Signer): certificate SHA-256 digest: ([0-9a-fA-F]+)$/\2/p' | tr 'A-F' 'a-f' | sort -u)"
-          if [ "$(printf '%s\n' "$digest" | grep -c .)" -gt 1 ]; then
-            echo "::error::APK signers report different certificates."
+          digest="$(printf '%s\n' "$certs" | sed -nE 's/^(Signer #[0-9]+|V[0-9.]+ Signer): certificate SHA-256 digest: ([0-9a-fA-F]+)$/\2/p' | tr 'A-F' 'a-f' | sort -u)"
+          # sort -u above collapses repeated entries for the same certificate.
+          # An empty result or more than one distinct digest fails the check.
+          expected="69cd2ac4a7f47b6db188c0b2190f088fb990d2a2d7eb86253faa898546d95dee"
+          if [ "$digest" != "$expected" ]; then
+            echo "::error::Release APK is not signed with the YotaVPN release certificate."
             exit 1
           fi
-          if [ "$SIGNED_WITH_RELEASE_KEY" = 'true' ]; then
-            expected="69cd2ac4a7f47b6db188c0b2190f088fb990d2a2d7eb86253faa898546d95dee"
-            if [ "$digest" != "$expected" ]; then
-              echo "::error::Release APK is not signed with the YotaVPN release certificate."
-              exit 1
-            fi
-            if printf '%s\n' "$certs" | grep -Fq 'CN=Android Debug'; then
-              echo "::error::Release APK is signed with the Android debug key."
-              exit 1
-            fi
-            echo "Release APK is signed with the YotaVPN release certificate."
-          else
-            echo "Preview APK: no release keystore was configured for this run."
+          if printf '%s\n' "$certs" | grep -Fq 'CN=Android Debug'; then
+            echo "::error::Release APK is signed with the Android debug key."
+            exit 1
           fi
+          echo "Release APK is signed with the YotaVPN release certificate."
           unzip -Z1 "$apk" lib/arm64-v8a/libgojni.so
       - name: Remove Android signing files
-        if: always()
+        if: always() && env.PUBLISH_RELEASE == 'true'
         run: rm -f app/android/key.properties "$RUNNER_TEMP/yotavpn-release.jks"
       - uses: actions/upload-artifact@v4
         if: env.PUBLISH_RELEASE == 'true'
         with:
           name: yotavpn-android-release
-          path: app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        # Pull requests and ordinary pushes keep publishing the debug APK; this
-        # extra artifact lets the release-signed APK be inspected before a release.
-        if: env.PUBLISH_RELEASE != 'true' && steps.android_signing.outputs.configured == 'true'
-        with:
-          name: yotavpn-android-release-signed
           path: app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
           if-no-files-found: error
       - name: Kotlin unit tests (start/stop cancellation)
@@ -248,7 +213,7 @@ jobs:
         run: |
           mkdir -p ../app/native/windows
           CGO_ENABLED=1 go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w $GO_LINKNAME_FLAGS" -buildmode=c-shared -o ../app/native/windows/yotacore.dll ./cshared
-          CGO_ENABLED=0 go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w $GO_LINKNAME_FLAGS -X github.com/assassins377/yotavpn/core/internal/daemon.Version=0.1.32" -o ../app/native/windows/yotavpnd.exe ./cmd/yotavpnd
+          CGO_ENABLED=0 go build -trimpath -tags "$GO_TAGS" -ldflags "-s -w $GO_LINKNAME_FLAGS -X github.com/assassins377/yotavpn/core/internal/daemon.Version=0.1.33" -o ../app/native/windows/yotavpnd.exe ./cmd/yotavpnd
       - working-directory: app
         run: flutter build windows --release
       - name: Check the Windows daemon is packaged
