@@ -24,7 +24,7 @@ check:
 
 # Privileged desktop daemon. CGO stays off: the process links yotacore directly.
 daemon:
-	CGO_ENABLED=0 go build -trimpath -tags "$(TAGS)" -ldflags "$(LDFLAGS) -X github.com/assassins377/yotavpn/core/internal/daemon.Version=0.1.31" -o bin/yotavpnd ./cmd/yotavpnd
+	CGO_ENABLED=0 go build -trimpath -tags "$(TAGS)" -ldflags "$(LDFLAGS) -X github.com/assassins377/yotavpn/core/internal/daemon.Version=0.1.32" -o bin/yotavpnd ./cmd/yotavpnd
 
 # Desktop Linux: FFI library (needs gcc) and the standalone TUN process.
 linux:
