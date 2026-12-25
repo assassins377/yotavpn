@@ -180,8 +180,13 @@ jobs:
           signer="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
           certs="$("$signer" verify --print-certs "$apk")"
           printf '%s\n' "$certs"
-          keytool -printcert -jarfile "$apk" | grep -E 'Owner:|SHA256:'
-          digest="$(printf '%s\n' "$certs" | sed -nE 's/^Signer #1 certificate SHA-256 digest: ([0-9a-fA-F]+)$/\1/p' | tr 'A-F' 'a-f')"
+          # Newer apksigner labels the line "V2 Signer:"/"V3 Signer:" instead of "Signer #1".
+          keytool -printcert -jarfile "$apk" | grep -E 'Owner:|SHA256:' || true
+          digest="$(printf '%s\n' "$certs" | sed -nE 's/^(Signer #1|V[0-9.]+ Signer): certificate SHA-256 digest: ([0-9a-fA-F]+)$/\2/p' | tr 'A-F' 'a-f' | sort -u)"
+          if [ "$(printf '%s\n' "$digest" | grep -c .)" -gt 1 ]; then
+            echo "::error::APK signers report different certificates."
+            exit 1
+          fi
           if [ "$SIGNED_WITH_RELEASE_KEY" = 'true' ]; then
             expected="69cd2ac4a7f47b6db188c0b2190f088fb990d2a2d7eb86253faa898546d95dee"
             if [ "$digest" != "$expected" ]; then
