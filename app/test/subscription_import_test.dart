@@ -101,10 +101,63 @@ void main() {
     expect(plan.errors.single.preview, isNot(contains(secret)));
     expect(state.logs.map((line) => line.message).join('\n'), isNot(contains(secret)));
 
-    await state.applyPendingSubscription(subId(state));
+    await state.applyPendingSubscription(subId(state), plan);
     expect(state.pendingSubscription(subId(state)), isNull);
     expect(state.profiles.where((profile) => profile.subscriptionId != null), hasLength(99));
     expect(state.profiles.any((profile) => profile.name == 'Local'), isTrue);
+  });
+
+  test('confirming a partial import preserves newer changes in other sources', () async {
+    var text = first;
+    final store = ProfileStore(secrets: MemorySecretStore());
+    final state = await open(body: () => text, store: store);
+    final id = subId(state);
+    final local = state.profiles.firstWhere((p) => p.subscriptionId == null);
+    final original = state.profiles.firstWhere((p) => p.subscriptionId == id);
+    text = '$first\n$second\nwireguard://invalid';
+    final pending = await state.refreshSubscription(id);
+    expect(pending!.partial, isTrue);
+    await state.updateProfile(original.id, name: 'Renamed', favorite: true);
+    await state.deleteProfile(local.id);
+    await state.importText('hy2://test@later.example.org:443#Later');
+    final later = state.profiles.firstWhere((p) => p.name == 'Later');
+    await state.select(later.id);
+    await state.applyPendingSubscription(id, state.pendingSubscription(id)!);
+    final saved = await store.loadProfiles();
+    expect(saved.map((p) => p.name), unorderedEquals(['Renamed', 'Second', 'Later']));
+    expect(saved.singleWhere((p) => p.id == original.id).favorite, isTrue);
+    expect(state.selectedId, later.id);
+    expect(state.pendingSubscription(id), isNull);
+  });
+
+  test('confirming a partial import cannot roll back a second subscription', () async {
+    var text = first;
+    final state = await open(body: () => text);
+    final id = subId(state);
+    text = '$second\nwireguard://invalid';
+    await state.refreshSubscription(id);
+    text = first;
+    final other = await state.addSubscription('https://second.example.org/sub');
+    final latest = state.profiles.singleWhere((p) => p.subscriptionId == other);
+    await state.applyPendingSubscription(id, state.pendingSubscription(id)!);
+    expect(state.profiles.singleWhere((p) => p.subscriptionId == id).name, 'Second');
+    expect(state.profiles.where((p) => p.subscriptionId == other).map((p) => p.id), [latest.id]);
+  });
+
+  test('an old dialog cannot accept or discard a newer partial update', () async {
+    var text = first;
+    final state = await open(body: () => text);
+    final id = subId(state);
+    text = '$first\nwireguard://invalid';
+    final old = (await state.refreshSubscription(id))!;
+    text = '$second\nwireguard://invalid';
+    final current = await state.refreshSubscription(id);
+    expect(await state.applyPendingSubscription(id, old), isNull);
+    state.discardPendingSubscription(id, old);
+    expect(state.pendingSubscription(id), same(current));
+    expect(state.profiles.singleWhere((p) => p.subscriptionId == id).name, 'First');
+    await state.applyPendingSubscription(id, current!);
+    expect(state.profiles.singleWhere((p) => p.subscriptionId == id).name, 'Second');
   });
 
   test('an automatic refresh with rejected links keeps the previous list', () async {
@@ -179,6 +232,7 @@ void main() {
     const other = 'hy2://other-secret@first.example.com:443#Other';
     final state = await open(body: () => '$first\n$first\n$other');
     final plan = state.lastSubscriptionImport(subId(state))!;
+    expect(plan, isNot(isA<SubscriptionImport>()));
     expect(plan.added, 2);
     expect(plan.updated, 0);
     expect(plan.duplicates, 1);

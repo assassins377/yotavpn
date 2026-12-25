@@ -74,12 +74,19 @@ class SubscriptionsScreen extends StatelessWidget {
       final apply = await _confirmPartial(context, pending);
       if (!context.mounted) return;
       if (apply) {
-        await _run(context, () => state.applyPendingSubscription(id));
-        if (context.mounted && state.subscriptionErrors[id] == null) {
-          _showSummary(context, pending.summary);
-        }
+        await _run(context, () async {
+          final result = await state.applyPendingSubscription(id, pending);
+          if (!context.mounted) return;
+          if (result == null) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Подписка уже изменилась. Обновите список ещё раз.')),
+            );
+            return;
+          }
+          _showSummary(context, result.summary);
+        });
       } else {
-        state.discardPendingSubscription(id);
+        state.discardPendingSubscription(id, pending);
       }
       return;
     }

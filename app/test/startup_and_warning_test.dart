@@ -237,12 +237,13 @@ void main() {
       final secrets = MemorySecretStore()..failWrites = true;
       final state = _state(secrets);
       await state.load();
-      await state.importText(_a);
-      expect(state.storageWarning, contains('без шифрования'));
-      await state.importText(_b); // same warning: logged once
+      await expectLater(state.importText(_a), throwsA(isA<ProfileStorageException>()));
+      expect(state.storageWarning, contains('не сохранены'));
+      await expectLater(state.importText(_b), throwsA(isA<ProfileStorageException>()));
+      expect(state.profiles, isEmpty);
       expect(state.logs.where((l) => l.level == 'warn'), hasLength(1));
       secrets.failWrites = false;
-      await state.importText(_c);
+      await state.importText('$_a\n$_b\n$_c');
       expect(state.storageWarning, isNull);
       expect(state.profiles, hasLength(3));
     });
@@ -273,7 +274,7 @@ void main() {
       await state.load();
       await pumpScreen(tester, state);
       expect(find.byKey(const Key('storage-warning')), findsOneWidget);
-      expect(find.textContaining('без шифрования'), findsOneWidget);
+      expect(find.textContaining('не прочитаны'), findsOneWidget);
     });
 
     testWidgets('no banner with healthy storage', (tester) async {
@@ -301,7 +302,8 @@ void main() {
       expect(find.byKey(const Key('storage-warning')), findsNothing);
       await addManually(tester, _a);
       expect(find.byKey(const Key('storage-warning')), findsOneWidget);
-      expect(find.textContaining('Пароли сохранены без шифрования'), findsOneWidget);
+      expect(find.textContaining('Изменения не сохранены'), findsNWidgets(2));
+      expect(state.profiles, isEmpty);
       expect(find.text('Добавлено профилей: 1'), findsNothing);
     });
 

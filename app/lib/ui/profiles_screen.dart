@@ -56,22 +56,9 @@ class ProfilesScreen extends StatelessWidget {
     }
     if (!context.mounted) return;
     final warning = state.storageWarning;
-    final savedUnencrypted = state.saveWarning != null;
     if (r.errors.isEmpty) {
       messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            !savedUnencrypted
-                ? 'Добавлено профилей: ${r.profiles.length}'
-                : 'Добавлено профилей: ${r.profiles.length}. ⚠ Пароли сохранены без шифрования: защищённое хранилище недоступно',
-          ),
-          backgroundColor: !savedUnencrypted
-              ? null
-              : Theme.of(context).colorScheme.errorContainer,
-          duration: !savedUnencrypted
-              ? const Duration(seconds: 4)
-              : const Duration(seconds: 10),
-        ),
+        SnackBar(content: Text('Добавлено профилей: ${r.profiles.length}')),
       );
       return;
     }
@@ -742,7 +729,7 @@ class _StorageWarningBanner extends StatelessWidget {
             const SizedBox(width: 12),
             Expanded(
               child: Text(
-                'Защищённое хранилище недоступно: пароли профилей могут храниться без шифрования.\n$message',
+                message,
                 style: TextStyle(color: scheme.onErrorContainer),
               ),
             ),

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config/app_settings.dart';
@@ -45,7 +46,11 @@ class ProfileStore {
   final Set<String> _legacyPending = {};
   String _loadError = '';
 
-  /// Set by the last save when credentials had to stay unencrypted in prefs.
+  // Snapshot of the credentials read or committed in this session. Values
+  // reference the same immutable strings as the in-memory profiles.
+  final _secured = <String, Map<String, String>>{};
+
+  /// A failed secure write blocks the change. Never fall back to plaintext.
   String? saveWarning;
 
   /// Persists while profiles are in memory without their credentials (read
@@ -135,6 +140,7 @@ class ProfileStore {
     final prefs = await _loadPreferences();
     final raw = prefs.getString(_kProfiles);
     saveWarning = null;
+    _secured.clear();
     _unhydrated.clear();
     _legacyPending.clear();
     _loadError = '';
@@ -145,13 +151,14 @@ class ProfileStore {
     for (final json in list) {
       var p = Profile.fromJson(json);
       if (p.hasSecrets) {
-        legacy.add(p); // plaintext credentials from v0.1.6 or earlier
+        legacy.add(p); // Earlier versions also used plaintext on keyring failure.
       } else {
         try {
           final stored = await secrets.read(secretKey(p.id));
           if (stored != null && stored.isNotEmpty) {
             p = p.withSecrets(jsonDecode(stored) as Map<String, dynamic>);
           }
+          _secured[p.id] = p.secretsJson();
         } catch (e) {
           _unhydrated.add(p.id);
           _loadError = _brief(e);
@@ -177,40 +184,73 @@ class ProfileStore {
       return;
     }
     await _writePublic(all);
+    for (final p in legacy) {
+      _secured[p.id] = p.secretsJson();
+    }
   }
 
   Future<void> saveProfiles(List<Profile> profiles) async {
     final prefs = await _preferencesForWrite();
     final previousIds = _storedIds(prefs.getString(_kProfiles));
     final currentIds = profiles.map((p) => p.id).toSet();
-    String? nextSaveWarning;
-    final inline = <String>{}; // profiles whose credentials stay in prefs (storage broken)
-    final secured = <String>{};
-
-    // 1) credentials first
-    for (final p in profiles) {
-      try {
-        if (p.hasSecrets) {
-          await secrets.write(secretKey(p.id), jsonEncode(p.secretsJson()));
-          secured.add(p.id);
-        } else if (!_unhydrated.contains(p.id)) {
-          await secrets.delete(secretKey(p.id));
+    final changed = <String, Map<String, String>>{};
+    final undo = <String, String?>{};
+    try {
+      for (final p in profiles) {
+        if (!p.hasSecrets && _unhydrated.contains(p.id)) continue;
+        final before = _secured[p.id];
+        final after = p.secretsJson();
+        if (mapEquals(before, after)) continue;
+        final key = secretKey(p.id);
+        final old = before != null
+            ? (before.isEmpty ? null : jsonEncode(before))
+            : previousIds.contains(p.id) ? await secrets.read(key) : null;
+        // The platform may report a failure after committing the change.
+        undo[p.id] = old;
+        if (after.isNotEmpty) {
+          await secrets.write(key, jsonEncode(after));
+        } else if (old != null) {
+          await secrets.delete(key);
         }
-      } catch (e) {
-        if (p.hasSecrets) inline.add(p.id);
-        nextSaveWarning = 'Защищённое хранилище недоступно, пароли сохранены без шифрования: ${_brief(e)}';
+        changed[p.id] = after;
       }
+      await _writePublic(profiles, prefs);
+    } catch (error) {
+      // If the metadata or a later secret failed, undo earlier writes. An
+      // unavailable platform store can fail during reversal as well.
+      var restored = true;
+      for (final entry in undo.entries) {
+        final key = secretKey(entry.key);
+        try {
+          if (await secrets.read(key) == entry.value) continue;
+        } catch (_) {
+          // A read failure must not prevent attempting the rollback.
+        }
+        try {
+          if (entry.value == null) {
+            await secrets.delete(key);
+          } else {
+            await secrets.write(key, entry.value!);
+          }
+        } catch (_) {
+          _secured.remove(entry.key);
+          restored = false;
+        }
+      }
+      if (!restored) {
+        saveWarning = 'Не удалось восстановить все данные. Проверьте защищённое хранилище и заново откройте приложение.';
+        throw ProfileStorageException(saveWarning!);
+      }
+      if (error is ProfileStorageException) rethrow;
+      saveWarning = 'Изменения не сохранены. Разблокируйте защищённое хранилище и повторите попытку.';
+      throw ProfileStorageException(saveWarning!);
     }
-    // 2) then metadata (without credentials, except the degraded case above)
-    await _saveString(
-      prefs,
-      _kProfiles,
-      jsonEncode(profiles.map((p) => inline.contains(p.id) ? p.toJson() : p.toPublicJson()).toList()),
-    );
-    saveWarning = nextSaveWarning;
-    _unhydrated.removeAll(secured);
-    _legacyPending.removeAll(secured);
-    // 3) finally forget credentials of deleted profiles
+    saveWarning = null;
+    _secured.addAll(changed);
+    _secured.removeWhere((id, _) => !currentIds.contains(id));
+    _unhydrated.removeAll(changed.keys);
+    _legacyPending.removeAll(changed.keys);
+    // Deleted profiles are unreachable only after committing the catalogue.
     for (final id in previousIds.difference(currentIds)) {
       _unhydrated.remove(id);
       _legacyPending.remove(id);
@@ -222,8 +262,8 @@ class ProfileStore {
     }
   }
 
-  Future<void> _writePublic(List<Profile> profiles) async {
-    final prefs = await _preferencesForWrite();
+  Future<void> _writePublic(List<Profile> profiles, [SharedPreferences? preferences]) async {
+    final prefs = preferences ?? await _preferencesForWrite();
     await _saveString(prefs, _kProfiles, jsonEncode(profiles.map((p) => p.toPublicJson()).toList()));
   }
 

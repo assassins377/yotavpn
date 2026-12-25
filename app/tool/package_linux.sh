@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run from app/ after building the Linux x64 release bundle.
 set -euo pipefail
+# Package metadata and installed directories must be readable by other users.
+umask 022
 
 version="$(sed -nE 's/^version: ([0-9]+\.[0-9]+\.[0-9]+)\+[0-9]+$/\1/p' pubspec.yaml)"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
@@ -42,7 +44,7 @@ Architecture: amd64
 Section: net
 Priority: optional
 Maintainer: YotaVPN <assassins377@users.noreply.github.com>
-Depends: libc6 (>= 2.39), libgtk-3-0t64, libsecret-1-0, libstdc++6, liblzma5, libegl1, libgl1, libjsoncpp25, passwd, libcap2-bin
+Depends: libc6 (>= 2.39), libgtk-3-0t64, libsecret-1-0, libstdc++6, liblzma5, libegl1, libgl1, libgles2, libjsoncpp25, passwd, libcap2-bin
 Recommends: gnome-keyring
 Description: Cross-platform VPN client based on sing-box
 CONTROL

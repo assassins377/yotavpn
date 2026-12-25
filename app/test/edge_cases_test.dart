@@ -674,8 +674,8 @@ void main() {
       expect(store.loadWarning, isNotNull);
       expect(store.saveWarning, isNull);
       secrets.failWrites = true;
-      await store.saveProfiles([...loaded, (await _parse(linkC))]);
-      expect(store.warning, allOf(contains('не прочитаны'), contains('без шифрования')));
+      await expectLater(store.saveProfiles([...loaded, (await _parse(linkC))]), throwsA(isA<ProfileStorageException>()));
+      expect(store.warning, allOf(contains('не прочитаны'), contains('не сохранены')));
       secrets.failWrites = false;
       await store.saveProfiles([...loaded, (await _parse(linkC))]);
       expect(store.saveWarning, isNull);
@@ -697,19 +697,20 @@ void main() {
       expect(secrets.values, hasLength(3)); // A, B (untouched) + C
     });
 
-    test('both warnings are reported while both apply; a clean save clears only the save fallback', () async {
+    test('both warnings are reported while both apply; a clean save clears only the save error', () async {
       secrets.failReads = true;
       final state = newState(ProfileStore(secrets: secrets));
       await state.init();
       secrets.failReads = false;
       secrets.failWrites = true;
-      await state.importText(linkC);
-      expect(state.storageWarning, allOf(contains('не прочитаны'), contains('без шифрования')));
-      expect(state.saveWarning, contains('без шифрования'));
+      await expectLater(state.importText(linkC), throwsA(isA<ProfileStorageException>()));
+      expect(state.profiles, hasLength(2));
+      expect(state.storageWarning, allOf(contains('не прочитаны'), contains('не сохранены')));
+      expect(state.saveWarning, contains('не сохранены'));
       secrets.failWrites = false;
       await state.importText('hy2://pw-d@d.example.com:443#D');
       expect(state.saveWarning, isNull);
-      expect(state.storageWarning, allOf(contains('не прочитаны'), isNot(contains('без шифрования'))));
+      expect(state.storageWarning, allOf(contains('не прочитаны'), isNot(contains('не сохранены'))));
     });
 
     test('warning ends after a clean reload', () async {

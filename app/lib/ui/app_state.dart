@@ -547,9 +547,10 @@ class AppState extends ChangeNotifier {
       _subscriptions.setRefreshInterval(id, interval);
   Future<SubscriptionImport?> refreshSubscription(String id) => _subscriptions.refresh(id);
   SubscriptionImport? pendingSubscription(String id) => _subscriptions.pendingFor(id);
-  SubscriptionImport? lastSubscriptionImport(String id) => _subscriptions.lastImportFor(id);
-  Future<void> applyPendingSubscription(String id) => _subscriptions.applyPending(id);
-  void discardPendingSubscription(String id) => _subscriptions.discardPending(id);
+  SubscriptionCounts? lastSubscriptionImport(String id) => _subscriptions.lastImportFor(id);
+  Future<SubscriptionImport?> applyPendingSubscription(String id, SubscriptionImport preview) =>
+      _subscriptions.applyPending(id, preview);
+  void discardPendingSubscription(String id, SubscriptionImport preview) => _subscriptions.discardPending(id, preview);
   Future<void> deleteSubscription(String id) => _subscriptions.delete(id);
   Future<void> refreshDueSubscriptions() => _subscriptions.updateDue();
 

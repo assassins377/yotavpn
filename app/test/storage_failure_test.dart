@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:yotavpn/profiles/profile.dart';
 import 'package:yotavpn/profiles/profile_store.dart';
 import 'package:yotavpn/profiles/secret_store.dart';
 import 'package:yotavpn/ui/app_state.dart';
@@ -74,6 +75,19 @@ void main() {
     preferences.rejectedKey = null;
     await state.importText(linkC);
     expect(state.profiles.map((profile) => profile.name), ['A', 'B', 'C']);
+  });
+
+  test('metadata failure rolls back replaced and newly created credentials', () async {
+    await state.importText(linkA);
+    final original = state.profiles.single;
+    final changed = Profile.fromJson({...original.toJson(), 'password': 'new-password'});
+    final added = Profile.fromJson({...original.toJson(), 'id': 'new-id'});
+    final secrets = store.secrets as MemorySecretStore;
+    final before = Map.of(secrets.values);
+    preferences.rejectedKey = 'profiles.v1';
+    await expectLater(store.saveProfiles([changed, added]), throwsA(isA<ProfileStorageException>()));
+    expect(secrets.values, before);
+    expect((await store.loadProfiles()).single.password, original.password);
   });
 
   test('a rejected or thrown settings write preserves the saved values', () async {

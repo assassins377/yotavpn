@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../profiles/link_parser.dart';
 import '../profiles/profile.dart';
 import '../profiles/profile_store.dart';
 import '../profiles/subscription.dart';
@@ -31,9 +32,8 @@ class SubscriptionsController extends ChangeNotifier {
   bool subscriptionsLoadFailed = false;
   final updatingSubscriptions = <String>{};
   final subscriptionErrors = <String, String>{};
-  final pendingImports = <String, SubscriptionImport>{};
-  final pendingNotices = <String, SubscriptionNotice>{};
-  final lastImports = <String, SubscriptionImport>{};
+  final pendingImports = <String, ({SubscriptionImport preview, ParseResult links, SubscriptionNotice notice})>{};
+  final lastImports = <String, SubscriptionCounts>{};
   Timer? _timer;
 
   void useLoaded(List<ProfileSubscription> value) {
@@ -56,9 +56,9 @@ class SubscriptionsController extends ChangeNotifier {
     }
   }
 
-  SubscriptionImport? pendingFor(String id) => pendingImports[id];
+  SubscriptionImport? pendingFor(String id) => pendingImports[id]?.preview;
 
-  SubscriptionImport? lastImportFor(String id) => lastImports[id];
+  SubscriptionCounts? lastImportFor(String id) => lastImports[id];
 
   Future<String> add(String text) async {
     final uri = subscriptionUri(text);
@@ -114,7 +114,6 @@ class SubscriptionsController extends ChangeNotifier {
     }
     subscriptionErrors.remove(id);
     pendingImports.remove(id);
-    pendingNotices.remove(id);
     publish();
     try {
       requireLoaded();
@@ -126,8 +125,9 @@ class SubscriptionsController extends ChangeNotifier {
       return await gate.run(() async {
         if (isDisposed() || !subscriptions.any((item) => item.id == id)) return null;
         requireLoaded();
-        final plan = planSubscriptionImport(id, profiles.profiles, document.body);
-        lastImports[id] = plan;
+        final links = parseMany(document.body);
+        final plan = planParsedSubscription(id, profiles.profiles, links);
+        lastImports[id] = plan.counts;
         if (plan.partial && automatic) {
           subscriptionErrors[id] =
               'Автообновление не применено: неподдерживаемых ${plan.unsupported}, '
@@ -136,8 +136,7 @@ class SubscriptionsController extends ChangeNotifier {
           return plan;
         }
         if (plan.partial) {
-          pendingImports[id] = plan;
-          pendingNotices[id] = document.notice;
+          pendingImports[id] = (preview: plan, links: links, notice: document.notice);
           return plan;
         }
         await _apply(id, plan, document.notice);
@@ -163,18 +162,21 @@ class SubscriptionsController extends ChangeNotifier {
     }
   }
 
-  Future<void> applyPending(String id) => gate.run(() async {
+  Future<SubscriptionImport?> applyPending(String id, SubscriptionImport preview) => gate.run(() async {
     requireLoaded();
-    final plan = pendingImports[id];
-    final notice = pendingNotices[id] ?? const SubscriptionNotice();
-    if (plan == null || !subscriptions.any((item) => item.id == id)) return;
-    await _apply(id, plan, notice);
+    final pending = pendingImports[id];
+    if (pending == null || !identical(pending.preview, preview) || !subscriptions.any((item) => item.id == id)) {
+      return null;
+    }
+    final plan = planParsedSubscription(id, profiles.profiles, pending.links);
+    await _apply(id, plan, pending.notice);
+    lastImports[id] = plan.counts;
     pendingImports.remove(id);
-    pendingNotices.remove(id);
+    return plan;
   });
 
-  void discardPending(String id) {
-    pendingNotices.remove(id);
+  void discardPending(String id, SubscriptionImport preview) {
+    if (!identical(pendingFor(id), preview)) return;
     if (pendingImports.remove(id) == null) return;
     if (subscriptions.any((item) => item.id == id)) {
       subscriptionErrors[id] = 'Обновление не применено. Сохранён предыдущий список.';
@@ -228,7 +230,6 @@ class SubscriptionsController extends ChangeNotifier {
     await store.deleteSubscriptionUrl(id);
     subscriptionErrors.remove(id);
     pendingImports.remove(id);
-    pendingNotices.remove(id);
     lastImports.remove(id);
   });
 

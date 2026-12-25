@@ -112,7 +112,7 @@ CI, который в этом проходе не запускался:
 
 Зависимости пакетов, как они записаны в репозитории:
 
-- Deb (`app/tool/package_linux.sh`): `libc6 (>= 2.39)`, `libgtk-3-0t64`, `libsecret-1-0`, `libstdc++6`, `liblzma5`, `libegl1`, `libgl1`, `libjsoncpp25`, `passwd`, `libcap2-bin`; рекомендует `gnome-keyring`.
+- Deb (`app/tool/package_linux.sh`): `libc6 (>= 2.39)`, `libgtk-3-0t64`, `libsecret-1-0`, `libstdc++6`, `liblzma5`, `libegl1`, `libgl1`, `libgles2`, `libjsoncpp25`, `passwd`, `libcap2-bin`; рекомендует `gnome-keyring`.
 - Fedora (`yotavpn.spec`): `glibc >= 2.39`, `gtk3`, `libsecret`, `libstdc++`, `xz-libs`, `libglvnd-egl`, `libglvnd-gles`, `libglvnd-glx`, `gsettings-desktop-schemas`.
 - Arch (`PKGBUILD`): `glibc>=2.39`, `gtk3`, `libsecret`, `libgcc`, `libstdc++`, `xz`, `libglvnd`, `gsettings-desktop-schemas`, `shadow`, `libcap`.
 

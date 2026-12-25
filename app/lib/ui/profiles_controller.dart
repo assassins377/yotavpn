@@ -229,7 +229,13 @@ class ProfilesController extends ChangeNotifier {
     List<Profile> next, {
     required String? nextSelection,
   }) async {
-    await store.saveProfiles(next);
+    try {
+      await store.saveProfiles(next);
+    } on ProfileStorageException {
+      syncWarning();
+      publish();
+      rethrow;
+    }
     profiles = next;
     syncWarning();
     try {

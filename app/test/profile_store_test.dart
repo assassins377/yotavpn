@@ -27,6 +27,17 @@ void _expectNoSecretsInPrefs(String json) {
   }
 }
 
+class _TrackedSecrets extends MemorySecretStore {
+  int writes = 0;
+  int? failAfterWrite;
+
+  @override
+  Future<void> write(String key, String value) async {
+    await super.write(key, value);
+    if (++writes == failAfterWrite) throw StateError('late platform error');
+  }
+}
+
 void main() {
   late MemorySecretStore secrets;
   late ProfileStore store;
@@ -166,13 +177,74 @@ void main() {
       expect((await ProfileStore(secrets: secrets).loadProfiles()).single.password, 'new-secret-999');
     });
 
-    test('saving with broken secure storage keeps credentials in prefs instead of losing them', () async {
+    test('one favorite and a reorder of 4096 profiles require no keyring writes', () async {
+      final tracker = _TrackedSecrets();
+      final large = ProfileStore(secrets: tracker);
+      final template = _hy2().toJson();
+      final profiles = [
+        for (var i = 0; i < 4096; i++)
+          Profile.fromJson({...template, 'id': 'id-$i', 'server': 's$i.example.org'}),
+      ];
+      await large.saveProfiles(profiles);
+      expect(tracker.writes, profiles.length);
+      tracker.writes = 0;
+      profiles[0] = profiles.first.copyWith(favorite: true);
+      await large.saveProfiles(profiles);
+      await large.saveProfiles(profiles.reversed.toList());
+      expect(tracker.writes, 0);
+      expect((await large.loadProfiles()).last.favorite, isTrue);
+      _expectNoSecretsInPrefs(await _storedProfilesJson());
+    });
+
+    test('a platform error after writing the second password undoes both changes', () async {
+      final tracker = _TrackedSecrets();
+      final catalog = ProfileStore(secrets: tracker);
+      final first = _hy2();
+      await catalog.saveProfiles([first]);
+      final original = Map.of(tracker.values);
+      tracker.failAfterWrite = tracker.writes + 2;
+      final changed = Profile.fromJson({...first.toJson(), 'password': 'replacement'});
+      await expectLater(catalog.saveProfiles([changed, _trojan()]), throwsA(isA<ProfileStorageException>()));
+      expect(tracker.values, original);
+      expect((await catalog.loadProfiles()).single.password, first.password);
+      _expectNoSecretsInPrefs(await _storedProfilesJson());
+    });
+
+    test('a failed secure write does not create a plaintext catalogue', () async {
       secrets.failWrites = true;
-      await store.saveProfiles([_hy2()]);
-      expect(store.warning, isNotNull);
+      await expectLater(store.saveProfiles([_hy2()]), throwsA(isA<ProfileStorageException>()));
+      expect(store.warning, contains('не сохранены'));
+      expect((await SharedPreferences.getInstance()).getString('profiles.v1'), isNull);
+      expect(secrets.values, isEmpty);
+    });
+
+    test('favorites and renames do not rewrite unchanged credentials after load', () async {
+      await store.saveProfiles([_hy2(), _vless()]);
+      final loaded = await store.loadProfiles();
+      final original = Map.of(secrets.values);
+      secrets.failWrites = true;
+      await store.saveProfiles([loaded.last, loaded.first.copyWith(name: 'Local', favorite: true)]);
+      expect(store.warning, isNull);
+      expect(secrets.values, original);
+      _expectNoSecretsInPrefs(await _storedProfilesJson());
+      final restored = await ProfileStore(secrets: secrets).loadProfiles();
+      expect(restored.last.favorite, isTrue);
+      expect(restored.last.password, 'hy-pass-123');
+    });
+
+    test('an unavailable keyring leaves the saved password and metadata intact', () async {
+      final profile = _hy2();
+      await store.saveProfiles([profile]);
+      final original = await _storedProfilesJson();
+      final changed = Profile.fromJson({...profile.toJson(), 'name': 'New', 'password': 'replacement'});
+      secrets.failWrites = true;
+      await expectLater(store.saveProfiles([changed]), throwsA(isA<ProfileStorageException>()));
+      expect(await _storedProfilesJson(), original);
+      expect((await ProfileStore(secrets: secrets).loadProfiles()).single.password, profile.password);
       secrets.failWrites = false;
-      final loaded = await ProfileStore(secrets: secrets).loadProfiles();
-      expect(loaded.single.password, 'hy-pass-123'); // read from prefs, then migrated
+      await store.saveProfiles([changed]);
+      expect(store.warning, isNull);
+      expect((await store.loadProfiles()).single.password, 'replacement');
       _expectNoSecretsInPrefs(await _storedProfilesJson());
     });
   });

@@ -408,29 +408,24 @@ Future<SubscriptionDocument> _readSubscription(HttpClient client, Uri uri) async
 /// Upper bound for one subscription. A larger body is refused whole.
 const maxSubscriptionProfiles = 4096;
 
-/// Counts for one parse of a subscription body, plus the list that would be
-/// saved if the caller applies it. [profiles] is the full saved list, not only
-/// the rows from this source.
-class SubscriptionImport {
-  const SubscriptionImport({
-    required this.profiles,
+/// Keep only counters for a completed import. A plan includes credentials
+/// for the full catalogue, including other subscriptions.
+class SubscriptionCounts {
+  const SubscriptionCounts({
     required this.processed,
     required this.added,
     required this.updated,
     required this.unsupported,
     required this.damaged,
     required this.duplicates,
-    required this.errors,
   });
 
-  final List<Profile> profiles;
   final int processed;
   final int added;
   final int updated;
   final int unsupported;
   final int damaged;
   final int duplicates;
-  final List<LinkError> errors;
 
   /// A usable list that also contains rejected links.
   bool get partial => unsupported > 0 || damaged > 0;
@@ -438,6 +433,31 @@ class SubscriptionImport {
   String get summary =>
       'Обработано: $processed. Добавлено: $added. Обновлено: $updated. '
       'Неподдерживаемых: $unsupported. Повреждённых: $damaged. Дубликатов: $duplicates.';
+}
+
+class SubscriptionImport extends SubscriptionCounts {
+  const SubscriptionImport({
+    required this.profiles,
+    required super.processed,
+    required super.added,
+    required super.updated,
+    required super.unsupported,
+    required super.damaged,
+    required super.duplicates,
+    required this.errors,
+  });
+
+  final List<Profile> profiles;
+  final List<LinkError> errors;
+
+  SubscriptionCounts get counts => SubscriptionCounts(
+    processed: processed,
+    added: added,
+    updated: updated,
+    unsupported: unsupported,
+    damaged: damaged,
+    duplicates: duplicates,
+  );
 }
 
 /// A known scheme or transport the core does not implement, as opposed to a
@@ -460,8 +480,12 @@ String manualImportSummary(ParseResult result) {
 /// An empty result throws, so a blank or fully rejected body cannot wipe a
 /// working list. One bad link does not: the caller decides whether to apply
 /// [SubscriptionImport.profiles].
-SubscriptionImport planSubscriptionImport(String sourceId, List<Profile> profiles, String body) {
-  final parsed = parseMany(body);
+SubscriptionImport planSubscriptionImport(String sourceId, List<Profile> profiles, String body) =>
+    planParsedSubscription(sourceId, profiles, parseMany(body));
+
+/// A confirmation dialog can outlive other subscriptions' updates. Reuse
+/// only the parsed incoming links, never an old snapshot of the catalogue.
+SubscriptionImport planParsedSubscription(String sourceId, List<Profile> profiles, ParseResult parsed) {
   final unsupported = parsed.errors.where((error) => isUnsupportedLinkReason(error.reason)).length;
   if (parsed.profiles.isEmpty) {
     throw const SubscriptionException('Подписка пуста или не содержит поддерживаемых профилей.');
