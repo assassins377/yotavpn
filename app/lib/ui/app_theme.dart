@@ -7,6 +7,17 @@ import '../config/app_settings.dart';
 const themeSeed = Color(0xFF224DB9);
 const connectionAccent = Color(0xFF3466E3);
 
+/// Colour of the radio mark of the profile selected on the Profiles screen.
+/// Light: the blue accent. Dark: `primary` there is a pale grey-blue, close to
+/// the unselected grey, so a brighter blue keeps the selection obvious.
+Color selectedProfileColor(Brightness brightness) =>
+    brightness == Brightness.dark ? const Color(0xFF8AB4F8) : themeSeed;
+
+/// Colour of a favourited star on the Profiles screen: warm amber/gold,
+/// distinct from the blue accent and from the grey outline of other stars.
+Color favoriteStarColor(Brightness brightness) =>
+    brightness == Brightness.dark ? const Color(0xFFFFC107) : const Color(0xFFB26A00);
+
 ThemeMode themeModeOf(ThemePreference p) => switch (p) {
   ThemePreference.system => ThemeMode.system,
   ThemePreference.light => ThemeMode.light,

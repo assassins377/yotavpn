@@ -1,5 +1,5 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:phosphor_icons/phosphor_icons.dart' show PhosphorIconsRegular;
+import 'package:phosphor_icons/phosphor_icons.dart' show PhosphorIconsFill, PhosphorIconsRegular;
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:flutter/services.dart';
 
@@ -10,6 +10,7 @@ import '../profiles/profile_stats.dart';
 import '../profiles/profile_store.dart';
 import '../profiles/subscription.dart';
 import 'app_state.dart';
+import 'app_theme.dart';
 import 'qr_scan_screen.dart';
 import 'subscriptions_screen.dart';
 
@@ -585,6 +586,7 @@ class _ProfileBrowserState extends State<_ProfileBrowser> {
             )
           : Icon(
               profile.id == state.selected?.id ? PhosphorIconsRegular.radioButton : PhosphorIconsRegular.circle,
+              color: profile.id == state.selected?.id ? selectedProfileColor(Theme.of(context).brightness) : null,
             ),
       title: Text(profile.name),
       subtitle: Text(
@@ -617,8 +619,8 @@ class _ProfileBrowserState extends State<_ProfileBrowser> {
                     state.updateProfile(profile.id, favorite: !profile.favorite),
                   ),
                   icon: Icon(
-                    PhosphorIconsRegular.star,
-                    color: profile.favorite ? Theme.of(context).colorScheme.primary : null,
+                    profile.favorite ? PhosphorIconsFill.star : PhosphorIconsRegular.star,
+                    color: profile.favorite ? favoriteStarColor(Theme.of(context).brightness) : null,
                   ),
                 ),
                 PopupMenuButton<String>(
