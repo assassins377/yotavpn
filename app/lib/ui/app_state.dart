@@ -407,7 +407,7 @@ class AppState extends ChangeNotifier {
       ?_checkNote,
       ?_probe.limitation,
       if (isAndroid && _probe.running)
-        'На Android проверка на мгновение показывает уведомление VPN. Второй туннель не создаётся и трафик не перехватывается.',
+        'Проверка серверов не создаёт второй туннель и не меняет маршруты приложений.',
     ];
     return parts.isEmpty ? null : parts.join(' ');
   }
@@ -697,7 +697,8 @@ class AppState extends ChangeNotifier {
       _ruleSetsNeedReconnect = false;
       _signals.ping();
     }
-    final live = profiles.where((item) => item.id == profile.id).firstOrNull ?? profile;
+    final live = profiles.where((item) => item.id == profile.id).firstOrNull;
+    if (live == null || connectionStamp(live) != connectionStamp(profile)) return;
     _stats[live.id] = recordConnection(live, _stats[live.id], _clock());
     _showStats();
     unawaited(_persistStats());

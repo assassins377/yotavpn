@@ -158,6 +158,7 @@ class ConnectionController {
   CoreDiagnostics? diagnostics;
   int? get delayMs => _recovery.delayMs;
   ConnectionSnapshot? _active;
+  int? _awaitingRunning;
   ConnectionSnapshot? get active => _active;
   ConnectionSnapshot? get recovering => _recovery.snapshot;
   String? get failoverReason => _recovery.reason;
@@ -332,12 +333,14 @@ class ConnectionController {
     }
     if (next == CoreStatus.running) {
       _attachDiagnostics();
+      _confirmRunning();
       _recovery.watch();
     }
     _notify();
   }
 
   void _clearActive() {
+    _awaitingRunning = null;
     _recovery.clearProbe();
     _diagnosticsSecret = null;
     diagnostics = null;
@@ -609,8 +612,10 @@ class ConnectionController {
       if (_cancelled(generation) || _active != snapshot) return;
       await _remember();
       if (_cancelled(generation) || _active != snapshot) return;
-      _onConnected?.call(profile);
-      _search?.pause(_clock());
+      // Android acknowledges the service request before the TUN exists.
+      // Either the running event or the end of startup can arrive first.
+      _awaitingRunning = generation;
+      _confirmRunning();
     } catch (error) {
       _lastError = '$error';
       final blocked = error is VpnPermissionRequired || error is IncompatibleCore || _needsWindowsElevation;
@@ -628,20 +633,37 @@ class ConnectionController {
     }
   }
 
+  void _confirmRunning() {
+    final generation = _awaitingRunning;
+    final active = _active;
+    if (generation == null || _cancelled(generation) || active == null || _core.currentStatus != CoreStatus.running) {
+      return;
+    }
+    _awaitingRunning = null;
+    _onConnected?.call(active.profile);
+    _search?.pause(_clock());
+  }
+
   Profile? _profileForConnect(ConnectionConfiguration current) {
     if (current.settings.smartMode == SmartConnectMode.manual) return current.selected;
     return _chain?.firstOrNull;
   }
 
+  bool get _sessionBusy =>
+      _active != null || recovering != null || isActive ||
+      (_core.currentStatus != CoreStatus.stopped && _core.currentStatus != CoreStatus.error);
+
   /// One batch through the real profile. A busy tunnel measures only its own tag.
   Future<List<ProbeSample>> measureBatch(List<Profile> profiles, bool Function() cancelled) async {
     if (profiles.isEmpty || _closed) return const [];
-    if (!_held && (_active != null || recovering != null || isActive)) {
+    if (!_held && _sessionBusy) {
       return _measureActive(profiles, cancelled);
     }
     final sink = <ProbeSample>[];
     await _serialize(() async {
-      sink.addAll(await _measureIdle(profiles, cancelled));
+      // A connect already in the queue may have claimed the core.
+      if (_closed || cancelled()) return;
+      sink.addAll(await (_sessionBusy ? _measureActive(profiles, cancelled) : _measureIdle(profiles, cancelled)));
     });
     return sink;
   }
@@ -653,8 +675,10 @@ class ConnectionController {
       if (cancelled()) return samples;
       final started = DateTime.now();
       final stamp = connectionStamp(profile);
-      if (active != null && profile.id == active.id && diagnostics != null) {
-        samples.add(await _sampleTag(profile, 'proxy', started, stamp, cancelled));
+      if (active != null && profile.id == active.id && connectionStamp(active) == stamp && diagnostics != null) {
+        final session = diagnostics;
+        final sample = await _sampleTag(profile, 'proxy', started, stamp, cancelled);
+        if (identical(diagnostics, session) && !cancelled()) samples.add(sample);
       } else {
         samples.add(
           ProbeSample(id: profile.id, outcome: ProfileCheckState.blocked, startedAt: started, stamp: stamp),
@@ -668,7 +692,8 @@ class ConnectionController {
     final started = DateTime.now();
     if (cancelled()) return const [];
     _internet = await _hasInternet();
-    if (cancelled()) return const [];
+    if (cancelled() || _closed) return const [];
+    if (_sessionBusy) return _measureActive(profiles, cancelled);
     if (!_internet) {
       return [
         for (final profile in profiles)
@@ -701,15 +726,16 @@ class ConnectionController {
     _notify();
     var startedCore = false;
     try {
-      await _core.start(_withDiagnostics(jsonEncode(plan.config)));
+      final port = await _core.startProbe(_withDiagnostics(jsonEncode(plan.config)));
       startedCore = true;
       if (cancelled()) return samples;
-      _attachDiagnostics();
-      final session = diagnostics;
-      if (session == null) {
+      final secret = _diagnosticsSecret;
+      if (port == null || secret == null) {
+        if (isAndroid) throw const ProbeUnavailable();
         samples.addAll(_unavailable(profiles, plan.tagById.keys, started));
         return samples;
       }
+      diagnostics = CoreDiagnostics(port: port, secret: secret);
       final measured = await Future.wait([
         for (final entry in plan.tagById.entries)
           _sampleTag(
@@ -722,13 +748,16 @@ class ConnectionController {
       ]);
       if (!cancelled()) samples.addAll(measured);
       return samples;
+    } on ProbeUnavailable {
+      rethrow;
     } catch (_) {
+      if (isAndroid && !startedCore) throw const ProbeUnavailable();
       if (!cancelled()) samples.addAll(_unavailable(profiles, plan.tagById.keys, started));
       return samples;
     } finally {
-      if (startedCore && _core.currentStatus != CoreStatus.stopped) {
+      if (startedCore) {
         try {
-          await _core.stop();
+          await _core.stopProbe();
         } catch (error) {
           _onLog(CoreLogLine('warn', 'Не удалось остановить проверку: $error'));
         }

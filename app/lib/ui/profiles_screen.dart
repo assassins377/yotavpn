@@ -515,6 +515,7 @@ class _ProfileBrowserState extends State<_ProfileBrowser> {
                     Text('Проверка ${state.checksDone} из ${state.checksTotal}', key: const Key('check-progress')),
                     TextButton(onPressed: state.cancelChecks, child: const Text('Отменить проверку')),
                   ],
+                  if (state.checkLimitation case final limitation?) Text(limitation),
                 ],
               ),
             ],
