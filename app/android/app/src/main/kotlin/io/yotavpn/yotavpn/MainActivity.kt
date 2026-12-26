@@ -46,6 +46,29 @@ class MainActivity : FlutterActivity() {
         }
         MethodChannel(messenger, "io.yotavpn/core").setMethodCallHandler { call, result ->
             when (call.method) {
+                "startProbe" -> {
+                    val config = call.argument<String>("config")
+                    val id = call.argument<String>("id")
+                    if (config == null || id.isNullOrBlank()) {
+                        result.error("ARG", "Missing probe parameters", null)
+                    } else {
+                        YotaVpnService.startProbe(applicationContext, id, config) { port ->
+                            if (port == null) result.error("PROBE", "Profile check unavailable", null)
+                            else result.success(port)
+                        }
+                    }
+                }
+                "stopProbe" -> {
+                    val id = call.argument<String>("id")
+                    if (id.isNullOrBlank()) {
+                        result.error("ARG", "Missing probe id", null)
+                    } else {
+                        YotaVpnService.stopProbe(id) { stopped ->
+                            if (stopped) result.success(null)
+                            else result.error("PROBE", "Cannot stop profile check", null)
+                        }
+                    }
+                }
                 "prepare" -> prepare(result)
                 "start" -> {
                     val config = call.argument<String>("config")

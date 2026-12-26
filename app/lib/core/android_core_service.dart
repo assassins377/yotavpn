@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
+import 'core_diagnostics.dart';
 import 'core_service.dart';
 
 /// Talks to YotaVpnService (Kotlin) via MethodChannel/EventChannel.
@@ -19,6 +20,37 @@ class AndroidCoreService extends CoreServiceBase {
   static const _events = EventChannel('io.yotavpn/core/events');
   StreamSubscription<dynamic>? _sub;
   int? _diagnosticsPort;
+  String? _probeId;
+
+  @override
+  Future<int> startProbe(String configJson) async {
+    if (_probeId != null) throw const ProbeUnavailable();
+    final id = CoreDiagnostics.createSecret();
+    _probeId = id;
+    try {
+      final port = await _method
+          .invokeMethod<int>('startProbe', {'id': id, 'config': configJson})
+          .timeout(const Duration(seconds: 15));
+      if (port == null || port < 1 || port > 65535) throw const ProbeUnavailable();
+      return port;
+    } catch (_) {
+      // Even if startup timed out, queue a token-scoped stop behind it.
+      try {
+        await stopProbe();
+      } catch (_) {
+        addLog('warn', 'Не удалось подтвердить остановку проверки.');
+      }
+      throw const ProbeUnavailable();
+    }
+  }
+
+  @override
+  Future<void> stopProbe() async {
+    final id = _probeId;
+    if (id == null) return;
+    _probeId = null;
+    await _method.invokeMethod<void>('stopProbe', {'id': id}).timeout(const Duration(seconds: 5));
+  }
 
   @override
   int? get diagnosticsPort => currentStatus == CoreStatus.running ? _diagnosticsPort : null;

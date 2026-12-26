@@ -1,5 +1,6 @@
 import '../profiles/profile.dart';
 import '../profiles/profile_stats.dart';
+import 'core_service.dart';
 
 /// Shown when another profile cannot be measured without replacing the tunnel.
 const probeTunnelLimitation =
@@ -102,6 +103,11 @@ class ProfileProbe {
         List<ProbeSample> samples;
         try {
           samples = await measure(batch, () => ticket != _ticket);
+        } on ProbeUnavailable {
+          if (ticket == _ticket) {
+            limitation = 'Не удалось запустить локальную проверку. Статистика непроверенных серверов сохранена.';
+          }
+          return;
         } catch (_) {
           if (ticket != _ticket) return;
           samples = [

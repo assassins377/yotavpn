@@ -11,7 +11,7 @@ import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import org.json.JSONObject
-import java.util.concurrent.ExecutorService
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.Executors
 
 class YotaVpnService : VpnService(), CorePlatform {
@@ -22,11 +22,24 @@ class YotaVpnService : VpnService(), CorePlatform {
 
         /** Process-wide: a stop (or newer start) invalidates any start in flight. */
         private val guard = StartGuard()
-        private val worker: ExecutorService = Executors.newSingleThreadExecutor { r ->
+        private val worker = Executors.newSingleThreadScheduledExecutor { r ->
             Thread(r, "yota-core").apply { isDaemon = true }
         }
         private const val CHANNEL_ID = "vpn"
         private const val NOTIFICATION_ID = 1
+
+        fun startProbe(context: Context, id: String, config: String, done: (Int?) -> Unit) {
+            worker.execute {
+                val port = runCatching { ProfileProbe.start(context, id, config) }.getOrNull()
+                // Also release the probe if its Flutter engine disappears.
+                if (port != null) worker.schedule(Runnable { ProfileProbe.stop(id) }, 60, TimeUnit.SECONDS)
+                done(port)
+            }
+        }
+
+        fun stopProbe(id: String, done: (Boolean) -> Unit) {
+            worker.execute { done(runCatching { ProfileProbe.stop(id) }.isSuccess) }
+        }
 
         fun start(context: Context, config: String) {
             val i = Intent(context, YotaVpnService::class.java).setAction(ACTION_START).putExtra(EXTRA_CONFIG, config)
@@ -62,7 +75,10 @@ class YotaVpnService : VpnService(), CorePlatform {
 
         override fun hasTun(): Boolean = tun != null
 
-        override fun stopCore() = core.stop()
+        override fun stopCore() {
+            // A late onDestroy from a previously stopped VPN must not kill a probe.
+            if (!ProfileProbe.running) core.stop()
+        }
         override fun closeTun() = this@YotaVpnService.closeTun()
         override fun closeMonitor() {
             if (monitorDelegate.isInitialized()) monitor.close()
@@ -86,6 +102,8 @@ class YotaVpnService : VpnService(), CorePlatform {
                 // while Core.start is blocked is queued behind it, and the cancelled
                 // start cleans up after itself as soon as it returns.
                 worker.execute {
+                    if (!guard.isCurrent(gen)) return@execute
+                    ProfileProbe.stop()
                     startGen = gen
                     val outcome = lifecycle.runStart(gen, config)
                     if (outcome == CoreLifecycle.Outcome.FAILED) {

@@ -99,8 +99,9 @@ ProfileCheckState effectiveCheckState(Profile profile, ProfileStat? stat, DateTi
       stat?.state ??
       (profile.delayMs != null && profile.checkedAt != null ? ProfileCheckState.available : ProfileCheckState.unchecked);
   if (state == ProfileCheckState.stale) return ProfileCheckState.stale;
-  final checked = stat?.checkedAt ?? profile.checkedAt;
-  if (state == ProfileCheckState.available && checked != null) {
+  final checked = stat?.checkedAt ?? profile.checkedAt ?? stat?.connectedAt ?? profile.connectedAt;
+  if (state == ProfileCheckState.available) {
+    if (checked == null) return ProfileCheckState.stale;
     final age = now.difference(checked);
     // A timestamp in the future means the device clock moved. Do not treat it as fresh.
     if (age.isNegative || age > checkFreshness) return ProfileCheckState.stale;
