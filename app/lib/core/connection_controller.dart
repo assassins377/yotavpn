@@ -328,6 +328,7 @@ class ConnectionController {
           _recovery.coreStopped();
         }
       }
+      _restoreProxyIfOffline();
     }
     if (next == CoreStatus.running) {
       _attachDiagnostics();
@@ -344,8 +345,26 @@ class ConnectionController {
   }
 
   void autoReconnectChanged(bool enabled) {
-    if (!enabled) _recovery.reset();
+    if (!enabled) {
+      _recovery.reset();
+      _restoreProxyIfOffline();
+    }
     _recovery.watch();
+  }
+
+  // A scheduled retry already restores via _stop. If none will run, don't
+  // leave desktop applications pointing at a dead loopback listener.
+  void _restoreProxyIfOffline() {
+    if (_closed || !_proxy.applied || _requestedConnected == false || recovering != null) return;
+    if (_core.currentStatus != CoreStatus.error && _core.currentStatus != CoreStatus.stopped) return;
+    unawaited(_serialize(() async {
+      if (_active != null || isActive || recovering != null || !_proxy.applied) return;
+      try {
+        await _proxy.restore();
+      } catch (error) {
+        _onLog(CoreLogLine('error', 'Не удалось восстановить системный прокси после остановки ядра: $error'));
+      }
+    }));
   }
 
   Future<void> networkChanged() => _recovery.networkChanged();
@@ -388,6 +407,14 @@ class ConnectionController {
     await profilesReady;
     if (_closed || _active != null) return;
     final stored = await _session?.load();
+    if (_closed || _active != null) return;
+    // The daemon may have stopped while profiles or session data were loading.
+    final actual = _core.currentStatus;
+    if (actual != CoreStatus.running && actual != CoreStatus.starting) {
+      if (actual == CoreStatus.stopped) await _session?.clear();
+      await recoverStaleProxy();
+      return;
+    }
     final current = _readConfiguration();
     final settings = (stored?.settings ?? current.settings).normalizedFor(android: isAndroid);
     final profile = stored == null
@@ -403,9 +430,11 @@ class ConnectionController {
     }
     try {
       await _proxy.apply(settings);
+      _restoreProxyIfOffline();
     } catch (error) {
       _onLog(CoreLogLine('error', 'Не удалось снова включить системный прокси для работающего туннеля: $error'));
     }
+    if (_closed || !isActive) return;
     await _remember();
     _onLog(CoreLogLine('info', 'Служба уже держит туннель. Окно показывает это подключение.'));
     _notify();
@@ -787,6 +816,8 @@ class ConnectionController {
   Future<void> _applyProxy(AppSettings settings) async {
     try {
       await _proxy.apply(settings);
+      // The core can disappear while the OS is still applying the proxy.
+      _restoreProxyIfOffline();
     } catch (_) {
       try {
         await _core.stop();

@@ -84,20 +84,24 @@ class ProxySnapshotStorage {
   }
 
   /// The stored snapshot for [kind]; null when absent, written by another
-  /// implementation (left untouched) or corrupt (cleared).
+  /// implementation (left untouched) or invalid JSON (cleared). Retain
+  /// identifiable snapshots with missing values for recovery.
   static Future<StoredProxySnapshot?> load(String kind) async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_keyFor(kind));
     if (raw == null) return null;
+    final Object? decoded;
     try {
-      final m = jsonDecode(raw) as Map<String, dynamic>;
-      if (m['kind'] != kind) return null;
-      final owner = m['pid'];
-      return StoredProxySnapshot((m['values'] as Map).cast<String, dynamic>(), owner is int ? owner : null);
-    } catch (_) {
+      decoded = jsonDecode(raw);
+    } on FormatException {
       await prefs.remove(_keyFor(kind));
       return null;
     }
+    if (decoded is! Map<String, dynamic> || decoded['kind'] != kind) return null;
+    final values = decoded['values'];
+    if (values is! Map<String, dynamic>) throw StateError('Резервная копия настроек прокси повреждена.');
+    final owner = decoded['pid'];
+    return StoredProxySnapshot(values, owner is int ? owner : null);
   }
 
   static Future<void> clear([String kind = '']) async {
@@ -251,11 +255,28 @@ class WindowsSystemProxy implements SystemProxy {
 
   Future<RegValue> _query(String name) async {
     final r = await _run('reg', ['query', _key, '/v', name]);
-    if (r.exitCode != 0) return const RegValue.absent();
+    if (r.exitCode != 0) {
+      // reg.exe returns 1 for both a missing value and access denied. Only a
+      // successful listing of the parent can confirm absence across locales.
+      if (r.exitCode == 1) {
+        final listing = await _run('reg', ['query', _key]);
+        final lines = const LineSplitter().convert(listing.stdout.trim());
+        final header = _key.replaceFirst('HKCU', 'HKEY_CURRENT_USER');
+        final entry = RegExp('^\\s*${RegExp.escape(name)}(?:\\s|\$)', caseSensitive: false);
+        if (listing.exitCode == 0 &&
+            listing.stderr.trim().isEmpty &&
+            lines.isNotEmpty &&
+            lines.first.toLowerCase() == header.toLowerCase() &&
+            !lines.any(entry.hasMatch)) {
+          return const RegValue.absent();
+        }
+      }
+      throw StateError('Не удалось проверить наличие параметра $name в реестре Windows.');
+    }
     // "    ProxyEnable    REG_DWORD    0x1"
     final re = RegExp('^\\s*${RegExp.escape(name)}\\s+(REG_\\w+)\\s*(.*)\$', caseSensitive: false, multiLine: true);
     final m = re.firstMatch(r.stdout.replaceAll('\r\n', '\n'));
-    if (m == null) return const RegValue.absent();
+    if (m == null) throw StateError('Не удалось прочитать параметр $name в реестре Windows.');
     return RegValue(m[1]!.toUpperCase(), m[2]!.trim());
   }
 
@@ -419,7 +440,9 @@ class GnomeSystemProxy implements SystemProxy {
     if (r.exitCode != 0) throw ProcessException('gsettings', ['get', schema, key], r.stderr, r.exitCode);
     // Output is a GVariant literal ("'manual'", "uint32 8080", "[...]"),
     // which gsettings set accepts back unchanged.
-    return r.stdout.trim();
+    final value = r.stdout.trim();
+    if (value.isEmpty) throw StateError('GNOME не вернул значение параметра $schema.$key.');
+    return value;
   }
 
   @override
@@ -455,8 +478,7 @@ class GnomeSystemProxy implements SystemProxy {
     if (snap == null) return;
     Object? firstError;
     for (final k in _keys) {
-      final v = snap[k];
-      if (v == null || v.isEmpty) continue;
+      final v = snap[k]!;
       try {
         final r = await _run('gsettings', ['set', k.$1, k.$2, v]);
         if (r.exitCode != 0) firstError ??= ProcessException('gsettings', ['set', k.$1, k.$2], r.stderr, r.exitCode);
@@ -475,14 +497,15 @@ class GnomeSystemProxy implements SystemProxy {
     if (_snapshot != null) return false; // our own live snapshot
     final stored = await loadStaleSnapshot('gnome', ownPid: _ownPid, isAlive: _isPidAlive);
     if (stored == null) return false;
-    if (stored.values.isEmpty) throw StateError('Резервная копия настроек прокси повреждена.');
+    // Validate every required GVariant before changing even one system key.
+    // An empty string is printed as two quotes by gsettings, never a blank.
     final snap = <(String, String), String>{};
-    for (final e in stored.values.entries) {
-      final i = e.key.indexOf('|');
-      if (i <= 0 || e.value is! String) {
+    for (final k in _keys) {
+      final value = stored.values['${k.$1}|${k.$2}'];
+      if (value is! String || value.trim().isEmpty) {
         throw StateError('Резервная копия настроек прокси повреждена.');
       }
-      snap[(e.key.substring(0, i), e.key.substring(i + 1))] = e.value as String;
+      snap[k] = value;
     }
     _snapshot = snap;
     await _restore();
