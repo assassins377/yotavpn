@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../platform/app_http_client.dart';
 import 'link_parser.dart';
 import 'profile.dart';
 
@@ -345,7 +346,7 @@ const maxSubscriptionRedirects = 3;
 const maxSubscriptionBytes = 2 * 1024 * 1024;
 
 Future<SubscriptionDocument> downloadSubscription(Uri uri) async {
-  final client = HttpClient()..connectionTimeout = subscriptionConnectTimeout;
+  final client = createAppHttpClient()..connectionTimeout = subscriptionConnectTimeout;
   try {
     return await _readSubscription(client, subscriptionUri(uri.toString())).timeout(subscriptionTotalTimeout);
   } on SubscriptionException {

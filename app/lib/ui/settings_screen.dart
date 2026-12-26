@@ -4,6 +4,7 @@ import 'package:phosphor_icons/phosphor_icons.dart' show PhosphorIconsRegular;
 
 import '../config/app_settings.dart';
 import '../config/config_generator.dart';
+import '../config/route_build.dart';
 import '../config/route_rule.dart';
 import 'route_editor.dart';
 import '../platform/system_proxy.dart';
@@ -185,8 +186,10 @@ class SettingsScreen extends StatelessWidget {
       final directByDefault = s.routeMode == RouteMode.selected ||
           (s.routeMode == RouteMode.custom && s.customDefault == RouteAction.direct);
       final blockedByDefault = s.routeMode == RouteMode.custom && s.customDefault == RouteAction.block;
-      final dnsPolicy = directByDefault
+      final dnsPolicy = directByDefault && dnsFinalUsesLocalResolver(s)
           ? 'По умолчанию используется DNS устройства.'
+          : directByDefault
+          ? 'Есть правила «Через VPN», поэтому по умолчанию запросы идут через VPN.'
           : blockedByDefault
           ? 'Запросы без подходящего правила блокируются.'
           : 'По умолчанию запросы идут через VPN.';
@@ -518,6 +521,19 @@ class SettingsScreen extends StatelessWidget {
             onChanged: busy
                 ? null
                 : (v) => _save(context, (c) => c.copyWith(blockQuic: v)),
+          ),
+          SwitchListTile(
+            key: const Key('block-encrypted-dns-switch'),
+            title: const Text('Блокировать шифрованный DNS'),
+            subtitle: const Text(
+              'Внутри VPN блокирует порт 853 и часть DNS-серверов на порту 443. '
+              'Другие серверы могут остаться доступны. Если на устройстве обязателен частный DNS, '
+              'сайты могут перестать открываться. После изменения переподключитесь.',
+            ),
+            value: s.blockEncryptedDns,
+            onChanged: busy
+                ? null
+                : (v) => _save(context, (c) => c.copyWith(blockEncryptedDns: v)),
           ),
           const ListTile(
             title: Text('Скорость Hysteria2, Мбит/с'),

@@ -64,6 +64,9 @@ Future<CoreService> selectWindowsCore(
     bundled = openBundled();
     final version = await bundled.version();
     final fork = RegExp(r'^1\.14\.9-yotavpn\.(\d+)$').firstMatch(version);
+    // The Windows service may have started while the DLL was loading.
+    // Recheck a missing pipe before committing to a second, in-process core.
+    if (daemon.missingPipe) await daemon.observe();
     if (daemon.canUseBundled && fork != null && (int.tryParse(fork[1]!) ?? 0) >= 2) {
       await daemon.dispose();
       return bundled;

@@ -14,11 +14,19 @@ class GuardTest(unittest.TestCase):
     def test_exact_exceptions(self):
         batch = rules("192.0.2.1", 443, 7)
         self.assertIn("policy drop", batch)
-        self.assertIn("meta oif 7 accept", batch)
+        self.assertIn('meta oif 7 meta oifname "yotavpn0" accept', batch)
+        self.assertNotIn("meta oif 7 accept", batch)
         for proto in ["tcp", "udp"]:
             self.assertIn("ip daddr 192.0.2.1 " + proto + " dport 443 accept", batch)
         self.assertNotIn("established", batch)
         self.assertNotIn("flush", batch)
+
+    def test_refuses_unrelated_tun_with_same_address(self):
+        other = b'[{"ifname":"tun0","ifindex":7,"addr_info":[{"local":"172.19.0.1","prefixlen":30}]}]'
+        with patch.dict(main.__globals__, tool=lambda _: "/usr/sbin/ip"), \
+             patch("subprocess.check_output", return_value=other):
+            with self.assertRaisesRegex(ValueError, "yotavpn0"):
+                guard["tunnel"]()
 
     def test_rejects_bad_inputs(self):
         for addr in ["127.0.0.1", "host", "::1", "0.0.0.0", "224.1.1.1", "192.0.2.1; drop"]:

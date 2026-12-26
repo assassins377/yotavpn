@@ -207,6 +207,25 @@ class _ConnectionControls extends StatelessWidget {
             ),
           ),
         ],
+        if (running && state.linuxDnsWarning != null) ...[
+          const SizedBox(height: 10),
+          DecoratedBox(
+            key: const Key('linux-dns-warning'),
+            decoration: BoxDecoration(
+              color: scheme.tertiaryContainer,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Text(
+                '⚠ ${state.linuxDnsWarning}',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onTertiaryContainer,
+                ),
+              ),
+            ),
+          ),
+        ],
         if (state.lastError case final error?) ...[
           const SizedBox(height: 10),
           DecoratedBox(

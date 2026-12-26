@@ -55,6 +55,7 @@ class AppSettings {
     this.theme = ThemePreference.system,
     this.enableIpv6 = false,
     this.blockQuic = false,
+    this.blockEncryptedDns = false,
     this.autoReconnect = true,
     this.hy2UpMbps = 0,
     this.hy2DownMbps = 0,
@@ -79,6 +80,11 @@ class AppSettings {
   /// Reject QUIC (UDP/443) so browsers and YouTube fall back to TCP, which is
   /// often faster on top of Hysteria2 / cellular networks.
   final bool blockQuic;
+
+  /// Reject DNS-over-TLS (port 853) and DNS-over-HTTPS to well-known public
+  /// resolvers (port 443), so applications fall back to plain DNS that the
+  /// core hijacks. Off by default.
+  final bool blockEncryptedDns;
 
   /// Restore an established connection while the app is running.
   final bool autoReconnect;
@@ -157,6 +163,7 @@ class AppSettings {
       proxyPort == o.proxyPort &&
       enableIpv6 == o.enableIpv6 &&
       blockQuic == o.blockQuic &&
+      blockEncryptedDns == o.blockEncryptedDns &&
       hy2UpMbps == o.hy2UpMbps &&
       hy2DownMbps == o.hy2DownMbps &&
       (mode != ConnectionMode.tun ||
@@ -186,6 +193,7 @@ class AppSettings {
     ThemePreference? theme,
     bool? enableIpv6,
     bool? blockQuic,
+    bool? blockEncryptedDns,
     bool? autoReconnect,
     int? hy2UpMbps,
     int? hy2DownMbps,
@@ -205,6 +213,7 @@ class AppSettings {
   }) => AppSettings(
     enableIpv6: enableIpv6 ?? this.enableIpv6,
     blockQuic: blockQuic ?? this.blockQuic,
+    blockEncryptedDns: blockEncryptedDns ?? this.blockEncryptedDns,
     autoReconnect: autoReconnect ?? this.autoReconnect,
     hy2UpMbps: hy2UpMbps ?? this.hy2UpMbps,
     hy2DownMbps: hy2DownMbps ?? this.hy2DownMbps,
@@ -241,6 +250,7 @@ class AppSettings {
     'theme': theme.name,
     'enableIpv6': enableIpv6,
     'blockQuic': blockQuic,
+    if (blockEncryptedDns) 'blockEncryptedDns': true,
     'autoReconnect': autoReconnect,
     'hy2UpMbps': hy2UpMbps,
     'hy2DownMbps': hy2DownMbps,
@@ -271,6 +281,7 @@ class AppSettings {
         ThemePreference.system,
     enableIpv6: j['enableIpv6'] as bool? ?? false,
     blockQuic: j['blockQuic'] as bool? ?? false,
+    blockEncryptedDns: j['blockEncryptedDns'] == true,
     autoReconnect: j['autoReconnect'] as bool? ?? true,
     hy2UpMbps: _nonNegative(j['hy2UpMbps']),
     hy2DownMbps: _nonNegative(j['hy2DownMbps']),

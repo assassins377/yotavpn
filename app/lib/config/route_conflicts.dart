@@ -114,6 +114,10 @@ List<RouteConflict> _shadow(
   if (rule.condition == RouteCondition.portRange && rule.values.any((value) => _portCovers(value, 53))) {
     notes.add(RouteConflict(ruleId: rule.id, message: 'Правило «${rule.name}» не управляет портом 53: DNS перехватывается раньше, чтобы запросы не ушли мимо профиля.'));
   }
+  if (settings.blockEncryptedDns && rule.condition == RouteCondition.portRange &&
+      rule.action != RouteAction.block && rule.values.any((value) => _portCovers(value, 853))) {
+    notes.add(RouteConflict(ruleId: rule.id, message: 'Порт 853 в правиле «${rule.name}» перекрыт блокировкой шифрованного DNS.'));
+  }
   if (settings.blockQuic && (rule.condition == RouteCondition.udp || (rule.condition == RouteCondition.portRange && rule.values.any((value) => _portCovers(value, 443))))) {
     notes.add(RouteConflict(ruleId: rule.id, message: 'Правило «${rule.name}» не вернёт QUIC в туннель: протокол QUIC отклоняется раньше ваших правил.'));
   }
