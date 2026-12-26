@@ -18,7 +18,9 @@ import '../core/traffic_account.dart';
 import '../core/work_log.dart';
 import '../core/masked_server_ip.dart';
 import '../core/profile_check.dart';
+import '../platform/app_http_client.dart';
 import '../platform/desktop_guard.dart';
+import '../platform/linux_dns_check.dart';
 import '../platform/proxy_controller.dart';
 import '../platform/system_proxy.dart';
 import '../profiles/link_parser.dart';
@@ -54,6 +56,8 @@ class AppState extends ChangeNotifier {
     WorkLog? workLog,
     PrepareRuleSets? prepareRuleSets,
     this.readRuleSetTimes,
+    ResolvectlRunner? resolvectlRunner,
+    bool? checkLinuxDns,
   }) : _fetchSubscription = fetchSubscription ?? downloadSubscription,
        // ignore: prefer_initializing_formals
        _prepareRuleSets = prepareRuleSets,
@@ -114,8 +118,11 @@ class AppState extends ChangeNotifier {
       readStats: () => _stats,
       onConnected: _rememberConnection,
       prepareRuleSets: _prepareRuleSets,
+      resolvectlRunner: resolvectlRunner,
+      checkLinuxDns: checkLinuxDns,
     );
     _probe = ProfileProbe(measure: _connection.measureBatch, now: _clock);
+    bindAppLocalProxyPort(_appLocalProxyPort);
     _logs.listenToCore(core.logs);
     _performance?.prime(CoreStatus.stopped);
     for (final slice in <Listenable>[
@@ -289,6 +296,18 @@ class AppState extends ChangeNotifier {
       generator: ConfigGenerator(android: isAndroid, windows: isWindows),
     );
   }
+
+  /// Local mixed port while this app is connected in system proxy mode.
+  /// TUN already carries the app's own traffic, and Android has no system proxy.
+  int? _appLocalProxyPort() {
+    if (isAndroid || status != CoreStatus.running) return null;
+    final active = activeSettings;
+    if (active == null || active.mode != ConnectionMode.systemProxy) return null;
+    return active.proxyPort;
+  }
+
+  /// Non-fatal Linux warning: the system DNS may bypass the TUN.
+  String? get linuxDnsWarning => _connection.linuxDnsWarning;
 
   /// Settings the current connection was started with (null when not connected).
   AppSettings? get activeSettings => _connection.active?.settings;
@@ -752,6 +771,7 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    bindAppLocalProxyPort(null);
     desktopGuard.dispose();
     _performance?.dispose();
     _finishSession();

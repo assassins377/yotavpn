@@ -117,6 +117,7 @@ class ConfigGenerator {
         },
       {'ip_is_private': true, 'outbound': 'direct'},
       if (settings.blockQuic) {'protocol': 'quic', 'action': 'reject'},
+      ...encryptedDnsBlockRules(settings),
     ];
     final dnsRules = <Map<String, dynamic>>[];
     final route = <String, dynamic>{

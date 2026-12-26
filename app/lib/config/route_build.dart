@@ -128,6 +128,7 @@ BuiltRoute buildUserRouting({
         'outbound': 'direct',
       },
     if (settings.blockQuic) {'protocol': 'quic', 'action': 'reject'},
+    ...encryptedDnsBlockRules(settings),
     ..._unique([for (final item in placed) item.route]),
   ];
   final dnsRules = _unique([
@@ -155,8 +156,7 @@ BuiltRoute buildUserRouting({
     }
   }
 
-  final defaultsDirect = settings.routeMode == RouteMode.selected ||
-      (settings.routeMode == RouteMode.custom && settings.customDefault == RouteAction.direct);
+  final defaultsDirect = routeDefaultsDirect(settings);
   final findLinux = linux && tun && settings.routeMode.usesUserRules &&
       settings.rules.any((rule) => rule.enabled && rule.condition == RouteCondition.linuxProcess);
   final route = <String, dynamic>{
@@ -175,7 +175,11 @@ BuiltRoute buildUserRouting({
       {'type': 'local', 'tag': 'dns-local'},
     ],
     'rules': dnsRules,
-    'final': defaultsDirect ? 'dns-local' : 'dns-remote',
+    // Unmatched names go to the remote DoH resolver whenever any traffic can
+    // leave through the VPN. With a direct default, an IP, port, network or
+    // process rule that sends traffic to the proxy has no DNS rule of its own,
+    // so dns-local here would hand those names to the provider's resolver.
+    'final': dnsFinalUsesLocalResolver(settings) ? 'dns-local' : 'dns-remote',
   };
   return BuiltRoute(
     route: route,
@@ -390,4 +394,56 @@ List<Map<String, dynamic>> _unique(List<Map<String, dynamic>> rules) {
     if (seen.add(jsonEncode(rule))) kept.add(rule);
   }
   return kept;
+}
+
+/// True when traffic that matched no rule leaves directly (split modes with a
+/// direct default).
+bool routeDefaultsDirect(AppSettings settings) =>
+    settings.routeMode == RouteMode.selected ||
+    (settings.routeMode == RouteMode.custom && settings.customDefault == RouteAction.direct);
+
+/// True only when nothing at all is routed through the VPN: the default is
+/// direct and no enabled rule or category sends traffic to the proxy.
+///
+/// Android package rules only decide which apps enter the TUN; the route rules
+/// still decide whether that traffic uses the proxy, so they are not counted.
+bool dnsFinalUsesLocalResolver(AppSettings settings) {
+  if (!settings.routeMode.usesUserRules || !routeDefaultsDirect(settings)) return false;
+  final ruleThroughVpn = settings.rules.any(
+    (rule) =>
+        rule.enabled && rule.action == RouteAction.vpn && rule.condition != RouteCondition.androidPackage,
+  );
+  final categoryThroughVpn = settings.categories.any(
+    (choice) => choice.enabled && choice.action == RouteAction.vpn && choice.id != ruleSetRu,
+  );
+  return !ruleThroughVpn && !categoryThroughVpn;
+}
+
+/// Public resolvers that answer DNS-over-HTTPS on port 443 (and DoT on 853).
+const publicDohResolverAddresses = <String>[
+  '1.1.1.1/32',
+  '1.0.0.1/32',
+  '8.8.8.8/32',
+  '8.8.4.4/32',
+  '9.9.9.9/32',
+  '149.112.112.112/32',
+  '2606:4700:4700::1111/128',
+  '2606:4700:4700::1001/128',
+  '2001:4860:4860::8888/128',
+  '2001:4860:4860::8844/128',
+  '2620:fe::fe/128',
+  '2620:fe::9/128',
+];
+
+/// Optional block of encrypted DNS that bypasses the hijacked port 53:
+/// DNS-over-TLS (853, TCP and UDP) and DNS-over-HTTPS / DNS-over-QUIC to the
+/// well-known public resolvers (443). These are route rules for traffic that
+/// enters the core from applications. The core's own `dns-remote` DoH transport
+/// dials through its detour outbound and never passes through route rules.
+List<Map<String, dynamic>> encryptedDnsBlockRules(AppSettings settings) {
+  if (!settings.blockEncryptedDns) return const [];
+  return [
+    {'port': [853], 'action': 'reject'},
+    {'ip_cidr': publicDohResolverAddresses, 'port': [443], 'action': 'reject'},
+  ];
 }
