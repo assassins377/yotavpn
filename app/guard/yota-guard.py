@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 TABLE = "yotavpn_guard_v1"
+TUN = "yotavpn0"  # core/internal/tunlease, both daemon and standalone helper
 PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 
 
@@ -23,7 +24,7 @@ def rules(address, port, index):
     return f"""create table inet {TABLE}
 add chain inet {TABLE} output {{ type filter hook output priority 10; policy drop; }}
 add rule inet {TABLE} output oifname "lo" accept
-add rule inet {TABLE} output meta oif {index} accept
+add rule inet {TABLE} output meta oif {index} meta oifname "{TUN}" accept
 add rule inet {TABLE} output ip daddr {ip} tcp dport {port} accept
 add rule inet {TABLE} output ip daddr {ip} udp dport {port} accept
 add rule inet {TABLE} output meta nfproto ipv4 udp sport 68 udp dport 67 accept
@@ -46,6 +47,8 @@ def tunnel():
     if len(matches) != 1:
         raise ValueError("Connect YotaVPN TUN first (expected one 172.19.0.1/30)")
     dev = matches[0]
+    if dev["ifname"] != TUN:
+        raise ValueError("Expected the YotaVPN interface yotavpn0")
     flags = Path("/sys/class/net") / dev["ifname"] / "tun_flags"
     if not int(flags.read_text(), 0) & 1:
         raise ValueError("Expected a TUN device")
