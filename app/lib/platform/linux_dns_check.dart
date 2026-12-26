@@ -21,24 +21,40 @@ typedef ResolvectlRunner = Future<ResolvectlOutput> Function();
 
 const linuxDnsCheckTimeout = Duration(seconds: 5);
 
+/// sing-tun assigns the domain and DNS server asynchronously, in that order.
+/// Retry an incomplete snapshot without turning a startup race into a warning.
 Future<ResolvectlOutput> runResolvectlStatus() async {
-  final ProcessResult result;
-  try {
-    result = await Process.run('resolvectl', const ['status', '--no-pager'], stdoutEncoding: utf8, stderrEncoding: utf8)
-        .timeout(linuxDnsCheckTimeout);
-  } on ProcessException {
-    return const ResolvectlOutput.missing();
-  } on TimeoutException {
-    return const ResolvectlOutput(exitCode: -1, stderr: 'timeout');
-  }
-  return ResolvectlOutput(
-    exitCode: result.exitCode,
-    stdout: result.stdout is String ? result.stdout as String : '',
-    stderr: result.stderr is String ? result.stderr as String : '',
-  );
+  final first = await _readStatus();
+  if (first.exitCode != 0 || _inspect(first.stdout).ok) return first;
+  await Future<void>.delayed(const Duration(milliseconds: 600));
+  return _readStatus();
 }
 
-enum LinuxDnsCheckStatus { ok, resolvectlMissing, resolvectlFailed, tunDomainMissing }
+Future<ResolvectlOutput> _readStatus() async {
+  final Process process;
+  try {
+    process = await Process.start(
+      'resolvectl',
+      const ['status', '--no-pager'],
+      environment: const {'LC_ALL': 'C', 'SYSTEMD_COLORS': '0'},
+    );
+  } on ProcessException {
+    return const ResolvectlOutput.missing();
+  }
+  final timer = Timer(linuxDnsCheckTimeout, () => process.kill(ProcessSignal.sigkill));
+  try {
+    final (exitCode, output, _) = await (
+      process.exitCode,
+      process.stdout.transform(const Utf8Decoder(allowMalformed: true)).join(),
+      process.stderr.drain<void>(),
+    ).wait;
+    return ResolvectlOutput(exitCode: exitCode, stdout: output);
+  } finally {
+    timer.cancel();
+  }
+}
+
+enum LinuxDnsCheckStatus { ok, resolvectlMissing, resolvectlFailed, tunDomainMissing, unexpectedDns, competingDomain }
 
 class LinuxDnsCheckResult {
   const LinuxDnsCheckResult(this.status, [this.warning]);
@@ -60,45 +76,62 @@ const _failedWarning =
     'Не удалось проверить системный DNS Linux: resolvectl завершился с ошибкой. '
     'DNS-запросы могут уходить мимо TUN напрямую. VPN продолжает работать.';
 
-const _domainWarning =
-    'Системный DNS Linux не направлен в TUN: ни у одного интерфейса tun*/yota* нет домена ~. '
-    'DNS-запросы могут уходить мимо VPN напрямую. VPN продолжает работать. '
-    'Проверьте systemd-resolved или настройте DNS вручную.';
+// Linux tunlease fixes the interface name. sing-tun uses the next IP after
+// each local TUN address from ConfigGenerator._inbound as its DNS address.
+const _link = 'yotavpn0';
+const _tunServers = {'172.19.0.2', 'fdfe:dcba:9876::2'};
+final _header = RegExp(r'^Link\s+\d+\s+\(([^)]+)\)');
+final _space = RegExp(r'\s+');
 
-final _linkHeader = RegExp(r'^Link\s+\d+\s+\(([^)]+)\)');
-final _tunName = RegExp(r'^(tun|yota)', caseSensitive: false);
-
-/// Names of TUN links in `resolvectl status` output that carry the routing
-/// domain `~.` (all names go to this link's DNS servers).
-({Set<String> tunLinks, Set<String> routedTunLinks}) parseResolvectlTunLinks(String output) {
-  final tunLinks = <String>{};
-  final routed = <String>{};
-  String? current;
+LinuxDnsCheckResult _inspect(String output) {
+  String? link;
+  var ours = false;
+  var other = false;
+  final servers = <String>{};
   for (final raw in const LineSplitter().convert(output)) {
     final line = raw.trim();
-    final header = _linkHeader.firstMatch(line);
-    if (header != null) {
-      current = header.group(1)!.trim();
-      if (_tunName.hasMatch(current)) tunLinks.add(current);
+    final header = _header.firstMatch(line);
+    if (line == 'Global' || header != null) {
+      link = header?.group(1);
       continue;
     }
-    if (line.startsWith('Global')) {
-      current = null;
-      continue;
-    }
-    if (current == null || !_tunName.hasMatch(current)) continue;
     final colon = line.indexOf(':');
     if (colon < 0) continue;
     final label = line.substring(0, colon).trim();
-    if (label != 'DNS Domain' && label != 'DNS Domains') continue;
-    final domains = line.substring(colon + 1).trim().split(RegExp(r'\s+'));
-    if (domains.contains('~.')) routed.add(current);
+    final values = line.substring(colon + 1).trim().split(_space);
+    if (link == _link && (label == 'DNS Servers' || label == 'Current DNS Server')) {
+      servers.addAll(values);
+    }
+    if ((label == 'DNS Domain' || label == 'DNS Domains') && values.contains('~.')) {
+      if (link == _link) {
+        ours = true;
+      } else {
+        other = true;
+      }
+    }
   }
-  return (tunLinks: tunLinks, routedTunLinks: routed);
+  if (!ours) {
+    return const LinuxDnsCheckResult(
+      LinuxDnsCheckStatus.tunDomainMissing,
+      'У yotavpn0 нет DNS-маршрута ~. Системные запросы могут уходить мимо VPN.',
+    );
+  }
+  if (other) {
+    return const LinuxDnsCheckResult(
+      LinuxDnsCheckStatus.competingDomain,
+      'Маршрут DNS ~. назначен также вне yotavpn0. Система может отправлять запросы параллельно.',
+    );
+  }
+  if (servers.isEmpty || !servers.every(_tunServers.contains)) {
+    return const LinuxDnsCheckResult(
+      LinuxDnsCheckStatus.unexpectedDns,
+      'Не удалось подтвердить DNS-сервер туннеля на yotavpn0. Проверьте настройки systemd-resolved.',
+    );
+  }
+  return const LinuxDnsCheckResult(LinuxDnsCheckStatus.ok);
 }
 
-/// Checks whether systemd-resolved sends every DNS query to the TUN link.
-/// Never throws: a failed check only produces a warning.
+/// Only checks the default DNS route reported by systemd-resolved.
 Future<LinuxDnsCheckResult> checkLinuxTunDns({ResolvectlRunner runner = runResolvectlStatus}) async {
   final ResolvectlOutput output;
   try {
@@ -112,9 +145,5 @@ Future<LinuxDnsCheckResult> checkLinuxTunDns({ResolvectlRunner runner = runResol
   if (output.exitCode != 0) {
     return const LinuxDnsCheckResult(LinuxDnsCheckStatus.resolvectlFailed, _failedWarning);
   }
-  final links = parseResolvectlTunLinks(output.stdout);
-  if (links.routedTunLinks.isEmpty) {
-    return const LinuxDnsCheckResult(LinuxDnsCheckStatus.tunDomainMissing, _domainWarning);
-  }
-  return const LinuxDnsCheckResult(LinuxDnsCheckStatus.ok);
+  return _inspect(output.stdout);
 }

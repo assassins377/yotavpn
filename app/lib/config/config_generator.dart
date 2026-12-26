@@ -104,6 +104,7 @@ class ConfigGenerator {
       // strict_route already blackholes the missing family, so the address
       // and this drop stay Android-only. DNS stays ipv4_only below.
       if (android && !settings.enableIpv6) {'ip_version': 6, 'action': 'reject'},
+      ...encryptedDnsBlockRules(settings),
       if (windows &&
           !android &&
           settings.mode == ConnectionMode.tun &&
@@ -117,7 +118,6 @@ class ConfigGenerator {
         },
       {'ip_is_private': true, 'outbound': 'direct'},
       if (settings.blockQuic) {'protocol': 'quic', 'action': 'reject'},
-      ...encryptedDnsBlockRules(settings),
     ];
     final dnsRules = <Map<String, dynamic>>[];
     final route = <String, dynamic>{

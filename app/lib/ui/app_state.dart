@@ -57,7 +57,6 @@ class AppState extends ChangeNotifier {
     PrepareRuleSets? prepareRuleSets,
     this.readRuleSetTimes,
     ResolvectlRunner? resolvectlRunner,
-    bool? checkLinuxDns,
   }) : _fetchSubscription = fetchSubscription ?? downloadSubscription,
        // ignore: prefer_initializing_formals
        _prepareRuleSets = prepareRuleSets,
@@ -119,7 +118,6 @@ class AppState extends ChangeNotifier {
       onConnected: _rememberConnection,
       prepareRuleSets: _prepareRuleSets,
       resolvectlRunner: resolvectlRunner,
-      checkLinuxDns: checkLinuxDns,
     );
     _probe = ProfileProbe(measure: _connection.measureBatch, now: _clock);
     bindAppLocalProxyPort(_appLocalProxyPort);
@@ -771,7 +769,7 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    bindAppLocalProxyPort(null);
+    unbindAppLocalProxyPort(_appLocalProxyPort);
     desktopGuard.dispose();
     _performance?.dispose();
     _finishSession();

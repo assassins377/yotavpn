@@ -526,9 +526,9 @@ class SettingsScreen extends StatelessWidget {
             key: const Key('block-encrypted-dns-switch'),
             title: const Text('Блокировать шифрованный DNS'),
             subtitle: const Text(
-              'Запрещает DNS-over-TLS (порт 853) и DNS-over-HTTPS к известным публичным DNS-серверам '
-              '(порт 443). Тогда браузеры и Android обычно переходят на обычный DNS, который YotaVPN '
-              'перехватывает. Если сайт перестал открываться, выключите эту опцию.',
+              'Внутри VPN блокирует порт 853 и часть DNS-серверов на порту 443. '
+              'Другие серверы могут остаться доступны. Если на устройстве обязателен частный DNS, '
+              'сайты могут перестать открываться. После изменения переподключитесь.',
             ),
             value: s.blockEncryptedDns,
             onChanged: busy

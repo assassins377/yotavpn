@@ -120,6 +120,7 @@ BuiltRoute buildUserRouting({
     {'protocol': 'dns', 'action': 'hijack-dns'},
     {'port': 53, 'action': 'hijack-dns'},
     if (android && !settings.enableIpv6) {'ip_version': 6, 'action': 'reject'},
+    ...encryptedDnsBlockRules(settings),
     {'ip_is_private': true, 'outbound': 'direct'},
     if (windows && !android && tun && directPaths.isNotEmpty)
       {
@@ -128,7 +129,6 @@ BuiltRoute buildUserRouting({
         'outbound': 'direct',
       },
     if (settings.blockQuic) {'protocol': 'quic', 'action': 'reject'},
-    ...encryptedDnsBlockRules(settings),
     ..._unique([for (final item in placed) item.route]),
   ];
   final dnsRules = _unique([
@@ -445,5 +445,11 @@ List<Map<String, dynamic>> encryptedDnsBlockRules(AppSettings settings) {
   return [
     {'port': [853], 'action': 'reject'},
     {'ip_cidr': publicDohResolverAddresses, 'port': [443], 'action': 'reject'},
+    // HTTP CONNECT and SOCKS can supply only a host name.
+    {
+      'domain': ['dns.google', 'cloudflare-dns.com', 'one.one.one.one', 'dns.quad9.net'],
+      'port': [443],
+      'action': 'reject',
+    },
   ];
 }

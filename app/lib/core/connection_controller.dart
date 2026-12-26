@@ -84,11 +84,8 @@ class ConnectionController {
     bool? isWindows,
     bool Function()? isElevated,
     PrepareRuleSets? prepareRuleSets,
-    ResolvectlRunner? resolvectlRunner,
-    bool? checkLinuxDns,
+    this._resolvectlRunner,
   }) : _isWindowsOverride = isWindows,
-       _resolvectlRunner = resolvectlRunner ?? runResolvectlStatus,
-       _checkLinuxDns = checkLinuxDns ?? Platform.isLinux,
        // ignore: prefer_initializing_formals
        _prepareRuleSets = prepareRuleSets,
        _isElevated = isElevated ?? isWindowsElevated,
@@ -128,8 +125,7 @@ class ConnectionController {
   Map<String, String> _ruleSetFiles = const {};
   bool _localRuleSets = false;
   final bool Function() _isElevated;
-  final ResolvectlRunner _resolvectlRunner;
-  final bool _checkLinuxDns;
+  final ResolvectlRunner? _resolvectlRunner;
   int _linuxDnsCheck = 0;
   String? _linuxDnsWarning;
 
@@ -385,7 +381,13 @@ class ConnectionController {
     }));
   }
 
-  Future<void> networkChanged() => _recovery.networkChanged();
+  Future<void> networkChanged() {
+    final active = _active;
+    if (!_closed && active != null && _core.currentStatus == CoreStatus.running) {
+      _scheduleLinuxDnsCheck(active.settings);
+    }
+    return _recovery.networkChanged();
+  }
 
   Future<void> checkConnection() async {
     // A direct lookup while the tunnel is up can leave the VPN. Refresh the
@@ -661,14 +663,14 @@ class ConnectionController {
     _scheduleLinuxDnsCheck(active.settings);
   }
 
-  /// After a Linux TUN start, verify that systemd-resolved routes every name
-  /// (~.) to the TUN link. The result is only a warning: the VPN keeps running.
+  /// The Linux host supplies the OS runner. Simulated cores never spawn it.
   void _scheduleLinuxDnsCheck(AppSettings settings) {
-    if (!_checkLinuxDns || !_linuxTun || settings.mode != ConnectionMode.tun) return;
+    final runner = _resolvectlRunner;
+    if (runner == null || isAndroid || settings.mode != ConnectionMode.tun) return;
     final token = ++_linuxDnsCheck;
     final active = _active;
     unawaited(() async {
-      final result = await checkLinuxTunDns(runner: _resolvectlRunner);
+      final result = await checkLinuxTunDns(runner: runner);
       if (_closed || token != _linuxDnsCheck || _active == null || _active != active) return;
       if (_core.currentStatus != CoreStatus.running) return;
       final warning = result.warning;

@@ -1,3 +1,4 @@
+import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -65,46 +66,88 @@ void main() {
       (name: 'all', settings: const AppSettings(routeMode: RouteMode.all), dnsFinal: 'dns-remote'),
       (
         name: 'exclusions',
-        settings: AppSettings(routeMode: RouteMode.exclusions, rules: [rule(RouteCondition.domainSuffix, values: ['example.org'], action: RouteAction.direct)]),
+        settings: AppSettings(
+          routeMode: RouteMode.exclusions,
+          rules: [
+            rule(RouteCondition.domainSuffix, values: ['example.org'], action: RouteAction.direct),
+          ],
+        ),
         dnsFinal: 'dns-remote',
       ),
-      (name: 'selected without rules', settings: const AppSettings(routeMode: RouteMode.selected), dnsFinal: 'dns-local'),
+      (
+        name: 'selected without rules',
+        settings: const AppSettings(routeMode: RouteMode.selected),
+        dnsFinal: 'dns-local',
+      ),
       (
         name: 'selected domain through VPN',
-        settings: AppSettings(routeMode: RouteMode.selected, rules: [rule(RouteCondition.domain, values: ['vpn.example.com'])]),
+        settings: AppSettings(
+          routeMode: RouteMode.selected,
+          rules: [
+            rule(RouteCondition.domain, values: ['vpn.example.com']),
+          ],
+        ),
         dnsFinal: 'dns-remote',
       ),
       (
         name: 'selected only direct and block rules',
-        settings: AppSettings(routeMode: RouteMode.selected, rules: [
-          rule(RouteCondition.domain, values: ['a.example.com'], action: RouteAction.direct),
-          rule(RouteCondition.cidr, values: ['203.0.113.0/24'], action: RouteAction.block),
-        ]),
+        settings: AppSettings(
+          routeMode: RouteMode.selected,
+          rules: [
+            rule(RouteCondition.domain, values: ['a.example.com'], action: RouteAction.direct),
+            rule(RouteCondition.cidr, values: ['203.0.113.0/24'], action: RouteAction.block),
+          ],
+        ),
         dnsFinal: 'dns-local',
       ),
       (
         name: 'selected disabled VPN rule',
-        settings: AppSettings(routeMode: RouteMode.selected, rules: [rule(RouteCondition.ipv4, values: ['198.51.100.7'], enabled: false)]),
+        settings: AppSettings(
+          routeMode: RouteMode.selected,
+          rules: [
+            rule(RouteCondition.ipv4, values: ['198.51.100.7'], enabled: false),
+          ],
+        ),
         dnsFinal: 'dns-local',
       ),
       (
         name: 'selected IPv4 through VPN',
-        settings: AppSettings(routeMode: RouteMode.selected, rules: [rule(RouteCondition.ipv4, values: ['198.51.100.7'])]),
+        settings: AppSettings(
+          routeMode: RouteMode.selected,
+          rules: [
+            rule(RouteCondition.ipv4, values: ['198.51.100.7']),
+          ],
+        ),
         dnsFinal: 'dns-remote',
       ),
       (
         name: 'selected IPv6 through VPN',
-        settings: AppSettings(routeMode: RouteMode.selected, rules: [rule(RouteCondition.ipv6, values: ['2001:db8::7'])]),
+        settings: AppSettings(
+          routeMode: RouteMode.selected,
+          rules: [
+            rule(RouteCondition.ipv6, values: ['2001:db8::7']),
+          ],
+        ),
         dnsFinal: 'dns-remote',
       ),
       (
         name: 'selected CIDR through VPN',
-        settings: AppSettings(routeMode: RouteMode.selected, rules: [rule(RouteCondition.cidr, values: ['203.0.113.0/24'])]),
+        settings: AppSettings(
+          routeMode: RouteMode.selected,
+          rules: [
+            rule(RouteCondition.cidr, values: ['203.0.113.0/24']),
+          ],
+        ),
         dnsFinal: 'dns-remote',
       ),
       (
         name: 'selected port range through VPN',
-        settings: AppSettings(routeMode: RouteMode.selected, rules: [rule(RouteCondition.portRange, values: ['8000:8100'])]),
+        settings: AppSettings(
+          routeMode: RouteMode.selected,
+          rules: [
+            rule(RouteCondition.portRange, values: ['8000:8100']),
+          ],
+        ),
         dnsFinal: 'dns-remote',
       ),
       (
@@ -119,17 +162,26 @@ void main() {
       ),
       (
         name: 'selected category through VPN',
-        settings: const AppSettings(routeMode: RouteMode.selected, categories: [CategoryChoice(id: 'youtube', enabled: true, action: RouteAction.vpn)]),
+        settings: const AppSettings(
+          routeMode: RouteMode.selected,
+          categories: [CategoryChoice(id: 'youtube', enabled: true, action: RouteAction.vpn)],
+        ),
         dnsFinal: 'dns-remote',
       ),
       (
         name: 'selected disabled category through VPN',
-        settings: const AppSettings(routeMode: RouteMode.selected, categories: [CategoryChoice(id: 'youtube', enabled: false, action: RouteAction.vpn)]),
+        settings: const AppSettings(
+          routeMode: RouteMode.selected,
+          categories: [CategoryChoice(id: 'youtube', enabled: false, action: RouteAction.vpn)],
+        ),
         dnsFinal: 'dns-local',
       ),
       (
         name: 'selected category direct',
-        settings: const AppSettings(routeMode: RouteMode.selected, categories: [CategoryChoice(id: 'youtube', enabled: true, action: RouteAction.direct)]),
+        settings: const AppSettings(
+          routeMode: RouteMode.selected,
+          categories: [CategoryChoice(id: 'youtube', enabled: true, action: RouteAction.direct)],
+        ),
         dnsFinal: 'dns-local',
       ),
       (
@@ -145,17 +197,35 @@ void main() {
       ),
       (
         name: 'custom direct default without VPN rules',
-        settings: AppSettings(routeMode: RouteMode.custom, customDefault: RouteAction.direct, rules: [rule(RouteCondition.domain, values: ['a.example.com'], action: RouteAction.block)]),
+        settings: AppSettings(
+          routeMode: RouteMode.custom,
+          customDefault: RouteAction.direct,
+          rules: [
+            rule(RouteCondition.domain, values: ['a.example.com'], action: RouteAction.block),
+          ],
+        ),
         dnsFinal: 'dns-local',
       ),
       (
         name: 'custom direct default with CIDR through VPN',
-        settings: AppSettings(routeMode: RouteMode.custom, customDefault: RouteAction.direct, rules: [rule(RouteCondition.cidr, values: ['203.0.113.0/24'])]),
+        settings: AppSettings(
+          routeMode: RouteMode.custom,
+          customDefault: RouteAction.direct,
+          rules: [
+            rule(RouteCondition.cidr, values: ['203.0.113.0/24']),
+          ],
+        ),
         dnsFinal: 'dns-remote',
       ),
       (
         name: 'custom direct default with port through VPN',
-        settings: AppSettings(routeMode: RouteMode.custom, customDefault: RouteAction.direct, rules: [rule(RouteCondition.portRange, values: ['443'])]),
+        settings: AppSettings(
+          routeMode: RouteMode.custom,
+          customDefault: RouteAction.direct,
+          rules: [
+            rule(RouteCondition.portRange, values: ['443']),
+          ],
+        ),
         dnsFinal: 'dns-remote',
       ),
     ];
@@ -169,19 +239,30 @@ void main() {
     test('Windows and Linux program rules through VPN keep remote DNS', () {
       final windows = AppSettings(
         routeMode: RouteMode.selected,
-        rules: [rule(RouteCondition.windowsProcess, values: [r'C:\Program Files\App\app.exe'])],
+        rules: [
+          rule(RouteCondition.windowsProcess, values: [r'C:\Program Files\App\app.exe']),
+        ],
       );
       expect((configOf(windows, windows: true)['dns'] as Map)['final'], 'dns-remote');
       final linux = AppSettings(
         routeMode: RouteMode.custom,
         customDefault: RouteAction.direct,
-        rules: [rule(RouteCondition.linuxProcess, values: ['/usr/bin/app'])],
+        rules: [
+          rule(RouteCondition.linuxProcess, values: ['/usr/bin/app']),
+        ],
       );
       expect((configOf(linux, linux: true)['dns'] as Map)['final'], 'dns-remote');
     });
 
     test('route.final is unchanged by the DNS decision', () {
-      final selected = configOf(AppSettings(routeMode: RouteMode.selected, rules: [rule(RouteCondition.cidr, values: ['203.0.113.0/24'])]));
+      final selected = configOf(
+        AppSettings(
+          routeMode: RouteMode.selected,
+          rules: [
+            rule(RouteCondition.cidr, values: ['203.0.113.0/24']),
+          ],
+        ),
+      );
       expect((selected['route'] as Map)['final'], 'direct');
       expect((selected['dns'] as Map)['final'], 'dns-remote');
     });
@@ -190,9 +271,10 @@ void main() {
   group('H2 encrypted DNS block', () {
     bool hasDot(Map<String, dynamic> config) =>
         routeRules(config).any((r) => r['action'] == 'reject' && '${r['port']}' == '[853]');
-    Map<String, dynamic>? doh(Map<String, dynamic> config) => routeRules(config)
-        .where((r) => r['action'] == 'reject' && r.containsKey('ip_cidr') && '${r['port']}' == '[443]')
-        .firstOrNull;
+    Map<String, dynamic>? doh(Map<String, dynamic> config) =>
+        routeRules(config)
+            .where((r) => r['action'] == 'reject' && r.containsKey('ip_cidr') && '${r['port']}' == '[443]')
+            .firstOrNull;
 
     test('off by default and absent from configs', () {
       expect(const AppSettings().blockEncryptedDns, isFalse);
@@ -205,17 +287,31 @@ void main() {
 
     test('enabled adds DoT and public DoH rejects in every mode, before user rules', () {
       for (final mode in RouteMode.values) {
-        final config = configOf(AppSettings(
-          routeMode: mode,
-          blockEncryptedDns: true,
-          rules: [rule(RouteCondition.domain, values: ['vpn.example.com'])],
-        ));
+        final config = configOf(
+          AppSettings(
+            routeMode: mode,
+            blockEncryptedDns: true,
+            rules: [
+              rule(RouteCondition.domain, values: ['vpn.example.com']),
+            ],
+          ),
+        );
         final rules = routeRules(config);
         expect(hasDot(config), isTrue, reason: mode.name);
         final block = doh(config);
         expect(block, isNotNull, reason: mode.name);
         final cidrs = (block!['ip_cidr'] as List).cast<String>();
-        expect(cidrs, containsAll(['1.1.1.1/32', '8.8.8.8/32', '9.9.9.9/32', '2606:4700:4700::1111/128', '2001:4860:4860::8888/128', '2620:fe::fe/128']));
+        expect(
+          cidrs,
+          containsAll([
+            '1.1.1.1/32',
+            '8.8.8.8/32',
+            '9.9.9.9/32',
+            '2606:4700:4700::1111/128',
+            '2001:4860:4860::8888/128',
+            '2620:fe::fe/128',
+          ]),
+        );
         expect(cidrs, hasLength(12));
         final dotIndex = rules.indexWhere((r) => '${r['port']}' == '[853]');
         final userIndex = rules.indexWhere((r) => r['domain'] != null);
@@ -223,6 +319,38 @@ void main() {
         expect(rules.indexWhere((r) => r['action'] == 'hijack-dns'), lessThan(dotIndex));
         final servers = ((config['dns'] as Map)['servers'] as List).cast<Map>();
         expect(servers.firstWhere((s) => s['tag'] == 'dns-remote')['detour'], 'proxy');
+      }
+    });
+
+    test('encrypted DNS rejects precede direct exceptions on Windows and Android', () {
+      for (final generator in const [ConfigGenerator(windows: true), ConfigGenerator(android: true)]) {
+        for (final mode in RouteMode.values) {
+          final config = generator.generate(
+            profile,
+            AppSettings(
+              mode: ConnectionMode.tun,
+              routeMode: mode,
+              blockEncryptedDns: true,
+              directAppPaths: [r'C:\Apps\Browser.exe'],
+            ),
+          );
+          final rules = routeRules(config);
+          final direct = rules.indexWhere((r) => r['outbound'] == 'direct');
+          for (final reject in [
+            rules.indexWhere((r) => '${r['port']}' == '[853]'),
+            rules.indexWhere((r) => r['domain'] is List && (r['domain'] as List).contains('dns.google')),
+            rules.indexWhere(
+              (r) => r['ip_cidr'] is List && (r['ip_cidr'] as List).contains('2001:4860:4860::8888/128'),
+            ),
+          ]) {
+            expect(reject, inInclusiveRange(3, direct - 1));
+            expect(rules[reject]['action'], 'reject');
+          }
+          if (generator.android) {
+            expect(rules[3], {'ip_version': 6, 'action': 'reject'});
+            expect((config['inbounds'] as List).single['address'], contains('fdfe:dcba:9876::1/126'));
+          }
+        }
       }
     });
 
@@ -238,7 +366,11 @@ void main() {
     });
 
     testWidgets('settings switch saves the option', (tester) async {
-      final state = AppState(store: ProfileStore(secrets: MemorySecretStore()), core: FakeCoreService(), systemProxy: NoopSystemProxy());
+      final state = AppState(
+        store: ProfileStore(secrets: MemorySecretStore()),
+        core: FakeCoreService(),
+        systemProxy: NoopSystemProxy(),
+      );
       await state.load();
       await tester.pumpWidget(YotaApp(state: state));
       await tester.tap(find.byKey(const Key('nav-settings')));
@@ -267,7 +399,7 @@ Current DNS Server: 192.0.2.1
        DNS Servers: 192.0.2.1
         DNS Domain: lan
 
-Link 7 (tun0)
+Link 7 (yotavpn0)
     Current Scopes: DNS
          Protocols: +DefaultRoute
 Current DNS Server: 172.19.0.2
@@ -282,22 +414,22 @@ Link 2 (enp1s0)
        DNS Servers: 192.0.2.1
         DNS Domain: ~.
 
-Link 7 (tun0)
+Link 7 (yotavpn0)
        DNS Servers: 172.19.0.2
 ''';
-    const yotaRouted = '''
-Link 3 (wlan0)
-        DNS Domain: ~.
-
-Link 9 (yota0)
-        DNS Domains: lan ~.
-''';
-
-    test('parser finds ~. only on tun/yota links', () {
-      expect(parseResolvectlTunLinks(routed).routedTunLinks, {'tun0'});
-      expect(parseResolvectlTunLinks(notRouted).tunLinks, {'tun0'});
-      expect(parseResolvectlTunLinks(notRouted).routedTunLinks, isEmpty);
-      expect(parseResolvectlTunLinks(yotaRouted).routedTunLinks, {'yota0'});
+    test('only YotaVPN with the expected DNS and an unambiguous default passes', () async {
+      Future<LinuxDnsCheckStatus> status(String value) async =>
+          (await checkLinuxTunDns(runner: () async => ResolvectlOutput(exitCode: 0, stdout: value))).status;
+      expect(await status(routed.replaceAll('yotavpn0', 'tun0')), LinuxDnsCheckStatus.tunDomainMissing);
+      expect(await status(routed.replaceAll('yotavpn0', 'yota0')), LinuxDnsCheckStatus.tunDomainMissing);
+      expect(await status(routed.replaceAll('172.19.0.2', '192.0.2.1')), LinuxDnsCheckStatus.unexpectedDns);
+      expect(await status('Link 9 (yotavpn0)\n DNS Domains: ~.'), LinuxDnsCheckStatus.unexpectedDns);
+      expect(await status(routed.replaceAll('lan', 'lan ~.')), LinuxDnsCheckStatus.competingDomain);
+      expect(
+        await status(routed.replaceFirst('Global', 'Global\n DNS Domain: ~.')),
+        LinuxDnsCheckStatus.competingDomain,
+      );
+      expect(await status(routed.replaceAll('172.19.0.2', '172.19.0.2 fdfe:dcba:9876::2')), LinuxDnsCheckStatus.ok);
     });
 
     test('all branches', () async {
@@ -363,21 +495,23 @@ Link 9 (yota0)
       await tun.toggle();
       tun.dispose();
     });
-
   });
 
   group('H3 controller warning after Linux TUN start', () {
-    const routed = 'Link 7 (tun0)\n        DNS Domain: ~.\n';
+    const routed = 'Link 7 (yotavpn0)\n DNS Servers: 172.19.0.2\n        DNS Domain: ~.\n';
     const notRouted = 'Link 2 (enp1s0)\n        DNS Domain: ~.\n';
 
-    Future<AppState> connectLinux(ResolvectlRunner runner, {ConnectionMode mode = ConnectionMode.tun, bool check = true}) async {
+    Future<AppState> connectLinux(
+      ResolvectlRunner runner, {
+      ConnectionMode mode = ConnectionMode.tun,
+      bool check = true,
+    }) async {
       final state = AppState(
         store: ProfileStore(secrets: MemorySecretStore()),
         core: FakeCoreService(delay: const Duration(milliseconds: 10)),
         systemProxy: NoopSystemProxy(),
         isAndroid: false,
-        resolvectlRunner: runner,
-        checkLinuxDns: check,
+        resolvectlRunner: check ? runner : null,
       );
       await state.load();
       await state.importText('hy2://pw@a.example.com:443#A');
@@ -412,6 +546,27 @@ Link 9 (yota0)
       state.dispose();
     });
 
+    test('a network change replaces the DNS verdict and ignores late replies', () async {
+      final old = Completer<ResolvectlOutput>();
+      var attempts = 0;
+      final state = await connectLinux(() async {
+        attempts++;
+        if (attempts == 2) return old.future;
+        return ResolvectlOutput(exitCode: 0, stdout: attempts == 1 ? notRouted : routed);
+      });
+      addTearDown(state.dispose);
+      expect(state.linuxDnsWarning, isNotNull);
+      await state.networkChanged();
+      await state.networkChanged();
+      await Future<void>.delayed(Duration.zero);
+      expect(attempts, 3);
+      expect(state.linuxDnsWarning, isNull);
+      old.complete(const ResolvectlOutput.missing());
+      await Future<void>.delayed(Duration.zero);
+      expect(state.linuxDnsWarning, isNull);
+      expect(state.status, CoreStatus.running);
+    });
+
     test('non-zero exit warns', () async {
       final state = await connectLinux(() async => const ResolvectlOutput(exitCode: 1));
       expect(state.linuxDnsWarning, contains('ошибкой'));
@@ -424,6 +579,7 @@ Link 9 (yota0)
         calls++;
         return const ResolvectlOutput.missing();
       }
+
       final proxy = await connectLinux(runner, mode: ConnectionMode.systemProxy);
       expect(proxy.linuxDnsWarning, isNull);
       proxy.dispose();
@@ -433,5 +589,4 @@ Link 9 (yota0)
       expect(calls, 0);
     });
   });
-
 }
