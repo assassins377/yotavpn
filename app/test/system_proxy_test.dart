@@ -30,6 +30,11 @@ class FakeRegistry {
     final name = args[vi + 1];
     switch (cmd) {
       case 'query':
+        if (vi < 0) {
+          final header = _winKey.replaceFirst('HKCU', 'HKEY_CURRENT_USER');
+          final rows = values.entries.map((e) => '    ${e.key}    ${e.value.type}    ${e.value.data}');
+          return CommandResult(0, '\r\n$header\r\n${rows.join("\r\n")}\r\n', '');
+        }
         final v = values[name];
         if (v == null) {
           return const CommandResult(
@@ -67,7 +72,7 @@ class FakeGSettings {
   Future<CommandResult> run(String exe, List<String> args) async {
     expect(exe, 'gsettings');
     final key = '${args[1]} ${args[2]}';
-    if (args[0] == 'get') return CommandResult(0, '${values[key] ?? ''}\n', '');
+    if (args[0] == 'get') return CommandResult(0, '${values[key] ?? "''"}\n', '');
     if (args[0] == 'set') {
       _sets++;
       if (failSetNumber == _sets) {
@@ -95,6 +100,15 @@ class _AlreadyRunningCore extends _PortedCore {
   }
 }
 
+class _LostDuringStartup extends _AlreadyRunningCore {
+  @override
+  Future<CoreStatus?> observe() async {
+    final observed = await super.observe();
+    setStatus(CoreStatus.stopped);
+    return observed;
+  }
+}
+
 class ThrowingProxy implements SystemProxy {
   int disableCalls = 0;
   @override
@@ -109,6 +123,47 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   group('Windows snapshot/restore', () {
+    for (final failure in [
+      const CommandResult(1, '', 'Отказано в доступе.'),
+      const CommandResult(0, 'unexpected output', ''),
+    ]) {
+      test('unreadable ProxyServer (exit ${failure.exitCode}) prevents any writes', () async {
+        final reg = FakeRegistry()..values['ProxyServer'] = const RegValue('REG_SZ', 'corp.example:8080');
+        final before = reg.dump();
+        final proxy = WindowsSystemProxy(
+          notify: () => fail('unexpected WinINet change'),
+          run: (exe, args) async {
+            if (args.first == 'query' && args.last == 'ProxyServer') return failure;
+            return reg.run(exe, args);
+          },
+        );
+        await expectLater(proxy.enable('127.0.0.1', 2080), throwsStateError);
+        await proxy.disable();
+        expect(reg.dump(), before);
+        expect(await ProxySnapshotStorage.load('windows'), isNull);
+      });
+    }
+
+    test('a failed parent query cannot confirm absence during restore', () async {
+      final reg = FakeRegistry();
+      var failReads = false;
+      final proxy = WindowsSystemProxy(
+        notify: () {},
+        run: (exe, args) async {
+          if (failReads && args.first == 'query') return const CommandResult(1, '', 'Access denied');
+          return reg.run(exe, args);
+        },
+      );
+      await proxy.enable('127.0.0.1', 2080);
+      failReads = true;
+      await expectLater(proxy.disable(), throwsStateError);
+      expect(await ProxySnapshotStorage.load('windows'), isNotNull);
+      failReads = false;
+      await proxy.disable();
+      expect(reg.dump(), isEmpty);
+      expect(await ProxySnapshotStorage.load('windows'), isNull);
+    });
+
     test('pre-existing proxy is fully restored on disable', () async {
       final reg = FakeRegistry()
         ..values['ProxyEnable'] = const RegValue('REG_DWORD', '0x1')
@@ -241,6 +296,34 @@ void main() {
         'org.gnome.system.proxy.$s port': 'uint32 3128',
       },
     };
+
+    test('missing or blank fields prevent every write and preserve the original snapshot', () async {
+      final original = {for (final e in manual().entries) e.key.replaceFirst(' ', '|'): e.value};
+      for (final field in original.keys) {
+        for (final invalid in [null, '   ']) {
+          final values = Map.of(original);
+          if (invalid == null) {
+            values.remove(field);
+          } else {
+            values[field] = invalid;
+          }
+          await ProxySnapshotStorage.save('gnome', values);
+          final proxy = GnomeSystemProxy(run: (_, _) => fail('partial restore of $field'));
+          await expectLater(proxy.recoverStale(), throwsStateError);
+          expect(proxy.hasSnapshot, isFalse);
+          expect((await ProxySnapshotStorage.load('gnome'))?.values, values);
+        }
+      }
+    });
+
+    test('a blank gsettings read aborts capture before the first write', () async {
+      final proxy = GnomeSystemProxy(run: (_, args) async {
+        expect(args.first, 'get');
+        return const CommandResult(0, '\n', '');
+      });
+      await expectLater(proxy.enable('127.0.0.1', 2080), throwsStateError);
+      expect(await ProxySnapshotStorage.load('gnome'), isNull);
+    });
 
     test('pre-existing manual proxy is fully restored on disable', () async {
       final gs = FakeGSettings()..values.addAll(manual());
@@ -443,6 +526,15 @@ void main() {
       expect((await SharedPreferences.getInstance()).getString(ProxySnapshotStorage.key), isNotNull);
     });
 
+    test('a GNOME snapshot without a values map is retained', () async {
+      final prefs = await SharedPreferences.getInstance();
+      const raw = '{"kind":"gnome","values":null}';
+      await prefs.setString(ProxySnapshotStorage.key, raw);
+      final proxy = GnomeSystemProxy(run: (_, _) => fail('unexpected write'));
+      await expectLater(proxy.recoverStale(), throwsStateError);
+      expect(prefs.getString(ProxySnapshotStorage.key), raw);
+    });
+
     test('a damaged GNOME snapshot is not applied and is kept', () async {
       var calls = 0;
       final proxy = GnomeSystemProxy(
@@ -503,6 +595,24 @@ void main() {
       expect(reg.values['ProxyEnable']!.data, '0x1');
       expect(reg.values['ProxyServer']!.data, '127.0.0.1:2080');
       expect(state.logs.map((line) => line.message), contains(contains('уже держит туннель')));
+    });
+
+    test('a daemon lost after hello cannot leave a new proxy on its old port', () async {
+      final reg = FakeRegistry()..values['ProxyServer'] = const RegValue('REG_SZ', 'corp.example:8080');
+      final before = reg.dump();
+      final store = ProfileStore(secrets: MemorySecretStore());
+      await store.saveSettings(const AppSettings(mode: ConnectionMode.systemProxy));
+      await WindowsSystemProxy(run: reg.run, notify: () {}).enable('127.0.0.1', 2080);
+      final state = AppState(
+        store: store,
+        core: _LostDuringStartup(),
+        systemProxy: WindowsSystemProxy(run: reg.run, notify: () {}),
+      );
+      addTearDown(state.dispose);
+      await state.init();
+      expect(state.isActive, isFalse);
+      expect(reg.dump(), before);
+      expect(await ProxySnapshotStorage.load('windows'), isNull);
     });
 
     test('AppState.init restores stale proxy settings and logs it', () async {

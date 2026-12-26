@@ -27,6 +27,10 @@ class _Reg {
     final name = args[args.indexOf('/v') + 1];
     switch (args[0]) {
       case 'query':
+        if (!args.contains('/v')) {
+          final header = args[1].replaceFirst('HKCU', 'HKEY_CURRENT_USER');
+          return CommandResult(0, '$header\r\n${values.keys.join("\r\n")}\r\n', '');
+        }
         final v = values[name];
         return v == null
             ? const CommandResult(1, '', 'not found')
@@ -45,7 +49,7 @@ class _GSettings {
   final values = <String, String>{};
   Future<CommandResult> run(String exe, List<String> args) async {
     final key = '${args[1]} ${args[2]}';
-    if (args[0] == 'get') return CommandResult(0, '${values[key] ?? ''}\n', '');
+    if (args[0] == 'get') return CommandResult(0, '${values[key] ?? "''"}\n', '');
     values[key] = args[3];
     return const CommandResult(0, '', '');
   }

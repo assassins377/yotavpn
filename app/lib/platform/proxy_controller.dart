@@ -6,6 +6,8 @@ import '../config/app_settings.dart';
 import '../core/core_service.dart';
 import 'system_proxy.dart';
 
+enum _ProxyState { idle, rollbackPending, applied }
+
 /// Owns the system proxy for a connection. The caller serializes apply/restore
 /// with changes to the core, so the proxy always uses the session's own port.
 class ProxyController {
@@ -16,7 +18,9 @@ class ProxyController {
   final bool _supported;
   final void Function(CoreLogLine) _onLog;
   Future<void>? _startupRecovery;
-  bool _restorePending = false;
+  // A failed enable can need rollback without ever owning a live session.
+  _ProxyState _state = _ProxyState.idle;
+  bool get applied => _state == _ProxyState.applied;
 
   Future<void> recoverStale() => _startupRecovery ??= _recoverStale().whenComplete(() {
     _startupRecovery = null;
@@ -30,7 +34,7 @@ class ProxyController {
         );
       }
     } catch (error) {
-      _restorePending = true;
+      _state = _ProxyState.rollbackPending;
       _onLog(CoreLogLine('error', 'Не удалось восстановить системный прокси после некорректного завершения: $error'));
     }
   }
@@ -43,9 +47,10 @@ class ProxyController {
     await _startupRecovery;
     // A failed enable can already have changed the OS. Keep responsibility
     // for restoring the snapshot until disable actually succeeds.
-    _restorePending = true;
+    _state = _ProxyState.rollbackPending;
     try {
       await _proxy.enable('127.0.0.1', settings.proxyPort);
+      _state = _ProxyState.applied;
     } catch (error) {
       try {
         await restore();
@@ -58,8 +63,9 @@ class ProxyController {
 
   Future<void> restore() async {
     await _startupRecovery;
-    if (!_restorePending) return;
+    if (_state == _ProxyState.idle) return;
+    _state = _ProxyState.rollbackPending;
     await _proxy.disable();
-    _restorePending = false;
+    _state = _ProxyState.idle;
   }
 }

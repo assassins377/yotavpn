@@ -98,6 +98,77 @@ Future<void> _waitStartBlocked(GatedCore core) async {
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  group('proxy cleanup after unexpected core loss', () {
+    for (final status in [CoreStatus.error, CoreStatus.stopped]) {
+      test('$status restores once with retries disabled and leaves the next connection intact', () async {
+        final (state, core, proxy) = await _ready(ConnectionMode.systemProxy);
+        addTearDown(state.dispose);
+        core.release();
+        await state.connect();
+        await state.updateSettings((s) => s.copyWith(autoReconnect: false));
+        expect(proxy.disables, 0);
+        core.setStatus(status);
+        await waitFor(() => proxy.disables == 1);
+        expect(state.reconnecting, isFalse);
+        expect(state.status, status);
+        expect(core.stops, 0);
+        await state.connect();
+        expect(state.isActive, isTrue);
+        expect(proxy.enabledWith, hasLength(2));
+        expect(proxy.disables, 1);
+        await state.disconnect();
+        expect(proxy.disables, 2);
+      });
+    }
+
+    test('turning off a pending retry also restores the proxy', () async {
+      final (state, core, proxy) = await _ready(ConnectionMode.systemProxy);
+      addTearDown(state.dispose);
+      core.release();
+      await state.connect();
+      core.setStatus(CoreStatus.error);
+      await waitFor(() => state.reconnecting);
+      expect(proxy.disables, 0);
+      await state.updateSettings((s) => s.copyWith(autoReconnect: false));
+      await waitFor(() => proxy.disables == 1);
+      expect(state.reconnecting, isFalse);
+    });
+
+    test('loss while enabling the proxy rolls it back after enable finishes', () async {
+      final proxy = ControlledProxy();
+      final core = FakeCoreService(delay: Duration.zero);
+      final state = newState(ProfileStore(secrets: MemorySecretStore()), proxy: proxy, core: core);
+      addTearDown(state.dispose);
+      await state.init();
+      await state.importText(linkA);
+      await state.updateSettings((s) => s.copyWith(mode: ConnectionMode.systemProxy, autoReconnect: false));
+      final connecting = state.connect();
+      await waitFor(() => proxy.calls.isNotEmpty);
+      core.setStatus(CoreStatus.error);
+      await waitFor(() => state.status == CoreStatus.error);
+      proxy.enableGate.complete();
+      await connecting;
+      await waitFor(() => proxy.calls.contains('disable'));
+      expect(proxy.calls, ['enable:start', 'enable:done', 'disable']);
+      expect(proxy.enabled, isFalse);
+    });
+
+    test('failed cleanup is logged and retried on shutdown', () async {
+      final (state, core, proxy) = await _ready(ConnectionMode.systemProxy);
+      addTearDown(state.dispose);
+      core.release();
+      await state.updateSettings((s) => s.copyWith(autoReconnect: false));
+      await state.connect();
+      proxy.disableError = StateError('rollback denied');
+      core.setStatus(CoreStatus.error);
+      await waitFor(() => state.logs.any((line) => line.message.contains('rollback denied')));
+      expect(proxy.disables, 1);
+      proxy.disableError = null;
+      await state.shutdown();
+      expect(proxy.disables, 2);
+    });
+  });
+
   test('failed proxy rollback is retried on shutdown', () async {
     final (s, core, proxy) = await _ready(ConnectionMode.systemProxy);
     proxy.enableError = StateError('enable denied');
