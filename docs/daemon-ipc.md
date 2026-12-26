@@ -16,7 +16,7 @@
 
 Поле `proto` равно `1`. Другое значение клиент и демон отвергают кодом `proto_mismatch`.
 
-Поле `daemon` — версия бинарника `yotavpnd`, та же тройка, что у приложения (на этой ветке `0.1.33`), если сборка не передала другое значение через `-X`. Поле `core` — `yotacore.SingBoxVersion`, сейчас `1.14.9`. В ответах `hello` и `version` поля `coreFork` и `coreExperimental` указывают версию форка и экспериментальный статус ядра. У старых демонов эти поля могут отсутствовать.
+Поле `daemon` — версия бинарника `yotavpnd`, та же тройка, что у приложения (на этой ветке `0.1.34`), если сборка не передала другое значение через `-X`. Поле `core` — `yotacore.SingBoxVersion`, сейчас `1.14.9`. В ответах `hello` и `version` поля `coreFork` и `coreExperimental` указывают версию форка и экспериментальный статус ядра. У старых демонов эти поля могут отсутствовать.
 
 Пример `0.2.0` в черновике задания не является обязательной версией демона.
 
@@ -44,7 +44,7 @@
 Успех:
 
 ```json
-{"id":1,"result":{"proto":1,"daemon":"0.1.33","core":"1.14.9","coreFork":"1.14.9-yotavpn.2","coreExperimental":true,"platform":"linux","capabilities":["tun"],"state":"stopped"}}
+{"id":1,"result":{"proto":1,"daemon":"0.1.34","core":"1.14.9","coreFork":"1.14.9-yotavpn.2","coreExperimental":true,"platform":"linux","capabilities":["tun"],"state":"stopped"}}
 ```
 
 Ошибка:
@@ -133,7 +133,7 @@
 
 ### `version`
 
-Без параметров. `result`: `{"daemon":"0.1.33","core":"1.14.9","coreFork":"1.14.9-yotavpn.2","coreExperimental":true,"protocol":1}`.
+Без параметров. `result`: `{"daemon":"0.1.34","core":"1.14.9","coreFork":"1.14.9-yotavpn.2","coreExperimental":true,"protocol":1}`.
 
 Неизвестный `method` — `unknown_method`.
 
