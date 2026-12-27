@@ -93,6 +93,52 @@ def wait_for_listener(network, address, port):
     raise RuntimeError(f"Fixture at {address}:{port} did not start")
 
 
+def wait_for_uplink(client):
+    # IPv6 duplicate address detection can add a local fe80:: route after
+    # link-up. Take the baseline only once the fixture's address settles.
+    deadline = time.monotonic() + 5
+    while True:
+        addresses = ip("-n", client, "-6", "-o", "addr", "show", "dev", "uplink")
+        if "dadfailed" in addresses:
+            raise AssertionError(f"IPv6 address conflict on uplink: {addresses}")
+        if "tentative" not in addresses:
+            return
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"IPv6 address still tentative on uplink: {addresses}")
+        time.sleep(0.05)
+
+
+def routing_state(client):
+    return {
+        "IPv4 rules": ip("-n", client, "-4", "rule", "show"),
+        "IPv6 rules": ip("-n", client, "-6", "rule", "show"),
+        "routes": ip("-n", client, "route", "show", "table", "all"),
+    }
+
+
+def wait_for_cleanup(client, baseline, timeout=2):
+    # Process exit and removal of the TUN link need not be visible in the
+    # same netlink dump. Never delete or filter a residual link or route.
+    start = time.monotonic()
+    attempts = 0
+    while True:
+        attempts += 1
+        links = ip("-n", client, "link", "show")
+        current = routing_state(client)
+        changes = [key for key, value in current.items() if value != baseline[key]]
+        elapsed = time.monotonic() - start
+        if "yotavpn0" not in links and not changes:
+            if attempts > 1:
+                print(f"TUN cleanup observed after {elapsed:.3f}s ({attempts} checks)")
+            return
+        if elapsed >= timeout:
+            details = [f"{key} before: {baseline[key]!r}, after: {current[key]!r}" for key in changes]
+            if "yotavpn0" in links:
+                details.append(f"remaining yotavpn0: {links}")
+            raise AssertionError(f"TUN cleanup incomplete after {elapsed:.3f}s: " + "\n".join(details))
+        time.sleep(0.05)
+
+
 def check(helper, yotacheck, username):
     user = pwd.getpwnam(username)
     assert user.pw_uid != 0, "Run the TUN process with a regular desktop UID"
@@ -145,8 +191,8 @@ def check(helper, yotacheck, username):
         ip("-n", client, "link", "set", "uplink", "up")
         ip("-n", server, "link", "set", "peer", "up")
         ip("-n", client, "route", "add", "default", "via", upstream)
-        rules = [ip("-n", client, family, "rule", "show") for family in ("-4", "-6")]
-        route = ip("-n", client, "route", "show", "table", "all")
+        wait_for_uplink(client)
+        baseline = routing_state(client)
 
         with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as stack:
             config = Path(directory, "server.json")
@@ -187,9 +233,7 @@ def check(helper, yotacheck, username):
                     except subprocess.TimeoutExpired:
                         tun.kill()
                         raise
-            assert "yotavpn0" not in ip("-n", client, "link", "show")
-            assert [ip("-n", client, family, "rule", "show") for family in ("-4", "-6")] == rules
-            assert ip("-n", client, "route", "show", "table", "all") == route
+            wait_for_cleanup(client, baseline)
     print("Linux TUN traffic, DNS and route cleanup verified")
 
 

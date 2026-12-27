@@ -31,10 +31,7 @@ class NetworkWatch {
   void setEnabled(bool enabled) {
     if (enabled == (_timer != null)) return;
     if (!enabled) {
-      _epoch++;
-      final pending = _pending;
-      if (pending != null && !pending.isCompleted) pending.complete(null);
-      _pending = null;
+      _cancelSample();
       _timer?.cancel();
       _timer = null;
       _previous = null;
@@ -48,14 +45,31 @@ class NetworkWatch {
     unawaited(sample());
   }
 
-  Future<void> sample() async {
+  void _cancelSample() {
+    _epoch++;
+    final pending = _pending;
+    if (pending != null && !pending.isCompleted) pending.complete(null);
+    _pending = null;
+  }
+
+  /// A read started before suspend may still be pending. Refresh addresses
+  /// before asking the host to probe, so one resume never requests both checks.
+  Future<void> resume(void Function() onUnchanged) async {
+    if (_timer == null) {
+      onUnchanged();
+      return;
+    }
+    _cancelSample();
+    await sample(onUnchanged: onUnchanged);
+  }
+
+  Future<void> sample({void Function()? onUnchanged}) async {
     if (_timer == null || _pending != null) return;
     final epoch = _epoch;
     final now = _clock();
     final gap =
         _previous != null &&
         now.difference(_previous!) >= const Duration(seconds: 15);
-    _previous = now;
     final pending = Completer<String?>();
     _pending = pending;
     final deadline = Timer(const Duration(seconds: 4), () {
@@ -82,9 +96,15 @@ class NetworkWatch {
       if (_epoch == epoch) _pending = null;
     }
     if (_epoch != epoch) return;
+    // A periodic read cancelled by resume must not consume the sleep gap.
+    _previous = now;
     final changed =
         next != null && next.isNotEmpty && _last != null && next != _last;
     if (next != null) _last = next;
-    if (changed || (gap && next != '')) onChange();
+    if (changed || (gap && next != '')) {
+      onChange();
+    } else if (next != '') {
+      onUnchanged?.call();
+    }
   }
 }

@@ -306,6 +306,7 @@ jobs:
       - name: Test installed Linux TUN and route cleanup in network namespaces
         run: |
           set -euo pipefail
+          python3 app/tool/test_linux_tun.py
           deb=(app/dist/*.deb)
           sudo apt-get install -y "./${deb[0]}"
           helper=/usr/libexec/yotavpn/yotavpn-tun

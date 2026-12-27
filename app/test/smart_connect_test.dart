@@ -301,6 +301,7 @@ void main() {
       SmartConnectMode mode = SmartConnectMode.manual,
       _StatsStore? store,
       DateTime Function()? clock,
+      Future<bool> Function()? internet,
       bool Function(String configJson)? reject,
     }) async {
       online = true;
@@ -314,7 +315,7 @@ void main() {
         store: store ?? ProfileStore(secrets: MemorySecretStore()),
         systemProxy: NoopSystemProxy(),
         diagnosticsEnabled: true,
-        hasInternet: () async => online,
+        hasInternet: internet ?? () async => online,
         clock: clock ?? () => now,
         measureConnection: (_) async => 30,
         measureTag: (CoreDiagnostics diagnostics, String tag) {
@@ -630,6 +631,56 @@ void main() {
       await tester.pump();
       expect(state.activeProfile?.id, 'a');
       expect(state.profiles.firstWhere((profile) => profile.id == 'a').consecutiveErrors, 0);
+    });
+
+    testWidgets('a network switch during offline lookup rechecks once before waiting', (tester) async {
+      final result = Completer<bool>();
+      var lookups = 0;
+      final state = await open(
+        [_profile('A', id: 'a', group: 'eu')],
+        mode: SmartConnectMode.group,
+        internet: () async {
+          if (++lookups == 2) return result.future;
+          return true;
+        },
+      );
+      await state.connect();
+      core.setStatus(CoreStatus.error);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      expect(lookups, 2);
+      await state.networkChanged();
+      await state.networkChanged();
+      result.complete(false);
+      await tester.pump();
+      expect(lookups, 3);
+      expect(core.started, hasLength(2));
+      expect(state.activeProfile?.id, 'a');
+      await tester.pump(const Duration(seconds: 16));
+      expect(core.started, hasLength(2));
+      await state.shutdown();
+    });
+
+    testWidgets('disabling recovery during the connectivity lookup prevents a late dial', (tester) async {
+      final result = Completer<bool>();
+      var lookups = 0;
+      final state = await open(
+        [_profile('A', id: 'a', group: 'eu')],
+        mode: SmartConnectMode.group,
+        internet: () async => ++lookups == 1 ? true : result.future,
+      );
+      await state.connect();
+      core.setStatus(CoreStatus.error);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      expect(lookups, 2);
+      await state.updateSettings((s) => s.copyWith(autoReconnect: false));
+      result.complete(true);
+      await tester.pump();
+      await tester.pump(const Duration(minutes: 1));
+      expect(core.started, hasLength(1));
+      expect(state.reconnecting, isFalse);
+      expect(state.isActive, isFalse);
     });
 
     testWidgets('a dead control page does not replace a running server', (tester) async {
