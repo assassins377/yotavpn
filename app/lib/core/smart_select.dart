@@ -40,12 +40,19 @@ int smartScore(Profile profile, ProfileCheckState state, DateTime now) {
     score += 20000 - delay.clamp(0, 20000);
   }
   final connected = profile.connectedAt;
-  if (connected != null) {
+  if (connected != null && !connected.isAfter(now)) {
     final ageHours = now.toUtc().difference(connected.toUtc()).inHours;
     if (ageHours >= 0 && ageHours < 48) score += 15000 - ageHours * 200;
   }
   return score - profile.consecutiveErrors * 80000;
 }
+
+bool inSmartSource(Profile profile, SmartConnectMode mode, String? subscriptionId, String? group) => switch (mode) {
+  SmartConnectMode.manual => false,
+  SmartConnectMode.subscription => subscriptionId != null && profile.subscriptionId == subscriptionId,
+  SmartConnectMode.group => group != null && group.isNotEmpty && profile.customGroup == group,
+  SmartConnectMode.favorites => profile.favorite,
+};
 
 SmartPlan chooseSmartPlan({
   required SmartConnectMode mode,
@@ -57,18 +64,7 @@ SmartPlan chooseSmartPlan({
   Set<String> exclude = const {},
   bool allowExperimental = false,
 }) {
-  final pool = switch (mode) {
-    SmartConnectMode.manual => const <Profile>[],
-    SmartConnectMode.subscription => [
-      for (final profile in profiles)
-        if (subscriptionId != null && profile.subscriptionId == subscriptionId) profile,
-    ],
-    SmartConnectMode.group => [
-      for (final profile in profiles)
-        if (group != null && group.isNotEmpty && profile.customGroup == group) profile,
-    ],
-    SmartConnectMode.favorites => [for (final profile in profiles) if (profile.favorite) profile],
-  };
+  final pool = profiles.where((profile) => inSmartSource(profile, mode, subscriptionId, group)).toList();
   final sourceName = switch (mode) {
     SmartConnectMode.subscription => 'выбранной подписке',
     SmartConnectMode.group => 'выбранной группе',
@@ -89,9 +85,13 @@ SmartPlan chooseSmartPlan({
         : 'В этом поиске больше нет кандидатов.';
     return SmartPlan(chain: const [], explanation: explanation);
   }
+  final byId = {for (final profile in profiles) profile.id: profile};
   final ranked = [
     for (final profile in waiting)
-      (profile: profile, state: effectiveCheckState(profile, stats[profile.id], now)),
+      (
+        profile: applyStat(profile, stats[profile.id], byId: byId),
+        state: effectiveCheckState(profile, stats[profile.id], now, byId: byId),
+      ),
   ];
   final usable = ranked.where((item) => item.state != ProfileCheckState.badConfig).toList();
   if (usable.isEmpty) {
@@ -103,7 +103,7 @@ SmartPlan chooseSmartPlan({
     if (byScore != 0) return byScore;
     final byDelay = _delay(a.profile).compareTo(_delay(b.profile));
     if (byDelay != 0) return byDelay;
-    final byConnected = _connected(b.profile).compareTo(_connected(a.profile));
+    final byConnected = _connected(b.profile, now).compareTo(_connected(a.profile, now));
     if (byConnected != 0) return byConnected;
     return a.profile.id.compareTo(b.profile.id);
   });
@@ -122,4 +122,7 @@ SmartPlan chooseSmartPlan({
 
 int _delay(Profile profile) => profile.delayMs ?? 1 << 30;
 
-int _connected(Profile profile) => profile.connectedAt?.millisecondsSinceEpoch ?? 0;
+int _connected(Profile profile, DateTime now) {
+  final at = profile.connectedAt;
+  return at == null || at.isAfter(now) ? 0 : at.millisecondsSinceEpoch;
+}

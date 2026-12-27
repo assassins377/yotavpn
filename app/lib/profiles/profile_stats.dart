@@ -41,7 +41,8 @@ class ProfileStat {
   /// Keeps [current] when [incoming] was started before the result already stored.
   static ProfileStat prefer(ProfileStat? current, ProfileStat incoming) {
     if (current == null) return incoming;
-    final mark = current.checkedAt ?? current.startedAt;
+    final checked = current.checkedAt;
+    final mark = checked != null && checked.isAfter(current.startedAt) ? checked : current.startedAt;
     if (incoming.startedAt.isBefore(mark)) return current;
     return incoming;
   }
@@ -81,8 +82,25 @@ int? _nonNegative(Object? value) {
 }
 
 /// Fingerprint of the connection. A rename does not change it. A new password does.
-String connectionStamp(Profile profile) {
-  final bytes = utf8.encode(profile.connectionKey);
+String connectionStamp(Profile profile, {Map<String, Profile> byId = const {}}) {
+  // Preserve existing single-server records. A cascade depends on each hop,
+  // even when a subscription changes its credentials but keeps its id.
+  var key = profile.connectionKey;
+  if (profile.detourId != null) {
+    final path = [key];
+    final seen = {profile.id};
+    var id = profile.detourId;
+    while (id != null) {
+      path.add(id);
+      if (!seen.add(id)) break;
+      final hop = byId[id];
+      if (hop == null) break;
+      path.add(hop.connectionKey);
+      id = hop.detourId;
+    }
+    key = jsonEncode(path);
+  }
+  final bytes = utf8.encode(key);
   var hash = 0xcbf29ce484222325;
   for (final byte in bytes) {
     hash ^= byte;
@@ -91,10 +109,10 @@ String connectionStamp(Profile profile) {
   return hash.toRadixString(16).padLeft(16, '0');
 }
 
-ProfileCheckState effectiveCheckState(Profile profile, ProfileStat? stat, DateTime now, {bool checking = false}) {
+ProfileCheckState effectiveCheckState(Profile profile, ProfileStat? stat, DateTime now, {bool checking = false, Map<String, Profile> byId = const {}}) {
   if (checking) return ProfileCheckState.checking;
   // A changed password, port or transport must not keep the previous verdict.
-  if (stat != null && stat.stamp != connectionStamp(profile)) return ProfileCheckState.unchecked;
+  if (stat != null && stat.stamp != connectionStamp(profile, byId: byId)) return ProfileCheckState.unchecked;
   final state =
       stat?.state ??
       (profile.delayMs != null && profile.checkedAt != null ? ProfileCheckState.available : ProfileCheckState.unchecked);
@@ -110,8 +128,8 @@ ProfileCheckState effectiveCheckState(Profile profile, ProfileStat? stat, DateTi
 }
 
 /// A successful session. It clears the error streak and does not invent a delay.
-ProfileStat recordConnection(Profile profile, ProfileStat? current, DateTime at) {
-  final stamp = connectionStamp(profile);
+ProfileStat recordConnection(Profile profile, ProfileStat? current, DateTime at, {Map<String, Profile> byId = const {}}) {
+  final stamp = connectionStamp(profile, byId: byId);
   final base = current != null && current.stamp == stamp ? current : null;
   return ProfileStat(
     stamp: stamp,
@@ -146,13 +164,15 @@ ProfileStat? nextStat({
   required DateTime finishedAt,
   int? delayMs,
   required String stampAtStart,
+  Map<String, Profile> byId = const {},
 }) {
   if (outcome == ProfileCheckState.checking || outcome == ProfileCheckState.blocked) return current;
-  if (stampAtStart != connectionStamp(profile)) return current;
+  if (stampAtStart != connectionStamp(profile, byId: byId)) return current;
   final base = current != null && current.stamp == stampAtStart ? current : null;
-  final keepDelay = base != null ? base.delayMs : profile.delayMs;
-  final keepConnected = base != null ? base.connectedAt : profile.connectedAt;
-  final errors = base?.consecutiveErrors ?? profile.consecutiveErrors;
+  // Only legacy profiles without a stats record can supply their own values.
+  final keepDelay = current == null ? profile.delayMs : base?.delayMs;
+  final keepConnected = current == null ? profile.connectedAt : base?.connectedAt;
+  final errors = current == null ? profile.consecutiveErrors : (base?.consecutiveErrors ?? 0);
   final ProfileStat incoming;
   switch (outcome) {
     case ProfileCheckState.available:
@@ -195,8 +215,11 @@ ProfileStat? nextStat({
   return ProfileStat.prefer(base, incoming);
 }
 
-Profile applyStat(Profile profile, ProfileStat? stat) {
-  if (stat == null || stat.stamp != connectionStamp(profile)) return profile;
+Profile applyStat(Profile profile, ProfileStat? stat, {Map<String, Profile> byId = const {}}) {
+  if (stat == null) return profile;
+  if (stat.stamp != connectionStamp(profile, byId: byId)) {
+    return profile.copyWith(clearDelay: true, clearCheckedAt: true, clearConnectedAt: true, consecutiveErrors: 0);
+  }
   return profile.copyWith(
     delayMs: stat.delayMs,
     clearDelay: stat.delayMs == null,

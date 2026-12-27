@@ -482,6 +482,92 @@ void main() {
       expect(core.started, hasLength(1));
     });
 
+    test('broken cascades skip two windows without starting an invalid core', () async {
+      final profiles = [
+        for (var i = 0; i < 6; i++)
+          _profile('Broken$i', id: 'a$i', group: 'eu').copyWith(detourId: 'missing'),
+        _profile('Working', id: 'b', group: 'eu'),
+        _profile('Outside', id: 'c', group: 'other', checkedAt: now, delayMs: 1),
+      ];
+      final state = await open(profiles, mode: SmartConnectMode.group);
+      await state.connect();
+      expect(state.activeProfile?.id, 'b');
+      expect(core.started, hasLength(1));
+      expect(state.smartExplanation, contains('Working'));
+      expect(state.smartExplanation, isNot(contains('Broken')));
+    });
+
+    test('invalid candidates still consume the bounded search windows', () async {
+      final profiles = [
+        for (var i = 0; i < smartGroupLimit * smartCandidateLimit; i++)
+          _profile('Broken$i', id: 'a$i', group: 'eu').copyWith(detourId: 'missing'),
+        _profile('OutsideBudget', id: 'b', group: 'eu'),
+      ];
+      final state = await open(profiles, mode: SmartConnectMode.group);
+      await state.connect();
+      expect(core.started, isEmpty);
+      expect(state.lastError, isNotNull);
+      expect(state.reconnecting, isFalse);
+    });
+
+    test('the first health measurement updates the active profile without another dial', () async {
+      final state = await open([_profile('Alpha', id: 'a', group: 'eu')], mode: SmartConnectMode.group);
+      await state.connect();
+      expect(state.profiles.single.delayMs, isNull);
+      await state.checkConnection();
+      expect(state.profiles.single.delayMs, 30);
+      expect(state.profiles.single.checkedAt, now);
+      expect(core.started, hasLength(1));
+      expect(calls, 0);
+      await state.checkServer('a');
+      expect(state.profiles.single.delayMs, 40);
+      await state.checkConnection();
+      expect(state.profiles.single.delayMs, 40);
+      expect(core.started, hasLength(1));
+    });
+
+    test('changing a hop while a probe is in flight discards its delay', () async {
+      final entry = _profile('Entry', id: 'entry');
+      final exit = _profile('Exit', id: 'exit').copyWith(detourId: entry.id);
+      final state = await open([exit, entry]);
+      gate = Completer<int>();
+      final pending = state.checkServer(exit.id);
+      for (var i = 0; i < 20 && calls == 0; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(calls, 1);
+      state.profiles = [exit, _profile('Entry', id: entry.id, password: 'changed')];
+      gate!.complete(4);
+      await pending;
+      expect(state.profiles.first.delayMs, isNull);
+      expect(state.checkState(state.profiles.first), ProfileCheckState.unchecked);
+    });
+
+    test('a changed cascade cannot inherit delay or errors from the old route', () {
+      final exit = _profile('Exit', id: 'exit', delayMs: 42, checkedAt: now).copyWith(detourId: 'via');
+      final old = _profile('Via', id: 'via', password: 'old');
+      final changed = _profile('Via', id: 'via', password: 'new');
+      final byId = {'via': changed};
+      final previous = ProfileStat(
+        stamp: connectionStamp(exit, byId: {'via': old}),
+        state: ProfileCheckState.timeout, delayMs: 42, startedAt: now, consecutiveErrors: 3,
+      );
+      final next = nextStat(
+        profile: exit, current: previous, byId: byId, outcome: ProfileCheckState.timeout,
+        startedAt: now, finishedAt: now, stampAtStart: connectionStamp(exit, byId: byId),
+      );
+      expect(next!.delayMs, isNull);
+      expect(next.consecutiveErrors, 1);
+    });
+
+    test('future connections never win by bonus or tie break', () {
+      final future = _profile('Future', id: 'b', favorite: true, connectedAt: now.add(const Duration(minutes: 5)));
+      final other = _profile('Other', id: 'a', favorite: true);
+      expect(smartScore(future, ProfileCheckState.unchecked, now), smartScore(other, ProfileCheckState.unchecked, now));
+      final plan = chooseSmartPlan(mode: SmartConnectMode.favorites, profiles: [future, other], stats: {}, now: now);
+      expect(plan.profile?.id, 'a');
+    });
+
     test('no internet refuses automatic connect without blaming a server', () async {
       final profile = _profile('Alpha', id: 'a', group: 'eu');
       final state = await open([profile], mode: SmartConnectMode.group);

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'core_service.dart';
 import 'routed_connection.dart';
 
 typedef TrafficSample = ({int upload, int download});
@@ -47,9 +48,10 @@ class CoreDiagnostics {
     if (response.statusCode == HttpStatus.gatewayTimeout) {
       throw const ProbeHttpException.timeout();
     }
-    if (response.statusCode != HttpStatus.ok) {
+    if (response.statusCode == HttpStatus.serviceUnavailable) {
       throw const ProbeHttpException.unavailable();
     }
+    if (response.statusCode != HttpStatus.ok) throw const ProbeUnavailable();
     return response;
   }
 
@@ -130,12 +132,13 @@ class CoreDiagnostics {
     for (final url in controlUrls) {
       try {
         final delay = await measureDelay(tag: tag, url: url, timeoutMs: 4000);
-        outcomes.add(ControlProbe(succeeded: delay > 0, timedOut: false));
-        if (delay > 0) return delay;
+        if (delay <= 0) throw const ProbeUnavailable();
+        return delay;
       } on ProbeHttpException catch (error) {
         outcomes.add(ControlProbe(succeeded: false, timedOut: error.timedOut));
       } catch (_) {
-        outcomes.add(const ControlProbe(succeeded: false, timedOut: true));
+        // The local API did not return a verdict for this outbound.
+        throw const ProbeUnavailable();
       }
     }
     final dnsResolved = dnsProbe ? await dnsThroughCore() : true;

@@ -171,6 +171,7 @@ class _ProfileCheckPanelState extends State<_ProfileCheckPanel> {
         const SizedBox(height: 8),
         Text('$_network\n${result.steps}'),
         Text(result.status.label),
+        if (result.hint case final hint?) Text(hint),
         TextButton(
           onPressed: () => _copy(result),
           child: const Text('Скопировать отчёт'),

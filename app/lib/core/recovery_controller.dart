@@ -14,14 +14,11 @@ typedef RecoveryState = ({
 
 /// Automatic failover stays inside this controller. Manual mode ignores it.
 class RecoveryPolicy {
-  const RecoveryPolicy({required this.manual, required this.internet, this.fallback, this.extend});
+  const RecoveryPolicy({required this.manual, required this.internet, this.fallback});
 
   final bool manual;
   final bool internet;
   final ConnectionSnapshot? Function(ConnectionSnapshot failed)? fallback;
-
-  /// Next group after [fallback] has nowhere left inside the current window.
-  final ConnectionSnapshot? Function(ConnectionSnapshot failed)? extend;
 }
 
 /// Owns the retry policy and health probes. Actual restarts use the same
@@ -32,9 +29,15 @@ class RecoveryController {
     required this._restore,
     required this._onChange,
     this._readPolicy,
+    this._onMeasured,
+    DateTime Function()? clock,
     Future<int> Function(CoreDiagnostics)? measureConnection,
-  }) : _measureConnection = measureConnection ?? _measureHealth;
+  }) : _clock = clock ?? DateTime.now,
+       _measureConnection = measureConnection ?? _measureHealth;
 
+  final DateTime Function() _clock;
+  final void Function(ConnectionSnapshot, int, DateTime)? _onMeasured;
+  bool _reported = false;
   final RecoveryState Function() _readState;
   final Future<void> Function(ConnectionSnapshot) _restore;
   final void Function() _onChange;
@@ -100,6 +103,9 @@ class RecoveryController {
   void clearProbe() {
     _cancelProbe();
     _delayMs = null;
+    _reported = false;
+    _healthFailures = 0;
+    _hasSuccessfulProbe = false;
   }
 
   void watch() {
@@ -146,10 +152,21 @@ class RecoveryController {
     _cancelProbe();
     final epoch = _networkEpoch;
     _checkingConnection = true;
+    final started = _clock();
+    var localFailure = false;
     int? delay;
     try {
-      final measured = await _measureConnection(session).timeout(const Duration(seconds: 20));
-      if (measured >= 0) delay = measured;
+      final measured = await _measureConnection(session).timeout(
+        const Duration(seconds: 20),
+        onTimeout: () => throw const ProbeUnavailable(),
+      );
+      if (measured > 0) {
+        delay = measured;
+      } else {
+        localFailure = true;
+      }
+    } on ProbeUnavailable {
+      localFailure = true;
     } on TunnelProbeException catch (error) {
       if (epoch == _networkEpoch) _probeKind = error.kind;
     } catch (_) {
@@ -163,6 +180,15 @@ class RecoveryController {
     }
 
     if (epoch != _networkEpoch) return;
+    if (localFailure) {
+      _healthFailures = 0;
+      _scheduleProbe(const Duration(seconds: 45));
+      return;
+    }
+    if (delay != null && !_reported) {
+      _reported = true;
+      _onMeasured?.call(active, delay, started);
+    }
     final delayChanged = _delayMs != delay;
     _delayMs = delay;
     if (current.enabled) {
@@ -272,9 +298,7 @@ class RecoveryController {
       return;
     }
     if (_confirmed && _sameServerAttempts >= 1) {
-      final followed = policy.fallback?.call(interrupted);
-      final opened = followed == null ? policy.extend?.call(interrupted) : null;
-      final next = followed ?? opened;
+      final next = policy.fallback?.call(interrupted);
       if (next == null) {
         _exhausted = true;
         _snapshot = null;

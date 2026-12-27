@@ -116,10 +116,11 @@ class AppState extends ChangeNotifier {
       clock: _clock,
       readStats: () => _stats,
       onConnected: _rememberConnection,
+      onMeasured: (sample) => unawaited(_applySamples([sample])),
       prepareRuleSets: _prepareRuleSets,
       resolvectlRunner: resolvectlRunner,
     );
-    _probe = ProfileProbe(measure: _connection.measureBatch, now: _clock);
+    _probe = ProfileProbe(measure: _connection.measureBatch);
     bindAppLocalProxyPort(_appLocalProxyPort);
     _logs.listenToCore(core.logs);
     _performance?.prime(CoreStatus.stopped);
@@ -178,6 +179,7 @@ class AppState extends ChangeNotifier {
   final Map<String, ProfileStat> _stats = {};
   String? _statsSaveError;
   String? _smartExplanation;
+  String? _plannedId;
   String? _checkNote;
   int _autoEpoch = 0;
   Future<void>? _autoConnect;
@@ -412,7 +414,13 @@ class AppState extends ChangeNotifier {
   bool get reconnecting => _connection.recovering != null;
   String? get failoverReason => _connection.failoverReason;
   bool get recoveryExhausted => _connection.recoveryExhausted;
-  String? get smartExplanation => _smartExplanation;
+  String? get smartExplanation {
+    final active = _connection.active?.profile;
+    if (active != null && _plannedId != null && active.id != _plannedId) {
+      return 'Выбран резервный профиль «${active.name}».';
+    }
+    return _smartExplanation;
+  }
   bool get checkingServers => _probe.running;
   int get checksDone => _probe.done;
   int get checksTotal => _probe.total;
@@ -434,6 +442,7 @@ class AppState extends ChangeNotifier {
     _stats[profile.id],
     _clock(),
     checking: _probe.isChecking(profile.id),
+    byId: profile.detourId == null ? const {} : _catalog,
   );
 
   bool get isLoadingProfiles => _profiles.isLoadingProfiles;
@@ -481,7 +490,7 @@ class AppState extends ChangeNotifier {
           ..clear()
           ..addAll(await store.loadStats());
         if (_profiles.profilesLoadError == null) {
-          _profiles.useLoadedProfiles([for (final profile in _profiles.profiles) _displayProfile(profile)]);
+          _profiles.useLoadedProfiles(_displayProfiles());
         }
       } catch (error) {
         _profiles.failProfiles(error);
@@ -607,6 +616,8 @@ class AppState extends ChangeNotifier {
 
   Future<void> connect() {
     if (settings.smartMode == SmartConnectMode.manual) {
+      _plannedId = null;
+      _smartExplanation = null;
       _connection.clearChain();
       if (!_probe.running) return _connection.connect();
       return _probe.cancel().then((_) => _connection.connect());
@@ -647,6 +658,7 @@ class AppState extends ChangeNotifier {
       group: settings.smartGroup,
       allowExperimental: settings.allowExperimentalCandidates,
     );
+    _plannedId = plan.profile?.id;
     _smartExplanation = plan.explanation;
     _signals.ping();
     if (plan.profile == null) {
@@ -700,12 +712,11 @@ class AppState extends ChangeNotifier {
     await pending;
   }
 
-  Profile _displayProfile(Profile profile) {
-    final stat = _stats[profile.id];
-    if (stat != null && stat.stamp != connectionStamp(profile)) {
-      return profile.copyWith(clearDelay: true, clearCheckedAt: true, clearConnectedAt: true, consecutiveErrors: 0);
-    }
-    return applyStat(profile, stat);
+  Map<String, Profile> get _catalog => {for (final p in profiles) p.id: p};
+
+  List<Profile> _displayProfiles() {
+    final byId = _catalog;
+    return [for (final profile in profiles) applyStat(profile, _stats[profile.id], byId: byId)];
   }
 
   void _rememberConnection(Profile profile) {
@@ -714,9 +725,13 @@ class AppState extends ChangeNotifier {
       _ruleSetsNeedReconnect = false;
       _signals.ping();
     }
-    final live = profiles.where((item) => item.id == profile.id).firstOrNull;
-    if (live == null || connectionStamp(live) != connectionStamp(profile)) return;
-    _stats[live.id] = recordConnection(live, _stats[live.id], _clock());
+    final byId = _catalog;
+    final live = byId[profile.id];
+    final active = _connection.active;
+    if (live == null || active == null) return;
+    final stamp = connectionStamp(profile, byId: {for (final p in active.profiles) p.id: p});
+    if (connectionStamp(live, byId: byId) != stamp) return;
+    _stats[live.id] = recordConnection(live, _stats[live.id], _clock(), byId: byId);
     _showStats();
     unawaited(_persistStats());
   }
@@ -736,6 +751,7 @@ class AppState extends ChangeNotifier {
         finishedAt: _clock(),
         delayMs: sample.delayMs,
         stampAtStart: sample.stamp,
+        byId: byId,
       );
       if (next == null || next == _stats[profile.id]) continue;
       _stats[profile.id] = next;
@@ -747,7 +763,7 @@ class AppState extends ChangeNotifier {
   }
 
   void _showStats() {
-    _profiles.showMeasured([for (final profile in profiles) _displayProfile(profile)]);
+    _profiles.showMeasured(_displayProfiles());
   }
 
   Future<void> _persistStats() async {

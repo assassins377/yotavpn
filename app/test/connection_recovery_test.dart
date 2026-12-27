@@ -218,6 +218,27 @@ void main() {
     expect(core.retries, 0);
   });
 
+  testWidgets('a local diagnostic failure never restarts a healthy manual session', (tester) async {
+    final core = _Core();
+    var available = true;
+    final state = await _ready(core, measure: (_) async {
+      if (!available) throw const ProbeUnavailable();
+      return 25;
+    });
+    await state.connect();
+    await state.checkConnection();
+    final secret = state.diagnostics!.secret;
+    available = false;
+    await state.checkConnection();
+    await state.checkConnection();
+    await tester.pump(const Duration(seconds: 10));
+    expect(core.retries, 0);
+    expect(state.reconnecting, isFalse);
+    expect(state.diagnostics!.secret, secret);
+    expect(state.profiles.first.delayMs, 25);
+    await state.shutdown();
+  });
+
   testWidgets('an unreachable established tunnel is restored after two failed probes', (tester) async {
     final core = _Core();
     var reachable = true;

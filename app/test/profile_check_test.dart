@@ -40,6 +40,25 @@ void main() {
     }
   });
 
+  test('entry guidance for XHTTP and REALITY never copies server parameters', () async {
+    final entry = Profile(
+      name: 'Private entry', type: ProfileType.vless, server: 'hidden.example', port: 443,
+      uuid: profile.uuid, transport: 'xhttp', security: 'reality', path: '/private-path',
+      publicKey: 'private-value', shortId: '0123abcd', sni: 'sni.example',
+    );
+    final exit = profile.copyWith(detourId: entry.id);
+    final result = await checkProfile(
+      exit, settings, generator: generator, profiles: [exit, entry],
+      resolve: (_) async => [publicAddress], checkPort: (_, _) async {},
+    );
+    for (final term in ['XHTTP', 'REALITY', 'SNI', 'Short ID']) {
+      expect(result.report, contains(term));
+    }
+    for (final value in [entry.server, entry.path, entry.publicKey, entry.shortId, entry.sni, entry.uuid]) {
+      expect(result.report, isNot(contains(value)));
+    }
+  });
+
   test('TCP diagnostics skip non-public addresses returned by DNS', () async {
     for (final host in [
       '127.0.0.1',
@@ -139,6 +158,7 @@ void main() {
       checkPort: (_, _) async => fail('TCP is skipped'),
     );
     expect(result.status, ProfileCheckStatus.udpResolved);
+    expect(result.hint, contains('UDP'));
   });
 
   test('a missing detour is detected before any lookup', () async {
