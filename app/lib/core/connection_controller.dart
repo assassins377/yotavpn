@@ -5,6 +5,7 @@ import 'dart:io';
 import '../config/app_settings.dart';
 import '../config/config_generator.dart';
 import '../config/rule_set_store.dart';
+import '../platform/linux_dns_check.dart';
 import '../platform/proxy_controller.dart';
 import '../platform/windows_tun.dart';
 import '../profiles/profile.dart';
@@ -83,6 +84,7 @@ class ConnectionController {
     bool? isWindows,
     bool Function()? isElevated,
     PrepareRuleSets? prepareRuleSets,
+    this._resolvectlRunner,
   }) : _isWindowsOverride = isWindows,
        // ignore: prefer_initializing_formals
        _prepareRuleSets = prepareRuleSets,
@@ -123,6 +125,13 @@ class ConnectionController {
   Map<String, String> _ruleSetFiles = const {};
   bool _localRuleSets = false;
   final bool Function() _isElevated;
+  final ResolvectlRunner? _resolvectlRunner;
+  int _linuxDnsCheck = 0;
+  String? _linuxDnsWarning;
+
+  /// Non-fatal warning after a Linux TUN start: the system DNS may bypass
+  /// the tunnel. Null when the check passed or does not apply.
+  String? get linuxDnsWarning => _linuxDnsWarning;
   bool get isWindows => _isWindowsOverride ?? (!isAndroid && Platform.isWindows);
 
   bool get _linuxTun => !isAndroid && !isWindows;
@@ -345,6 +354,8 @@ class ConnectionController {
     _diagnosticsSecret = null;
     diagnostics = null;
     _active = null;
+    _linuxDnsCheck++;
+    _linuxDnsWarning = null;
   }
 
   void autoReconnectChanged(bool enabled) {
@@ -370,7 +381,13 @@ class ConnectionController {
     }));
   }
 
-  Future<void> networkChanged() => _recovery.networkChanged();
+  Future<void> networkChanged() {
+    final active = _active;
+    if (!_closed && active != null && _core.currentStatus == CoreStatus.running) {
+      _scheduleLinuxDnsCheck(active.settings);
+    }
+    return _recovery.networkChanged();
+  }
 
   Future<void> checkConnection() async {
     // A direct lookup while the tunnel is up can leave the VPN. Refresh the
@@ -440,6 +457,7 @@ class ConnectionController {
     if (_closed || !isActive) return;
     await _remember();
     _onLog(CoreLogLine('info', 'Служба уже держит туннель. Окно показывает это подключение.'));
+    _scheduleLinuxDnsCheck(settings);
     _notify();
   }
 
@@ -642,6 +660,25 @@ class ConnectionController {
     _awaitingRunning = null;
     _onConnected?.call(active.profile);
     _search?.pause(_clock());
+    _scheduleLinuxDnsCheck(active.settings);
+  }
+
+  /// The Linux host supplies the OS runner. Simulated cores never spawn it.
+  void _scheduleLinuxDnsCheck(AppSettings settings) {
+    final runner = _resolvectlRunner;
+    if (runner == null || isAndroid || settings.mode != ConnectionMode.tun) return;
+    final token = ++_linuxDnsCheck;
+    final active = _active;
+    unawaited(() async {
+      final result = await checkLinuxTunDns(runner: runner);
+      if (_closed || token != _linuxDnsCheck || _active == null || _active != active) return;
+      if (_core.currentStatus != CoreStatus.running) return;
+      final warning = result.warning;
+      if (warning == _linuxDnsWarning) return;
+      _linuxDnsWarning = warning;
+      if (warning != null) _onLog(CoreLogLine('warn', warning));
+      _notify();
+    }());
   }
 
   Profile? _profileForConnect(ConnectionConfiguration current) {

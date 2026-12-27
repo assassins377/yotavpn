@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:yotavpn/config/app_settings.dart';
 import 'package:yotavpn/config/config_generator.dart';
+import 'package:yotavpn/config/route_rule.dart';
 import 'package:yotavpn/profiles/link_parser.dart';
 
 void main(List<String> args) {
@@ -38,6 +39,10 @@ void main(List<String> args) {
   const g = ConfigGenerator();
   final all = [entry, exit];
   final samples = {
+    'tun-android-dns': const ConfigGenerator(android: true)
+        .generateJson(entry, const AppSettings(blockEncryptedDns: true)),
+    'tun-linux-dns': const ConfigGenerator(linux: true)
+        .generateJson(entry, const AppSettings(blockEncryptedDns: true, enableIpv6: true, routeMode: RouteMode.all)),
     'tun': g.generateJson(exit, const AppSettings(), all: all),
     'tun-windows-apps': const ConfigGenerator(windows: true)
         .generateJson(exit, const AppSettings(directAppPaths: [r'C:\Games\Warface\Game.exe']), all: all),

@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'app_http_client.dart';
+
 import 'package:crypto/crypto.dart';
 
 const appVersion = '0.1.35';
@@ -97,7 +99,7 @@ class Release {
 }
 
 class ReleaseClient {
-  final _client = HttpClient()
+  final _client = createAppHttpClient()
     ..connectionTimeout = const Duration(seconds: 10)
     ..userAgent = 'YotaVPN/$appVersion';
   void close() => _client.close(force: true);

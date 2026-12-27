@@ -209,7 +209,7 @@ void main() {
     ];
     final selected = configOf(AppSettings(routeMode: RouteMode.selected, rules: user));
     expect((selected['route'] as Map)['final'], 'direct');
-    expect((selected['dns'] as Map)['final'], 'dns-local');
+    expect((selected['dns'] as Map)['final'], 'dns-remote');
     final rows = rulesOf(selected);
     final early = rows.indexWhere((row) => row['domain']?.toString() == '[early.example.com]');
     final late = rows.indexWhere((row) => row['domain']?.toString() == '[late.example.com]');

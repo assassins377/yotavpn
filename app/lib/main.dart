@@ -18,6 +18,7 @@ import 'core/work_log.dart';
 import 'profiles/profile.dart';
 import 'profiles/profile_store.dart' show ProfileStorageException;
 import 'ui/app_state.dart';
+import 'platform/linux_dns_check.dart';
 import 'platform/releases.dart';
 import 'ui/update_dialog.dart';
 import 'ui/session_dashboard.dart';
@@ -49,6 +50,7 @@ void main() async {
       stateFactory: () => AppState(
         core: core,
         diagnosticsEnabled: !fakeCoreEnabled,
+        resolvectlRunner: Platform.isLinux && !fakeCoreEnabled ? runResolvectlStatus : null,
         workLog: workLog,
         prepareRuleSets: rules?.prepare,
         readRuleSetTimes: rules?.readTimes,
@@ -86,7 +88,9 @@ class _YotaHostState extends State<YotaHost> {
   late final _network = NetworkWatch(() => unawaited(_state.networkChanged()));
 
   void _syncNetwork() => _network.setEnabled(
-    _state.settings.autoReconnect && (_state.isActive || _state.reconnecting),
+    (_state.settings.autoReconnect && (_state.isActive || _state.reconnecting)) ||
+        (Platform.isLinux && !fakeCoreEnabled && _state.isActive &&
+            _state.activeSettings?.mode == ConnectionMode.tun),
   );
 
   @override

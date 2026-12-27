@@ -105,6 +105,37 @@ void main() {
     });
   }
 
+  for (final status in ['running', 'starting', 'stopping', 'unknown', 'stopped']) {
+    test('recheck a pipe that appeared while opening the Windows DLL ($status)', () async {
+      final daemon = ScriptedDaemon()
+        ..state = status
+        ..coreFork = status == 'stopped' ? '1.14.9-yotavpn.2' : '1.14.9-yotavpn.1';
+      final transport = ScriptedTransport(daemon, refuse: true)..pipeMissing = true;
+      final core = _client(transport);
+      final selected = await selectWindowsCore(core, openBundled: () {
+        transport.refuse = false;
+        return _Bundled();
+      });
+      addTearDown(selected.dispose);
+      expect(selected, same(core));
+      expect(daemon.requests, isEmpty);
+      expect(daemon.stops, 0);
+      if (status == 'running') expect(core.currentStatus, CoreStatus.running);
+    });
+  }
+
+  test('missing pipe followed by access denied must not start a second core', () async {
+    final transport = ScriptedTransport(ScriptedDaemon(), refuse: true)..pipeMissing = true;
+    final core = _client(transport);
+    final selected = await selectWindowsCore(core, openBundled: () {
+      transport.pipeMissing = false;
+      return _Bundled();
+    });
+    addTearDown(selected.dispose);
+    expect(selected, same(core));
+    expect(transport.connects, 2);
+  });
+
   test('missing daemon: error, Russian message, never running', () async {
     final transport = ScriptedTransport(ScriptedDaemon(), refuse: true);
     final core = _client(transport);

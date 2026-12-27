@@ -55,7 +55,7 @@ QUERY = bytes.fromhex("523401000001000000000000") + b"\x05guard\x04test\x00\x00\
 
 def check_output(allowed):
     for family, host in [(socket.AF_INET, V4), (socket.AF_INET6, V6)]:
-        for port in (12345, 53):
+        for port in (12345, 53, 853, 443):
             with socket.socket(family, socket.SOCK_DGRAM) as sock:
                 try:
                     sock.sendto(QUERY if port == 53 else b"probe", (host, port))
@@ -112,15 +112,26 @@ def main():
         stack.callback(guard.wait, 5)
         stack.callback(guard.kill)
         assert guard.stdout.readline().strip() == "LOCKED"
+        old_index = socket.if_nametoindex("yotavpn0")
         proc.kill()
         proc.wait(5)
         for _ in range(100):
             if "yotavpn0" not in dict(socket.if_nameindex()).values():
                 break
             time.sleep(.05)
+        assert "yotavpn0" not in dict(socket.if_nameindex()).values()
+        assert guard.poll() is None
         daemon(stack, directory)
         assert policy() == before, policy()
         assert "dev wan0" in command("ip", "route", "get", "198.51.100.10")
+        check_output(False)
+        # Reuse the old numeric index on a different link after the TUN died.
+        # Neither plain DNS nor encrypted DNS should be allowed there.
+        command("ip", "link", "add", "name", "replacement", "index", str(old_index), "type", "dummy")
+        command("ip", "addr", "add", "203.0.113.1/24", "dev", "replacement")
+        command("ip", "link", "set", "replacement", "up")
+        command("ip", "route", "add", V4 + "/32", "dev", "replacement")
+        assert "dev replacement" in command("ip", "route", "get", V4)
         check_output(False)
         guard.stdin.close()
         assert guard.wait(5) == 0

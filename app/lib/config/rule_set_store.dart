@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../platform/app_http_client.dart';
 import 'app_settings.dart';
 import 'route_build.dart';
 import 'route_catalog.dart';
@@ -243,7 +244,7 @@ class RuleSetStore {
   }
 
   Future<List<int>> _httpGet(Uri url) async {
-    final client = HttpClient();
+    final client = createAppHttpClient();
     try {
       final request = await client.getUrl(url).timeout(const Duration(seconds: 20));
       final response = await request.close().timeout(const Duration(seconds: 20));
