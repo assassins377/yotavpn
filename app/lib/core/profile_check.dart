@@ -28,8 +28,10 @@ class ProfileCheckResult {
     required this.mode,
     required this.status,
     this.literal = false,
+    this.hint,
   });
   final bool literal;
+  final String? hint;
 
   final ProfileType type;
   final ConnectionMode mode;
@@ -41,7 +43,7 @@ class ProfileCheckResult {
       'YotaVPN · Проверка профиля\n'
       'Протокол ${type.name}\n'
       'Режим ${mode == ConnectionMode.tun ? 'TUN' : 'системный прокси'}\n'
-      '$steps\n${status.label}';
+      '$steps\n${status.label}${hint == null ? '' : '\n$hint'}';
 
   String get steps {
     final dns = switch (status) {
@@ -60,6 +62,23 @@ class ProfileCheckResult {
   }
 }
 
+// Only fixed guidance for the actual entry hop may reach the clipboard.
+String? _entryHint(ProfileCheckStatus status, Map<String, dynamic> endpoint) {
+  if (status == ProfileCheckStatus.udpResolved) {
+    return 'Для Hysteria2 и TUIC нужен UDP. Проверьте, разрешён ли он в этой сети и на порту сервера.';
+  }
+  if (status != ProfileCheckStatus.reachable) return null;
+  final hints = [
+    if (endpoint['transport'] case {'type': 'xhttp'})
+      'Для XHTTP сверьте путь и режим с настройками сервера. Проверьте поддержку XHTTP в установленном ядре.',
+    if (endpoint['tls'] case {'reality': {'enabled': true}})
+      'Для REALITY сверьте имя сервера (SNI), открытый ключ и Short ID с данными поставщика.'
+    else if (endpoint['tls'] case {'enabled': true})
+      'Для TLS проверьте имя сервера (SNI), срок действия сертификата и время на устройстве.',
+  ];
+  return hints.isEmpty ? null : hints.join(' ');
+}
+
 Future<ProfileCheckResult> checkProfile(
   Profile profile,
   AppSettings settings, {
@@ -69,14 +88,15 @@ Future<ProfileCheckResult> checkProfile(
   Future<void> Function(List<InternetAddress>, int)? checkPort,
 }) async {
   var literal = false;
+  var endpoint = <String, dynamic>{};
   ProfileCheckResult result(ProfileCheckStatus status) => ProfileCheckResult(
     type: profile.type,
     mode: settings.mode,
     status: status,
     literal: literal,
+    hint: _entryHint(status, endpoint),
   );
 
-  late final Map<String, dynamic> endpoint;
   try {
     final config = generator.generate(profile, settings, all: profiles);
     final outbounds = config['outbounds'] as List<Map<String, dynamic>>;

@@ -81,6 +81,7 @@ class ConnectionController {
     DateTime Function()? clock,
     Map<String, ProfileStat> Function()? readStats,
     this._onConnected,
+    void Function(ProbeSample)? onMeasured,
     bool? isWindows,
     bool Function()? isElevated,
     PrepareRuleSets? prepareRuleSets,
@@ -98,6 +99,14 @@ class ConnectionController {
       onChange: _notify,
       readPolicy: _policy,
       measureConnection: measureConnection,
+      clock: _clock,
+      onMeasured: (session, delay, started) => onMeasured?.call(ProbeSample(
+        id: session.profile.id,
+        outcome: ProfileCheckState.available,
+        startedAt: started,
+        stamp: connectionStamp(session.profile, byId: {for (final p in session.profiles) p.id: p}),
+        delayMs: delay,
+      )),
     );
     _status = _core.currentStatus;
     _statusSub = _core.status.listen(_onCoreStatus);
@@ -182,7 +191,7 @@ class ConnectionController {
 
   void noteInternet(bool online) => _internet = online;
 
-  /// Starts one search. [chain] is the first window. Later windows come from [extend].
+  /// Starts one search. [chain] is the first window. Later windows use the same source.
   void armSearch({
     required SmartConnectMode mode,
     required String? subscriptionId,
@@ -199,14 +208,13 @@ class ConnectionController {
     _rememberWindow(chain);
   }
 
-  void _rememberWindow(List<Profile> chain, {Iterable<String> alsoTried = const <String>[]}) {
+  void _rememberWindow(List<Profile> chain) {
     final search = _search;
     if (search != null) {
       search.groups++;
       for (final profile in chain) {
         search.tried.add(profile.id);
       }
-      search.tried.addAll(alsoTried);
     }
     _chain = List<Profile>.unmodifiable(chain);
   }
@@ -221,72 +229,51 @@ class ConnectionController {
     return RecoveryPolicy(
       manual: settings.smartMode == SmartConnectMode.manual,
       internet: _internet,
-      fallback: _fallback,
-      extend: _extend,
+      fallback: (failed) => _chooseCandidate(failed.settings, after: failed.profile.id),
     );
   }
 
-  ConnectionSnapshot? _extend(ConnectionSnapshot failed) {
+  /// Validate a candidate against one current catalog, including its hops.
+  /// Invalid configurations spend a window slot, but never start the core.
+  ConnectionSnapshot? _chooseCandidate(AppSettings settings, {String? after}) {
     final search = _search;
-    if (search == null) return null;
-    final now = _clock();
-    search.resume(now);
-    if (search.groups >= smartGroupLimit || search.attempts >= smartAttemptLimit || search.expired(now)) {
-      return null;
+    final first = _chain;
+    if (search == null || first == null) return null;
+    List<Profile> chain = first;
+    var index = 0;
+    if (after != null) {
+      index = chain.indexWhere((candidate) => candidate.id == after) + 1;
+      if (index == 0) return null;
     }
     final current = _readConfiguration();
-    final plan = chooseSmartPlan(
-      mode: search.mode,
-      profiles: current.profiles,
-      stats: _readStats(),
-      now: now,
-      subscriptionId: search.subscriptionId,
-      group: search.group,
-      exclude: search.tried,
-      allowExperimental: current.settings.allowExperimentalCandidates,
-    );
-    if (plan.chain.isEmpty) return null;
-    final viable = <Profile>[];
-    ConnectionSnapshot? chosen;
-    final skipped = <String>[];
-    for (final candidate in plan.chain) {
-      final live = current.profiles.where((profile) => profile.id == candidate.id).firstOrNull;
-      if (live == null) {
-        skipped.add(candidate.id);
-        continue;
+    final profiles = List<Profile>.unmodifiable(current.profiles);
+    final byId = {for (final profile in profiles) profile.id: profile};
+    final allowExperimental = current.settings.allowExperimentalCandidates;
+    search.resume(_clock());
+    while (search.attempts < smartAttemptLimit && !search.expired(_clock())) {
+      if (index == chain.length) {
+        if (search.groups >= smartGroupLimit) return null;
+        final plan = chooseSmartPlan(
+          mode: search.mode,
+          profiles: profiles,
+          stats: _readStats(),
+          now: _clock(),
+          subscriptionId: search.subscriptionId,
+          group: search.group,
+          exclude: search.tried,
+          allowExperimental: allowExperimental,
+        );
+        if (plan.chain.isEmpty) return null;
+        chain = plan.chain;
+        _rememberWindow(chain);
+        index = 0;
       }
-      if (chosen != null) {
-        viable.add(live);
-        continue;
-      }
+      final live = byId[chain[index++].id];
+      if (live == null || (!allowExperimental && live.experimentalTransport)) continue;
+      if (!inSmartSource(live, search.mode, search.subscriptionId, search.group)) continue;
       try {
-        final config = renderConfigJson(live, failed.settings, failed.profiles);
-        chosen = (profile: live, settings: failed.settings, profiles: failed.profiles, config: config);
-        viable.add(live);
-      } on ConfigException {
-        skipped.add(live.id);
-      }
-    }
-    if (chosen == null) {
-      if (skipped.isNotEmpty) _rememberWindow(const <Profile>[], alsoTried: skipped);
-      return null;
-    }
-    _rememberWindow(viable, alsoTried: skipped);
-    return chosen;
-  }
-
-  ConnectionSnapshot? _fallback(ConnectionSnapshot failed) {
-    final chain = _chain;
-    if (chain == null) return null;
-    final start = chain.indexWhere((profile) => profile.id == failed.profile.id);
-    if (start < 0) return null;
-    final current = _readConfiguration();
-    for (var index = start + 1; index < chain.length; index++) {
-      final live = current.profiles.where((profile) => profile.id == chain[index].id).firstOrNull;
-      if (live == null) continue;
-      try {
-        final config = renderConfigJson(live, failed.settings, failed.profiles);
-        return (profile: live, settings: failed.settings, profiles: failed.profiles, config: config);
+        final config = renderConfigJson(live, settings, profiles);
+        return (profile: live, settings: settings, profiles: profiles, config: config);
       } on ConfigException {
         continue;
       }
@@ -602,24 +589,37 @@ class ConnectionController {
         }
       }
       if (_cancelled(generation)) return;
-      if (search != null && !manual) search.attempts++;
       if (isWindows && _core.elevatesWindowsTun && settings.mode == ConnectionMode.tun && !_isElevated()) {
         _needsWindowsElevation = true;
         throw StateError('Для Windows TUN нужны права администратора.');
       }
-      final String config;
-      try {
-        config = restoring?.config ?? renderConfigJson(profile, settings, profiles);
-      } on ConfigException catch (error) {
-        _lastError = error.message;
-        _search = null;
-        _recovery.reset();
-        return;
+      final ConnectionSnapshot snapshot;
+      if (restoring != null) {
+        snapshot = restoring;
+      } else if (!manual && search != null) {
+        final candidate = _chooseCandidate(settings);
+        if (candidate == null) {
+          failIdle(
+            search.expired(_clock())
+                ? _searchLimitReason
+                : 'В пределах поиска нет профиля с рабочей конфигурацией. Проверьте цепочки серверов.',
+          );
+          return;
+        }
+        snapshot = candidate;
+      } else {
+        try {
+          final config = renderConfigJson(profile, settings, profiles);
+          snapshot = (profile: profile, settings: settings, profiles: profiles, config: config);
+        } on ConfigException catch (error) {
+          failIdle(error.message);
+          return;
+        }
       }
-      final snapshot = (profile: profile, settings: settings, profiles: profiles, config: config);
+      if (search != null && !manual) search.attempts++;
       _active = snapshot;
       _recovery.clearProbe();
-      final runtimeConfig = _withDiagnostics(config);
+      final runtimeConfig = _withDiagnostics(snapshot.config);
       if (restoring == null) {
         await _core.start(runtimeConfig);
       } else {
@@ -706,13 +706,16 @@ class ConnectionController {
   }
 
   Future<List<ProbeSample>> _measureActive(List<Profile> profiles, bool Function() cancelled) async {
-    final active = _active?.profile;
+    final active = _active;
+    final byId = {for (final p in _readConfiguration().profiles) p.id: p};
+    final activeStamp = active == null ? null :
+        connectionStamp(active.profile, byId: {for (final p in active.profiles) p.id: p});
     final samples = <ProbeSample>[];
     for (final profile in profiles) {
       if (cancelled()) return samples;
-      final started = DateTime.now();
-      final stamp = connectionStamp(profile);
-      if (active != null && profile.id == active.id && connectionStamp(active) == stamp && diagnostics != null) {
+      final started = _clock();
+      final stamp = connectionStamp(profile, byId: byId);
+      if (profile.id == active?.profile.id && activeStamp == stamp && diagnostics != null) {
         final session = diagnostics;
         final sample = await _sampleTag(profile, 'proxy', started, stamp, cancelled);
         if (identical(diagnostics, session) && !cancelled()) samples.add(sample);
@@ -726,11 +729,14 @@ class ConnectionController {
   }
 
   Future<List<ProbeSample>> _measureIdle(List<Profile> profiles, bool Function() cancelled) async {
-    final started = DateTime.now();
+    final started = _clock();
     if (cancelled()) return const [];
     _internet = await _hasInternet();
     if (cancelled() || _closed) return const [];
     if (_sessionBusy) return _measureActive(profiles, cancelled);
+    final current = _readConfiguration();
+    final byId = {for (final p in current.profiles) p.id: p};
+    final stamps = {for (final p in profiles) p.id: connectionStamp(p, byId: byId)};
     if (!_internet) {
       return [
         for (final profile in profiles)
@@ -738,11 +744,10 @@ class ConnectionController {
             id: profile.id,
             outcome: ProfileCheckState.offline,
             startedAt: started,
-            stamp: connectionStamp(profile),
+            stamp: stamps[profile.id]!,
           ),
       ];
     }
-    final current = _readConfiguration();
     final plan = buildProbePlan(
       profiles,
       current.settings,
@@ -755,7 +760,7 @@ class ConnectionController {
           id: entry.key,
           outcome: entry.value,
           startedAt: started,
-          stamp: connectionStamp(profiles.firstWhere((profile) => profile.id == entry.key)),
+          stamp: stamps[entry.key]!,
         ),
     ];
     if (plan.config == null || cancelled()) return samples;
@@ -767,11 +772,7 @@ class ConnectionController {
       startedCore = true;
       if (cancelled()) return samples;
       final secret = _diagnosticsSecret;
-      if (port == null || secret == null) {
-        if (isAndroid) throw const ProbeUnavailable();
-        samples.addAll(_unavailable(profiles, plan.tagById.keys, started));
-        return samples;
-      }
+      if (port == null || port < 1 || port > 65535 || secret == null) throw const ProbeUnavailable();
       diagnostics = CoreDiagnostics(port: port, secret: secret);
       final measured = await Future.wait([
         for (final entry in plan.tagById.entries)
@@ -779,18 +780,14 @@ class ConnectionController {
             profiles.firstWhere((profile) => profile.id == entry.key),
             entry.value,
             started,
-            connectionStamp(profiles.firstWhere((profile) => profile.id == entry.key)),
+            stamps[entry.key]!,
             cancelled,
           ),
       ]);
       if (!cancelled()) samples.addAll(measured);
       return samples;
-    } on ProbeUnavailable {
-      rethrow;
     } catch (_) {
-      if (isAndroid && !startedCore) throw const ProbeUnavailable();
-      if (!cancelled()) samples.addAll(_unavailable(profiles, plan.tagById.keys, started));
-      return samples;
+      throw const ProbeUnavailable();
     } finally {
       if (startedCore) {
         try {
@@ -799,25 +796,15 @@ class ConnectionController {
           _onLog(CoreLogLine('warn', 'Не удалось остановить проверку: $error'));
         }
       }
+      // Status events are asynchronous. A failed start can still have a
+      // queued "starting" event when ownership returns to the UI.
+      _status = _core.currentStatus;
       _held = false;
       _diagnosticsSecret = null;
       diagnostics = null;
       _notify();
     }
   }
-
-  List<ProbeSample> _unavailable(List<Profile> profiles, Iterable<String> ids, DateTime started) => [
-    for (final id in ids)
-      if (!profiles.any((profile) => profile.id == id))
-        ProbeSample(id: id, outcome: ProfileCheckState.unavailable, startedAt: started, stamp: '')
-      else
-        ProbeSample(
-          id: id,
-          outcome: ProfileCheckState.unavailable,
-          startedAt: started,
-          stamp: connectionStamp(profiles.firstWhere((profile) => profile.id == id)),
-        ),
-  ];
 
   Future<ProbeSample> _sampleTag(
     Profile profile,
@@ -833,9 +820,9 @@ class ConnectionController {
       final measure = _measureTag;
       final session = diagnostics!;
       final delay = await (measure == null ? session.measureHealth(tag: tag, dnsProbe: false) : measure(session, tag))
-          .timeout(const Duration(seconds: 20));
+          .timeout(const Duration(seconds: 20), onTimeout: () => throw const ProbeUnavailable());
       if (cancelled()) return plain(ProfileCheckState.unchecked);
-      if (delay < 0) return plain(ProfileCheckState.unavailable);
+      if (delay <= 0) return plain(ProfileCheckState.unchecked);
       return plain(ProfileCheckState.available, delayMs: delay);
     } on TunnelProbeException catch (error) {
       if (cancelled()) return plain(ProfileCheckState.unchecked);
@@ -845,8 +832,7 @@ class ConnectionController {
       if (cancelled()) return plain(ProfileCheckState.unchecked);
       return plain(ProfileCheckState.timeout);
     } catch (_) {
-      if (cancelled()) return plain(ProfileCheckState.unchecked);
-      return plain(ProfileCheckState.unavailable);
+      return plain(ProfileCheckState.unchecked);
     }
   }
 

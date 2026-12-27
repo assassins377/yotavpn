@@ -1,11 +1,41 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:yotavpn/core/core_service.dart';
 import 'package:yotavpn/core/network_report.dart';
 import 'package:yotavpn/core/core_diagnostics.dart';
 import 'package:yotavpn/profiles/link_parser.dart';
 
 void main() {
+  test('local API errors cannot turn into a negative outbound verdict', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    var code = 401;
+    var body = 'broken';
+    var calls = 0;
+    server.listen((request) async {
+      calls++;
+      request.response.statusCode = code;
+      request.response.write(body);
+      await request.response.close();
+    });
+    final core = CoreDiagnostics(port: server.port, secret: 'private');
+    for (final status in [401, 404, 500, 200, 200]) {
+      code = status;
+      calls = 0;
+      await expectLater(core.measureHealth(), throwsA(isA<ProbeUnavailable>()));
+      expect(calls, 1);
+      if (code == 200) body = '{"delay":0}';
+    }
+    for (final status in [503, 504]) {
+      calls = 0;
+      code = status;
+      await expectLater(core.measureHealth(dnsProbe: false), throwsA(isA<TunnelProbeException>()
+          .having((e) => e.kind, 'kind', code == 503 ? TunnelProbeKind.controlUnreachable : TunnelProbeKind.timedOut)));
+      expect(calls, 3);
+    }
+  });
+
   for (final success in [true, false]) {
     test(
       'local Clash checks DNS once and omits secrets, success=$success',

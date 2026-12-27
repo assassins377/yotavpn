@@ -1,11 +1,12 @@
 import '../profiles/profile.dart';
 import '../profiles/profile_stats.dart';
-import 'core_service.dart';
 
 /// Shown when another profile cannot be measured without replacing the tunnel.
 const probeTunnelLimitation =
     'Полная проверка другого профиля остановит текущий туннель. Отключите VPN и повторите. '
     'Открытый порт и ответ DNS не считаются работоспособностью VPN.';
+
+const _localFailure = 'Не удалось завершить локальную проверку. Статистика непроверенных серверов сохранена.';
 
 class ProbeSample {
   const ProbeSample({
@@ -29,12 +30,10 @@ typedef MeasureBatch = Future<List<ProbeSample>> Function(List<Profile> profiles
 
 /// User-requested checks. Nothing here runs at application start.
 class ProfileProbe {
-  ProfileProbe({required this.measure, this.parallelism = 3, DateTime Function()? now})
-    : _now = now ?? DateTime.now;
+  ProfileProbe({required this.measure, this.parallelism = 3});
 
   final MeasureBatch measure;
   int parallelism;
-  final DateTime Function() _now;
 
   int _ticket = 0;
   Future<void>? _job;
@@ -103,30 +102,20 @@ class ProfileProbe {
         List<ProbeSample> samples;
         try {
           samples = await measure(batch, () => ticket != _ticket);
-        } on ProbeUnavailable {
-          if (ticket == _ticket) {
-            limitation = 'Не удалось запустить локальную проверку. Статистика непроверенных серверов сохранена.';
-          }
-          return;
         } catch (_) {
-          if (ticket != _ticket) return;
-          samples = [
-            for (final profile in batch)
-              ProbeSample(
-                id: profile.id,
-                outcome: ProfileCheckState.unavailable,
-                startedAt: _now(),
-                stamp: connectionStamp(profile),
-              ),
-          ];
+          if (ticket == _ticket) limitation = _localFailure;
+          return;
         }
         if (ticket != _ticket) return;
+        if (samples.any((sample) => sample.outcome == ProfileCheckState.unchecked)) {
+          limitation = _localFailure;
+        }
         final accepted = [
           for (final sample in samples)
-            if (startedEpochs[sample.id] == _epochs[sample.id]) sample,
+            if (sample.outcome != ProfileCheckState.unchecked && startedEpochs[sample.id] == _epochs[sample.id]) sample,
         ];
         if (accepted.any((sample) => sample.outcome == ProfileCheckState.blocked)) {
-          limitation = probeTunnelLimitation;
+          limitation ??= probeTunnelLimitation;
         }
         await apply(accepted);
         for (final profile in batch) {

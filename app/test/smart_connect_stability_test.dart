@@ -332,7 +332,7 @@ void main() {
       expect(encoded, isNot(contains('"mixed"')));
     });
 
-    test('a core that will not start is unavailable and leaves no session', () async {
+    test('a local core startup failure preserves server health and leaves no session', () async {
       final core = _Core()..failStart = true;
       final proxy = _Proxy();
       final state = AppState(
@@ -350,7 +350,9 @@ void main() {
       state.profiles = [profile];
       await state.updateSettings((current) => current.copyWith(mode: ConnectionMode.systemProxy));
       await state.checkServer(profile.id);
-      expect(state.checkState(state.profiles.single), ProfileCheckState.unavailable);
+      expect(state.checkState(state.profiles.single), ProfileCheckState.unchecked);
+      expect(state.profiles.single.consecutiveErrors, 0);
+      expect(state.checkLimitation, contains('локальную проверку'));
       expect(state.profiles.single.delayMs, isNull);
       expect(state.checkingServers, isFalse);
       expect(state.isActive, isFalse);
@@ -423,6 +425,36 @@ void main() {
       expect(core.started, hasLength(1));
     });
 
+    test('a mixed batch keeps previous results for local errors and saves real verdicts', () async {
+      var secondRound = false;
+      final state = AppState(
+        core: _Core(),
+        store: _Store(),
+        systemProxy: _Proxy(),
+        diagnosticsEnabled: true,
+        hasInternet: () async => true,
+        clock: () => _now,
+        measureTag: (_, tag) async {
+          if (!secondRound) return 17;
+          if (tag == 'b0') throw const ProbeUnavailable();
+          if (tag == 'b1') throw const TunnelProbeException(TunnelProbeKind.timedOut);
+          return 8;
+        },
+      );
+      addTearDown(state.dispose);
+      await state.load();
+      state.profiles = [for (var i = 0; i < 3; i++) _profile('N$i', id: 'n$i')];
+      await state.checkProfiles(state.profiles);
+      secondRound = true;
+      await state.checkProfiles(state.profiles);
+      expect(state.checkLimitation, contains('локальную проверку'));
+      expect(state.profiles.map(state.checkState), [
+        ProfileCheckState.available, ProfileCheckState.timeout, ProfileCheckState.available,
+      ]);
+      expect(state.profiles.map((p) => p.delayMs), [17, 17, 8]);
+      expect(state.profiles.map((p) => p.consecutiveErrors), [0, 1, 0]);
+    });
+
     test('a Clash API error is not stored as a delay', () async {
       final core = _Core();
       final proxy = _Proxy();
@@ -439,7 +471,9 @@ void main() {
       await state.load();
       state.profiles = [_profile('Alpha', id: 'a')];
       await state.checkServer('a');
-      expect(state.checkState(state.profiles.single), ProfileCheckState.unavailable);
+      expect(state.checkState(state.profiles.single), ProfileCheckState.unchecked);
+      expect(state.profiles.single.consecutiveErrors, 0);
+      expect(state.checkLimitation, contains('локальную проверку'));
       expect(state.profiles.single.delayMs, isNull);
       expect(core.currentStatus, CoreStatus.stopped);
       expect(proxy.enables, 0);
