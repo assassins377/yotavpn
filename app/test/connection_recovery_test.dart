@@ -169,6 +169,95 @@ void main() {
     await state.shutdown();
   });
 
+  testWidgets('a working new network cancels the queued restart of a live tunnel', (tester) async {
+    final core = _Core();
+    var reachable = true;
+    final state = await _ready(core, measure: (_) async {
+      if (!reachable) throw const SocketException('old network down');
+      return 14;
+    });
+    await state.connect();
+    final secret = state.diagnostics!.secret;
+    await state.checkConnection();
+    reachable = false;
+    await state.checkConnection();
+    await state.checkConnection();
+    expect(state.reconnecting, isTrue);
+    reachable = true;
+    await state.networkChanged();
+    await tester.pump(const Duration(seconds: 10));
+    expect(core.retries, 0);
+    expect(state.reconnecting, isFalse);
+    expect(state.diagnostics!.secret, secret);
+    expect(state.connectionDelayMs, 14);
+    await state.shutdown();
+  });
+
+  testWidgets('a failed new network still retries after two fresh failures', (tester) async {
+    final core = _Core();
+    var calls = 0;
+    final state = await _ready(core, measure: (_) async {
+      if (++calls == 1) return 14;
+      throw const SocketException('unreachable');
+    });
+    await state.connect();
+    await state.checkConnection();
+    await state.checkConnection();
+    await state.checkConnection();
+    await state.networkChanged();
+    expect(state.reconnecting, isFalse);
+    await tester.pump(const Duration(seconds: 5));
+    expect(state.reconnecting, isTrue);
+    expect(core.retries, 0);
+    await tester.pump(const Duration(seconds: 2));
+    expect(core.retries, 1);
+    await state.shutdown();
+  });
+
+  testWidgets('a slow old measurement is followed immediately by one fresh probe', (tester) async {
+    final core = _Core();
+    final old = Completer<int>();
+    var calls = 0;
+    final state = await _ready(core, measure: (_) async {
+      if (++calls == 1) return old.future;
+      return 17;
+    });
+    await state.connect();
+    final pending = state.checkConnection();
+    await state.networkChanged();
+    await state.networkChanged();
+    expect(calls, 1);
+    old.complete(999);
+    await pending;
+    await tester.pump();
+    expect(calls, 2);
+    expect(state.connectionDelayMs, 17);
+    expect(state.profiles.first.delayMs, 17);
+    await tester.pump(const Duration(seconds: 6));
+    expect(calls, 2);
+    await state.shutdown();
+  });
+
+  testWidgets('disconnect discards a deferred network check', (tester) async {
+    final core = _Core();
+    final old = Completer<int>();
+    var calls = 0;
+    final state = await _ready(core, measure: (_) async {
+      calls++;
+      return old.future;
+    });
+    await state.connect();
+    final pending = state.checkConnection();
+    await state.networkChanged();
+    await state.disconnect();
+    old.complete(999);
+    await pending;
+    await tester.pump(const Duration(minutes: 1));
+    expect(calls, 1);
+    expect(core.retries, 0);
+    expect(state.connectionDelayMs, isNull);
+  });
+
   testWidgets('recovery retries with backoff and restores the connection snapshot', (tester) async {
     final core = _Core();
     final state = await _ready(core);

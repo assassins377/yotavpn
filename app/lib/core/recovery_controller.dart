@@ -123,19 +123,30 @@ class RecoveryController {
 
   // A new network invalidates failures measured on the old one.
   int _networkEpoch = 0;
+  int get networkEpoch => _networkEpoch;
 
   Future<void> networkChanged() async {
-    final state = _readState();
-    if (!state.enabled || !state.idle) return;
     _networkEpoch++;
     _healthFailures = 0;
+    final state = _readState();
+    if (!state.idle) return;
     final pending = _snapshot;
     if (pending == null) {
       await checkConnection();
-    } else if (_retryTimer != null && !_waitingForStart &&
-        (state.status == CoreStatus.stopped || state.status == CoreStatus.error)) {
+      return;
+    }
+    if (!state.enabled || _retryTimer == null || _waitingForStart) return;
+    if (state.status == CoreStatus.stopped || state.status == CoreStatus.error) {
       _cancelRetry();
       await _restore(pending);
+    } else if (!_confirmed && state.active == pending && state.status == CoreStatus.running) {
+      // Only the old network failed its probes. Give the live tunnel a chance
+      // on the new network before tearing it down.
+      _cancelRetry();
+      _snapshot = null;
+      _retryCount = 0;
+      _onChange();
+      await checkConnection();
     }
   }
 
@@ -179,7 +190,12 @@ class RecoveryController {
       return;
     }
 
-    if (epoch != _networkEpoch) return;
+    if (epoch != _networkEpoch) {
+      // Coalesce any number of changes during one measurement. Starting here
+      // cancels the periodic timer and keeps only one Clash request in flight.
+      await checkConnection();
+      return;
+    }
     if (localFailure) {
       _healthFailures = 0;
       _scheduleProbe(const Duration(seconds: 45));

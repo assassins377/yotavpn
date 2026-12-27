@@ -102,8 +102,9 @@ class _YotaHostState extends State<YotaHost> {
     _lifecycle = AppLifecycleListener(
       onExitRequested: _onExitRequested,
       onResume: () {
-        unawaited(_network.sample());
-        if (_state.isActive) unawaited(_state.checkConnection());
+        unawaited(_network.resume(() {
+          if (_state.isActive) unawaited(_state.checkConnection());
+        }));
       },
     );
   }

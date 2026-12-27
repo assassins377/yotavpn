@@ -563,7 +563,16 @@ class ConnectionController {
         }
       }
       if (restoring != null && !manual) {
-        _internet = await _hasInternet();
+        // The core is stopped here. A lookup started before Wi-Fi returned
+        // must not force a 15-second wait. Bound the extra check to one.
+        final epoch = _recovery.networkEpoch;
+        var online = await _hasInternet();
+        if (_cancelled(generation) || recovering != restoring || !_mayRecover) return;
+        if (!online && epoch != _recovery.networkEpoch && !isActive) {
+          online = await _hasInternet();
+          if (_cancelled(generation) || recovering != restoring || !_mayRecover) return;
+        }
+        _internet = online;
         if (!_internet) {
           _recovery.noteOffline();
           return;
