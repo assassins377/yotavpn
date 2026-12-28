@@ -68,7 +68,9 @@ jobs:
       - working-directory: app
         env:
           YOTACORE_LIB: ${{ github.workspace }}/core/bin/libyotacore.so
+          YOTAVPN_TEST_DAEMON: ${{ github.workspace }}/core/bin/yotavpnd
         run: |
+          chmod +x "$YOTAVPN_TEST_DAEMON"
           flutter pub get
           flutter analyze
           flutter test

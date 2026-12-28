@@ -40,6 +40,7 @@ class LinuxTunSession {
   static const _setup = 'См. раздел «Linux TUN» в README.';
 
   final Process _process;
+  int get pid => _process.pid;
   final _ready = Completer<int?>();
   StateError? _startupError;
   late final Future<int> exitCode;

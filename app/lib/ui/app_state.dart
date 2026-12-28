@@ -13,6 +13,7 @@ import '../core/performance_log.dart';
 import '../core/profile_probe.dart';
 import '../core/session_memory.dart';
 import '../core/session_history.dart';
+import '../core/runtime_monitor.dart';
 import '../core/smart_select.dart';
 import '../core/traffic_account.dart';
 import '../core/work_log.dart';
@@ -170,6 +171,16 @@ class AppState extends ChangeNotifier {
   final history = SessionHistory();
   final TrafficAccount _traffic = TrafficAccount();
   late final PerformanceLog? _performance;
+  late final runtimeMonitor = RuntimeMonitor(
+    location: () => coreLocation(core),
+    readCore: () => coreCounters(core),
+    connection: () => (
+      tun: effectiveSettings.mode == ConnectionMode.tun,
+      delayMs: connectionDelayMs,
+      down: _traffic.downloadRate,
+      up: _traffic.uploadRate,
+    ),
+  );
   late final MutationGate _gate;
   late final ProfilesController _profiles;
   late final SettingsController _settings;
@@ -239,6 +250,7 @@ class AppState extends ChangeNotifier {
       _finishSession();
     }
     _traffic.follow(running);
+    runtimeMonitor.setStatus(status);
     final performance = _performance;
     if (performance == null) return;
     performance.noteStatus(_connection.status);
@@ -787,6 +799,7 @@ class AppState extends ChangeNotifier {
     _disposed = true;
     unbindAppLocalProxyPort(_appLocalProxyPort);
     desktopGuard.dispose();
+    runtimeMonitor.dispose();
     _performance?.dispose();
     _finishSession();
     history.dispose();

@@ -27,6 +27,7 @@ import 'ui/diagnostics_panel.dart';
 import 'ui/guide_screen.dart';
 import 'ui/home_screen.dart';
 import 'ui/logs_screen.dart';
+import 'ui/performance_screen.dart';
 import 'ui/profile_picker_sheet.dart';
 import 'ui/profiles_screen.dart';
 import 'ui/route_editor.dart';
@@ -34,6 +35,7 @@ import 'ui/routes_screen.dart';
 import 'ui/settings_screen.dart';
 
 void main() async {
+  final startup = Stopwatch()..start();
   WidgetsFlutterBinding.ensureInitialized();
   final workLog = await WorkLog.tryOpen(androidFilesDir: _androidFilesDir);
   final rulesDirectory = defaultRuleSetDirectory(androidFilesDir: Platform.isAndroid ? await _androidFilesDir() : null);
@@ -45,18 +47,18 @@ void main() async {
   final core = Platform.isWindows && initial is DaemonCoreService
       ? await selectWindowsCore(initial, openBundled: () => DesktopCoreService())
       : initial;
-  runApp(
-    YotaHost(
-      stateFactory: () => AppState(
-        core: core,
-        diagnosticsEnabled: !fakeCoreEnabled,
-        resolvectlRunner: Platform.isLinux && !fakeCoreEnabled ? runResolvectlStatus : null,
-        workLog: workLog,
-        prepareRuleSets: rules?.prepare,
-        readRuleSetTimes: rules?.readTimes,
-      ),
-    ),
+  final state = AppState(
+    core: core,
+    diagnosticsEnabled: !fakeCoreEnabled,
+    resolvectlRunner: Platform.isLinux && !fakeCoreEnabled ? runResolvectlStatus : null,
+    workLog: workLog,
+    prepareRuleSets: rules?.prepare,
+    readRuleSetTimes: rules?.readTimes,
   );
+  runApp(YotaHost(stateFactory: () => state));
+  await WidgetsBinding.instance.waitUntilFirstFrameRasterized;
+  startup.stop();
+  state.runtimeMonitor.firstFrame(startup.elapsed);
 }
 
 Future<String?> _androidFilesDir() async {
@@ -346,6 +348,14 @@ class _RootScreenState extends State<RootScreen> {
         subtitle: const Text('Посмотреть события и ошибки подключения.'),
         trailing: const Icon(PhosphorIconsRegular.caretRight),
         onTap: () => _open(context, 'Логи', (_) => LogsScreen(state: state)),
+      ),
+      ListTile(
+        leading: const Icon(PhosphorIconsRegular.cpu),
+        title: const Text('Производительность'),
+        subtitle: const Text('Нагрузка на процессор, память, время запуска и отчёт без адресов серверов.'),
+        trailing: const Icon(PhosphorIconsRegular.caretRight),
+        onTap: () => _open(context, 'Производительность',
+            (_) => PerformanceScreen(monitor: state.runtimeMonitor)),
       ),
     ],
   );

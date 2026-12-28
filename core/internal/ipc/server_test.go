@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"net"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -75,12 +76,25 @@ func TestHelloAndPush(t *testing.T) {
 		t.Fatal(hello)
 	}
 	caps := result["capabilities"].([]any)
-	if len(caps) != 1 || caps[0] != "tun" {
+	if len(caps) != 2 || caps[0] != "tun" || caps[1] != "resources" {
 		t.Fatal(caps)
 	}
 	status := peer.read()
 	if status["event"] != "status" {
 		t.Fatal(status)
+	}
+	peer.write(`{"id":4,"method":"resources"}`)
+	metrics := peer.read()["result"].(map[string]any)
+	for key, value := range metrics {
+		number, ok := value.(float64)
+		if (key != "cpuUs" && key != "rssBytes") || !ok || number < 0 {
+			t.Fatal(metrics)
+		}
+	}
+	if runtime.GOOS == "linux" || runtime.GOOS == "windows" {
+		if metrics["cpuUs"] == nil || metrics["rssBytes"] == nil || metrics["rssBytes"].(float64) <= 0 {
+			t.Fatal(metrics)
+		}
 	}
 	peer.write(`{"id":3,"method":"version"}`)
 	version := peer.read()["result"].(map[string]any)

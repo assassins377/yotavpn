@@ -76,6 +76,30 @@ class DaemonCoreService extends CoreServiceBase {
 
   bool _missingPipe = false;
   bool _legacy = false;
+  bool _resources = false;
+
+  /// Optional telemetry must never connect, change VPN status or tear down
+  /// the control channel on timeout. A new link starts a new CPU baseline.
+  Future<({int generation, int? cpuUs, int? rssBytes})?> resources({
+    Duration timeout = const Duration(seconds: 1),
+  }) async {
+    if (!_live || !_resources || _disposed || _inflight.isNotEmpty) return null;
+    final generation = _generation;
+    try {
+      final result = await _rpc(generation, 'resources', const {}, timeout);
+      if (generation != _generation || !_live || _disposed) return null;
+      final cpu = result['cpuUs'];
+      final rss = result['rssBytes'];
+      return (
+        generation: generation,
+        cpuUs: cpu is int && cpu >= 0 ? cpu : null,
+        rssBytes: rss is int && rss > 0 ? rss : null,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   bool get missingPipe => _missingPipe && !_seenHello;
   bool get idleLegacy => _live && _legacy &&
       (currentStatus == CoreStatus.stopped || currentStatus == CoreStatus.error);
@@ -280,6 +304,8 @@ class DaemonCoreService extends CoreServiceBase {
   }
 
   void _noteHello(Map<String, Object?> snapshot) {
+    final capabilities = snapshot['capabilities'];
+    _resources = capabilities is List && capabilities.contains('resources');
     final version = snapshot['daemon'];
     _daemonVersion = version is String ? version : null;
     final fork = snapshot['coreFork'];
@@ -359,15 +385,14 @@ class DaemonCoreService extends CoreServiceBase {
       );
     } catch (_) {
       _inflight.remove(id);
-      if (!completer.isCompleted) completer.completeError(const _ChannelDown());
-      _onClosed(gen);
+      if (method != 'resources') _onClosed(gen);
       throw const _ChannelDown();
     }
     final timer = Timer(timeout, () {
       if (completer.isCompleted) return;
       _inflight.remove(id);
       completer.completeError(const _ChannelDown());
-      _onClosed(gen);
+      if (method != 'resources') _onClosed(gen);
     });
     try {
       return await completer.future;
