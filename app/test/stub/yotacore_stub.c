@@ -8,6 +8,7 @@
 static char g_status[16] = "stopped";
 static int g_starts = 0;
 static int g_stops = 0;
+static int g_polls = 0;
 
 // Busy-wait on the monotonic clock: immune to anything that shortens sleeps.
 static void nap_ms(int ms) {
@@ -43,7 +44,12 @@ char *YotaStop(void) {
 }
 
 char *YotaStatus(void) { return dup_str(g_status); }
-char *YotaPollLogs(void) { return dup_str(""); }
+char *YotaPollLogs(void) { g_polls++; return dup_str(""); }
+int YotaStubPolls(void) { return g_polls; }
+char *YotaCheckRuleSet(const unsigned char *data, int length) {
+  if (length == 1 && data[0] == 42) return NULL;
+  return dup_str("stub: invalid rule-set");
+}
 char *YotaVersion(void) { return dup_str("stub"); }
 int YotaStubStarts(void) { return g_starts; }
 int YotaStubStops(void) { return g_stops; }

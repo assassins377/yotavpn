@@ -27,7 +27,16 @@ class ProfilesController extends ChangeNotifier {
   final LogsController logs;
   final bool Function() isDisposed;
 
-  List<Profile> profiles = [];
+  List<Profile> _profiles = [];
+  bool _statsApplied = false;
+  List<Profile> get profiles => _profiles;
+
+  set profiles(List<Profile> value) {
+    _profiles = value;
+    // A replacement may change credentials anywhere in a detour chain.
+    _statsApplied = false;
+  }
+
   String? selectedId;
   bool isLoadingProfiles = false;
   String? profilesLoadError;
@@ -48,14 +57,19 @@ class ProfilesController extends ChangeNotifier {
 
   void finishLoading() => isLoadingProfiles = false;
 
-  void useLoadedProfiles(List<Profile> value) {
-    profiles = value;
+  void useLoadedProfiles(List<Profile> value, {bool statsApplied = false}) {
+    _profiles = value;
+    _statsApplied = statsApplied;
     profilesLoadError = null;
   }
 
   /// Shows measured fields without rewriting the stored profile catalog.
-  void showMeasured(List<Profile> value) {
-    profiles = value;
+  void showMeasured(Set<String> changed, Profile Function(Profile) apply) {
+    _profiles = [
+      for (final profile in _profiles)
+        if (!_statsApplied || changed.contains(profile.id)) apply(profile) else profile,
+    ];
+    _statsApplied = true;
     publish();
   }
 

@@ -83,7 +83,6 @@ class DesktopCoreService extends CoreServiceBase {
     _poll = _lib.lookupFunction<_StrFn, _StrFn>('YotaPollLogs');
     _version = _lib.lookupFunction<_StrFn, _StrFn>('YotaVersion');
     _free = _lib.lookupFunction<_FreeC, _FreeD>('YotaFree');
-    _timer = Timer.periodic(const Duration(milliseconds: 500), (_) => _tick());
   }
 
   final String libraryPath;
@@ -102,6 +101,19 @@ class DesktopCoreService extends CoreServiceBase {
       ? _lib.lookupFunction<Int Function(), int Function()>('YotaDiagnosticsPort')
       : null;
   Timer? _timer;
+  bool _disposed = false;
+
+  // This in-process engine can only be started here. The daemon and Linux
+  // helper have their own event streams and never need this periodic poll.
+  void _startPolling() {
+    if (_disposed) return;
+    _timer ??= Timer.periodic(const Duration(milliseconds: 500), (_) => _tick());
+  }
+
+  void _stopPolling() {
+    _timer?.cancel();
+    _timer = null;
+  }
 
   @override
   int? get diagnosticsPort {
@@ -139,6 +151,7 @@ class DesktopCoreService extends CoreServiceBase {
     }
     if (_blocking == 0 && currentStatus != CoreStatus.stopping) {
       setStatus(parseCoreStatus(_take(_status()) ?? 'stopped'));
+      if (currentStatus == CoreStatus.stopped || currentStatus == CoreStatus.error) _stopPolling();
     }
   }
 
@@ -162,10 +175,12 @@ class DesktopCoreService extends CoreServiceBase {
     }
     _usingLinuxTun = useLinuxTun;
     if (useLinuxTun) {
+      _stopPolling();
       await _startLinuxTun(configJson);
       return;
     }
     setStatus(CoreStatus.starting);
+    _startPolling();
     _blocking++;
     final DesktopCoreCallResult r;
     try {
@@ -183,6 +198,7 @@ class DesktopCoreService extends CoreServiceBase {
       throw StateError(err);
     }
     setStatus(CoreStatus.running);
+    _startPolling();
   });
 
   static bool _hasTunInbound(String config) {
@@ -262,7 +278,8 @@ class DesktopCoreService extends CoreServiceBase {
 
   @override
   Future<void> dispose() async {
-    _timer?.cancel();
+    _disposed = true;
+    _stopPolling();
     if (_enableLinuxTun) {
       await _serial(() async {
         if (_usingLinuxTun) await _stopLinuxTun();
