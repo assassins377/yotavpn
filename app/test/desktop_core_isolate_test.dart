@@ -7,6 +7,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yotavpn/config/app_settings.dart';
 import 'package:yotavpn/config/config_generator.dart';
+import 'package:yotavpn/config/rule_set_native.dart';
+import 'package:yotavpn/config/rule_set_store.dart';
 import 'package:yotavpn/core/core_service.dart';
 import 'package:yotavpn/core/desktop_core_service.dart';
 import 'package:yotavpn/profiles/link_parser.dart';
@@ -24,9 +26,11 @@ void main() {
 
   late int Function() starts;
   late int Function() stops;
+  late int Function() polls;
   if (built) {
     final lib = DynamicLibrary.open(stub);
     starts = lib.lookupFunction<Int32 Function(), int Function()>('YotaStubStarts');
+    polls = lib.lookupFunction<Int32 Function(), int Function()>('YotaStubPolls');
     stops = lib.lookupFunction<Int32 Function(), int Function()>('YotaStubStops');
   }
   tearDownAll(() => dir.deleteSync(recursive: true));
@@ -62,6 +66,39 @@ void main() {
     expect(statuses, [CoreStatus.starting, CoreStatus.running, CoreStatus.stopping, CoreStatus.stopped]);
     await sub.cancel();
     await core.dispose();
+  }, skip: skip);
+
+  test('desktop rule-set parser opens on first use and still rejects bad data', () async {
+    final path = '${dir.path}/late.so';
+    final inspect = nativeRuleSetInspector(path);
+    await Link(path).create(stub);
+    await expectLater(inspect([0]), throwsA(isA<RuleSetUnavailable>()));
+    await inspect([42]);
+    await Link(path).delete();
+    await expectLater(inspect([0]), throwsA(isA<RuleSetUnavailable>()));
+  }, skip: skip);
+
+  test('a missing optional desktop parser preserves the Dart-only fallback', () async {
+    final inspect = nativeRuleSetInspector('${dir.path}/missing.so');
+    await inspect([42]);
+  });
+
+  test('native polling sleeps before start and after stop, then resumes on restart', () async {
+    final core = DesktopCoreService(libraryPath: stub);
+    addTearDown(core.dispose);
+    final before = polls();
+    await Future<void>.delayed(const Duration(milliseconds: 650));
+    expect(polls(), before);
+    for (var cycle = 0; cycle < 2; cycle++) {
+      await core.start('{}');
+      final running = polls();
+      await Future<void>.delayed(const Duration(milliseconds: 650));
+      expect(polls(), greaterThan(running));
+      await core.stop();
+      final stopped = polls();
+      await Future<void>.delayed(const Duration(milliseconds: 650));
+      expect(polls(), stopped);
+    }
   }, skip: skip);
 
   test('a native start error is propagated and leaves the error status', () async {

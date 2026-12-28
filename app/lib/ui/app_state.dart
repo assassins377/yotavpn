@@ -490,7 +490,7 @@ class AppState extends ChangeNotifier {
           ..clear()
           ..addAll(await store.loadStats());
         if (_profiles.profilesLoadError == null) {
-          _profiles.useLoadedProfiles(_displayProfiles());
+          _profiles.useLoadedProfiles(_displayProfiles(), statsApplied: true);
         }
       } catch (error) {
         _profiles.failProfiles(error);
@@ -732,14 +732,14 @@ class AppState extends ChangeNotifier {
     final stamp = connectionStamp(profile, byId: {for (final p in active.profiles) p.id: p});
     if (connectionStamp(live, byId: byId) != stamp) return;
     _stats[live.id] = recordConnection(live, _stats[live.id], _clock(), byId: byId);
-    _showStats();
+    _showStats({live.id}, byId);
     unawaited(_persistStats());
   }
 
   Future<void> _applySamples(List<ProbeSample> samples) async {
     if (_disposed || samples.isEmpty) return;
-    final byId = {for (final profile in profiles) profile.id: profile};
-    var changed = false;
+    final byId = _catalog;
+    final changed = <String>{};
     for (final sample in samples) {
       final profile = byId[sample.id];
       if (profile == null || sample.outcome == ProfileCheckState.unchecked) continue;
@@ -755,15 +755,15 @@ class AppState extends ChangeNotifier {
       );
       if (next == null || next == _stats[profile.id]) continue;
       _stats[profile.id] = next;
-      changed = true;
+      changed.add(profile.id);
     }
-    if (!changed) return;
-    _showStats();
+    if (changed.isEmpty) return;
+    _showStats(changed, byId);
     await _persistStats();
   }
 
-  void _showStats() {
-    _profiles.showMeasured(_displayProfiles());
+  void _showStats(Set<String> changed, Map<String, Profile> byId) {
+    _profiles.showMeasured(changed, (profile) => applyStat(profile, _stats[profile.id], byId: byId));
   }
 
   Future<void> _persistStats() async {

@@ -443,6 +443,23 @@ void main() {
       expect(older, same(kept));
     });
 
+    test('an unrelated measurement reuses rows until the catalog changes', () async {
+      final hop = _profile('Hop', id: 'hop', password: 'initial');
+      final exit = _profile('Exit', id: 'exit').copyWith(detourId: hop.id);
+      final other = _profile('Other', id: 'other');
+      final state = await open([exit, hop, other]);
+      await state.checkServer(exit.id);
+      final measured = state.profiles.first;
+      expect(measured.delayMs, 40);
+      await state.checkServer(other.id);
+      expect(state.profiles.first, same(measured));
+      expect(state.profiles.last.delayMs, 40);
+      state.profiles = [measured, _profile('Hop', id: 'hop', password: 'changed'), other];
+      await state.checkServer(other.id);
+      expect(state.profiles.first.delayMs, isNull);
+      expect(state.checkState(state.profiles.first), ProfileCheckState.unchecked);
+    });
+
     test('a stats write failure keeps the memory result and does not rewrite every profile', () async {
       final store = _StatsStore()..failStats = true;
       final profile = _profile('Alpha', id: 'a', password: 'secret-alpha');

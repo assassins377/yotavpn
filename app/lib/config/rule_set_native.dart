@@ -10,9 +10,18 @@ typedef _CheckDart = Pointer<Utf8> Function(Pointer<Uint8>, int);
 typedef _FreeNative = Void Function(Pointer<Utf8>);
 typedef _FreeDart = void Function(Pointer<Utf8>);
 
+/// Loading the Go runtime is only necessary when checking a downloaded list.
+/// Keep the resulting inspector for the rest of the session.
+Future<void> Function(List<int>) nativeRuleSetInspector(String libraryPath) {
+  late final inspect = _openInspector(libraryPath);
+  return (bytes) async {
+    await inspect?.call(bytes);
+  };
+}
+
 /// Uses the desktop core's sing-box parser when the loaded library exports it.
 /// A missing library or an older build keeps the Dart header check only.
-Future<void> Function(List<int> bytes)? nativeRuleSetInspector(String libraryPath) {
+Future<void> Function(List<int> bytes)? _openInspector(String libraryPath) {
   if (!File(libraryPath).existsSync()) return null;
   final DynamicLibrary lib;
   try {
