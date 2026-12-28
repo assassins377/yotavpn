@@ -20,6 +20,42 @@ class _Bundled extends FakeCoreService {
 }
 
 void main() {
+  test('resource probes never start a link or poll a legacy daemon', () async {
+    final daemon = ScriptedDaemon();
+    final transport = ScriptedTransport(daemon);
+    final core = _client(transport);
+    addTearDown(core.dispose);
+    expect(await core.resources(), isNull);
+    expect(transport.connects, 0);
+    await core.observe();
+    expect(await core.resources(), isNull);
+    expect(daemon.resourceReads, 0);
+  });
+
+  test('a timed-out resource probe leaves the running link intact', () async {
+    final daemon = ScriptedDaemon()
+      ..state = 'running'
+      ..metrics = {'cpuUs': 150, 'rssBytes': 12345};
+    final transport = ScriptedTransport(daemon);
+    final core = _client(transport);
+    addTearDown(core.dispose);
+    await core.observe();
+    final first = await core.resources();
+    expect(first?.cpuUs, 150);
+    expect(first?.rssBytes, 12345);
+    daemon.metrics = null;
+    expect(await core.resources(timeout: const Duration(milliseconds: 10)), isNull);
+    expect(core.currentStatus, CoreStatus.running);
+    daemon.metrics = {'cpuUs': 'wrong', 'rssBytes': -1};
+    final next = await core.resources();
+    expect(next?.cpuUs, isNull);
+    expect(next?.rssBytes, isNull);
+    expect(next?.generation, first?.generation);
+    expect(daemon.resourceReads, 3);
+    expect(transport.connects, 1);
+    expect(daemon.stops, 0);
+  });
+
   final library = Platform.environment['YOTACORE_LIB'];
   test('bundled core accepts XHTTP after finding a legacy Windows daemon', () async {
     final daemon = ScriptedDaemon();
@@ -434,6 +470,8 @@ class ScriptedTransport implements DaemonTransport {
 }
 
 class ScriptedDaemon {
+  Map<String, Object?>? metrics;
+  int resourceReads = 0;
   var state = 'stopped';
   int? port;
   String? lastError;
@@ -509,6 +547,9 @@ class ScriptedDaemon {
             'result': {'state': 'stopped'},
           });
           link.send({'event': 'status', 'data': snapshot()});
+        case 'resources':
+          resourceReads++;
+          if (metrics != null) link.send({'id': id, 'result': metrics});
         case 'version':
           link.send({
             'id': id,
@@ -532,7 +573,7 @@ class ScriptedDaemon {
     'core': '1.14.9',
     if (coreFork != null) 'coreFork': coreFork,
     'platform': 'windows',
-    'capabilities': ['tun'],
+    'capabilities': ['tun', if (metrics != null) 'resources'],
     'state': state,
     if (state == 'running' && port != null) 'diagnosticsPort': port,
     if (lastError != null && lastError!.isNotEmpty) 'lastError': lastError,

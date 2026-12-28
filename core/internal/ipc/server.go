@@ -238,7 +238,7 @@ func (s *Server) hello(req request) ([]byte, bool) {
 	result["daemon"] = daemon.Version
 	addCoreVersion(result)
 	result["platform"] = runtime.GOOS
-	result["capabilities"] = []string{"tun"}
+	result["capabilities"] = []string{"tun", "resources"}
 	return resultLine(req.id, result), true
 }
 
@@ -259,6 +259,8 @@ func (s *Server) dispatch(req request) []byte {
 			return errorLine(&req.id, err.Code, err.Message)
 		}
 		return resultLine(req.id, map[string]any{"state": snap.State})
+	case "resources":
+		return resultLine(req.id, processResources())
 	case "status":
 		return resultLine(req.id, s.Control.Snapshot().wire())
 	case "version":

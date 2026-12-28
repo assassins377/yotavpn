@@ -92,6 +92,7 @@ class DesktopCoreService extends CoreServiceBase {
   final String? _linuxTunProgram;
   LinuxTunSession? _tun;
   bool _usingLinuxTun = false;
+  int? get linuxTunPid => _tun?.pid;
   final DynamicLibrary _lib;
   late final _StrFn _status;
   late final _StrFn _poll;
