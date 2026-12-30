@@ -319,7 +319,7 @@ class ConnectionController {
           if (isAndroid && next == CoreStatus.stopped) {
             _recovery.reset();
           } else {
-            _recovery.begin(lost, confirmed: true);
+            _recovery.begin(lost);
           }
         } else if (recovering != null) {
           _recovery.coreStopped();
@@ -663,7 +663,7 @@ class ConnectionController {
         if (restoring != null) {
           _recovery.confirmFailure();
         } else {
-          _recovery.begin(launched, confirmed: true);
+          _recovery.begin(launched);
         }
       }
       _clearActive();

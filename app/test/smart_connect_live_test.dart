@@ -352,13 +352,20 @@ void main() {
           'Control unavailable, payload OK: ${state.settings.smartMode.name}, '
           'reconnecting=${state.reconnecting}',
         );
+        expect(state.reconnecting, isFalse);
+        expect(state.failoverReason, isNotNull);
+        final current = state.diagnostics!;
+        // Wait beyond the old two-second retry, without restoring the page.
+        await Future<void>.delayed(const Duration(milliseconds: 2300));
+        expect(state.diagnostics, same(current));
+        expect(await _get(url), _reserve);
         controlPort = health.port;
+        await state.checkConnection();
+        expect(state.connectionDelayMs, isPositive);
+        expect(state.failoverReason, isNull);
       }
 
       await loseControlPage();
-      expect(state.reconnecting, isFalse);
-      await state.checkConnection();
-      expect(state.connectionDelayMs, isPositive);
       expect(hits, everyElement(isIn([_primary, _reserve])));
       await crash();
       expect(state.reconnecting, isTrue);
@@ -378,8 +385,23 @@ void main() {
       await state.connect();
       await state.checkConnection();
       expect(state.connectionDelayMs, isPositive);
+      final manualGeneration = (await client.resources())!.generation;
       await loseControlPage();
+      expect((await client.resources())!.generation, manualGeneration);
+      timer.reset();
+      await crash();
+      await _waitFor(
+        () => state.status == CoreStatus.running && !state.reconnecting,
+        state,
+      );
+      expect((await client.resources())!.generation, isNot(manualGeneration));
+      expect(state.activeProfile?.name, 'reserve');
+      expect(await _get(url), _reserve);
+      stdout.writeln(
+        'Manual recovery after crash: ${timer.elapsedMilliseconds}ms',
+      );
       await state.disconnect();
+      expect(client.currentStatus, CoreStatus.stopped);
     }, _RealHttp());
   }, timeout: const Timeout(Duration(seconds: 120)));
 }

@@ -208,7 +208,7 @@ class SettingsScreen extends StatelessWidget {
           SwitchListTile(
             title: const Text('Автопереподключение'),
             subtitle: const Text(
-              'Восстановить VPN после обрыва, пока приложение работает. После ручного отключения VPN останется выключенным.',
+              'Восстанавливать подключение после сбоя ядра VPN. Если не отвечают контрольные сайты, VPN продолжит работать.',
             ),
             value: s.autoReconnect,
             onChanged: locked

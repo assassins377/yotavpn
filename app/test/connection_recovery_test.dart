@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_icons/phosphor_icons.dart' show PhosphorIconsRegular;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:yotavpn/config/app_settings.dart';
+import 'package:yotavpn/core/android_core_service.dart';
 import 'package:yotavpn/core/core_diagnostics.dart';
 import 'package:yotavpn/core/core_service.dart';
 import 'package:yotavpn/platform/system_proxy.dart';
@@ -89,7 +91,7 @@ class _Store extends ProfileStore {
   Future<void> saveSettings(AppSettings updated) async => settings = updated;
 }
 
-Future<AppState> _ready(_Core core, {bool android = false, Future<int> Function(CoreDiagnostics)? measure}) async {
+Future<AppState> _ready(CoreService core, {bool android = false, Future<int> Function(CoreDiagnostics)? measure}) async {
   final state = AppState(
     core: core,
     store: _Store(android: android),
@@ -169,7 +171,7 @@ void main() {
     await state.shutdown();
   });
 
-  testWidgets('a working new network cancels the queued restart of a live tunnel', (tester) async {
+  testWidgets('a working new network clears the warning without replacing a live tunnel', (tester) async {
     final core = _Core();
     var reachable = true;
     final state = await _ready(core, measure: (_) async {
@@ -182,7 +184,8 @@ void main() {
     reachable = false;
     await state.checkConnection();
     await state.checkConnection();
-    expect(state.reconnecting, isTrue);
+    expect(state.reconnecting, isFalse);
+    expect(state.failoverReason, isNotNull);
     reachable = true;
     await state.networkChanged();
     await tester.pump(const Duration(seconds: 10));
@@ -190,10 +193,11 @@ void main() {
     expect(state.reconnecting, isFalse);
     expect(state.diagnostics!.secret, secret);
     expect(state.connectionDelayMs, 14);
+    expect(state.failoverReason, isNull);
     await state.shutdown();
   });
 
-  testWidgets('a failed new network still retries after two fresh failures', (tester) async {
+  testWidgets('a network change resets the probe count without restarting the tunnel', (tester) async {
     final core = _Core();
     var calls = 0;
     final state = await _ready(core, measure: (_) async {
@@ -203,14 +207,16 @@ void main() {
     await state.connect();
     await state.checkConnection();
     await state.checkConnection();
-    await state.checkConnection();
     await state.networkChanged();
-    expect(state.reconnecting, isFalse);
+    expect(state.failoverReason, isNull);
     await tester.pump(const Duration(seconds: 5));
-    expect(state.reconnecting, isTrue);
+    expect(calls, 4);
+    expect(state.failoverReason, isNotNull);
+    expect(state.reconnecting, isFalse);
+    await tester.pump(const Duration(seconds: 45));
+    expect(calls, 5);
     expect(core.retries, 0);
-    await tester.pump(const Duration(seconds: 2));
-    expect(core.retries, 1);
+    expect(core.started, hasLength(1));
     await state.shutdown();
   });
 
@@ -328,32 +334,131 @@ void main() {
     await state.shutdown();
   });
 
-  testWidgets('an unreachable established tunnel is restored after two failed probes', (tester) async {
-    final core = _Core();
-    var reachable = true;
-    final state = await _ready(
-      core,
-      measure: (_) async {
-        if (!reachable) throw const SocketException('offline');
+  for (final kind in [TunnelProbeKind.controlUnreachable, TunnelProbeKind.dnsFailed, TunnelProbeKind.timedOut]) {
+    testWidgets('manual mode keeps the session after repeated $kind, then clears the warning', (tester) async {
+      final core = _Core();
+      var reachable = true;
+      final state = await _ready(core, measure: (_) async {
+        if (!reachable) throw TunnelProbeException(kind);
         return 25;
-      },
-    );
+      });
+      await state.connect();
+      final session = state.diagnostics!;
+      await state.checkConnection();
+      reachable = false;
+      await state.checkConnection();
+      expect(state.reconnecting, isFalse);
+      expect(state.failoverReason, isNull);
+      await tester.pump(const Duration(seconds: 5));
+      expect(state.connectionDelayMs, isNull);
+      expect(state.failoverReason?.toLowerCase(), contains(kind == TunnelProbeKind.dnsFailed ? 'dns' : 'контрольн'),
+          reason: kind.name);
+      expect(state.reconnecting, isFalse);
+      await tester.pump(const Duration(seconds: 45));
+      await tester.pump(const Duration(seconds: 5));
+      expect(core.retries, 0);
+      expect(state.diagnostics, same(session));
+      reachable = true;
+      await tester.pump(const Duration(seconds: 45));
+      expect(state.connectionDelayMs, 25);
+      expect(state.failoverReason, isNull);
+      expect(state.diagnostics, same(session));
+      expect(state.profiles.first.consecutiveErrors, 0);
+      await state.shutdown();
+    });
+  }
+
+  testWidgets('manual Android shows a warning before the first successful probe and clears it in place', (tester) async {
+    final core = _Core();
+    var reachable = false;
+    final state = await _ready(core, android: true, measure: (_) async {
+      if (!reachable) throw const TunnelProbeException(TunnelProbeKind.controlUnreachable);
+      return 37;
+    });
     await state.connect();
-    final firstSecret = state.diagnostics!.secret;
-    await state.checkConnection();
-    reachable = false;
-    await state.checkConnection();
-    expect(state.reconnecting, isFalse);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: HomeScreen(state: state, onOpenProfiles: () {}))));
     await tester.pump(const Duration(seconds: 5));
+    expect(find.byKey(const Key('failover-reason')), findsNothing);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump();
+    expect(find.byKey(const Key('failover-reason')), findsOneWidget);
+    expect(find.textContaining('Контрольные сайты'), findsOneWidget);
+    expect(find.text('Переподключение…'), findsNothing);
+    reachable = true;
+    await state.networkChanged();
+    await tester.pump();
+    expect(find.byKey(const Key('failover-reason')), findsNothing);
+    expect(state.connectionDelayMs, 37);
+    expect(core.started, hasLength(1));
+    expect(core.retries, 0);
+    await state.shutdown();
+  });
+
+  testWidgets('Android TUN keeps its session on probe loss, restores on error and respects user stop', (tester) async {
+    const method = MethodChannel('io.yotavpn/core');
+    const events = MethodChannel('io.yotavpn/core/events');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final commands = <MethodCall>[];
+    void publish(String value) {
+      messenger.handlePlatformMessage(
+        events.name,
+        const StandardMethodCodec().encodeSuccessEnvelope({
+          'type': 'status', 'value': value, 'diagnosticsPort': value == 'running' ? 12345 : 0,
+        }),
+        null,
+      );
+    }
+    messenger.setMockMethodCallHandler(events, (_) async => null);
+    messenger.setMockMethodCallHandler(method, (call) async {
+      commands.add(call);
+      if (call.method == 'prepare') return true;
+      if (call.method == 'stop') publish('stopped');
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(method, null);
+      messenger.setMockMethodCallHandler(events, null);
+    });
+    var probes = 0;
+    final state = await _ready(AndroidCoreService(), android: true, measure: (_) async {
+      if (++probes == 1) return 395;
+      throw const TunnelProbeException(TunnelProbeKind.timedOut);
+    });
+    await state.connect();
+    publish('running');
+    await tester.pump();
+    final selected = state.activeProfile!.id;
+    final session = state.diagnostics!;
+    await state.checkConnection();
+    expect(state.connectionDelayMs, 395);
+    // More than two minutes without a successful health check.
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(const Duration(seconds: 45));
+      await tester.pump(const Duration(seconds: 5));
+      expect(state.status, CoreStatus.running);
+      expect(state.diagnostics, same(session));
+      expect(state.reconnecting, isFalse);
+      expect(state.failoverReason, isNotNull);
+      expect(commands.map((c) => c.method), ['prepare', 'start']);
+    }
+    expect(probes, 7);
+    publish('error');
+    await tester.pump();
     expect(state.reconnecting, isTrue);
     await tester.pump(const Duration(seconds: 2));
-    expect(core.retries, 1);
+    await tester.pump();
+    expect(commands.where((c) => c.method == 'start'), hasLength(2));
+    expect(commands.last.arguments['automatic'], isTrue);
+    publish('running');
+    await tester.pump();
+    expect(state.activeProfile?.id, selected);
     expect(state.reconnecting, isFalse);
-    expect(state.diagnostics!.secret, isNot(firstSecret));
-    await state.shutdown();
+    expect(state.failoverReason, isNull);
+    publish('stopped');
+    await tester.pump();
     await tester.pump(const Duration(minutes: 1));
-    expect(core.retries, 1);
     expect(state.status, CoreStatus.stopped);
+    expect(commands.where((c) => c.method == 'start'), hasLength(2));
   });
 
   testWidgets('connected home shows ping and a masked active server with recovery disabled', (tester) async {

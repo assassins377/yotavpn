@@ -51,7 +51,6 @@ class RecoveryController {
   Timer? _healthTimer;
   int _retryCount = 0;
   int _healthFailures = 0;
-  bool _hasSuccessfulProbe = false;
   bool _checkingConnection = false;
   int? _delayMs;
   int? get delayMs => _delayMs;
@@ -77,7 +76,6 @@ class RecoveryController {
     _snapshot = null;
     _retryCount = 0;
     _healthFailures = 0;
-    _hasSuccessfulProbe = false;
     _sameServerAttempts = 0;
     _confirmed = false;
     _probeKind = TunnelProbeKind.controlUnreachable;
@@ -105,7 +103,6 @@ class RecoveryController {
     _delayMs = null;
     _reported = false;
     _healthFailures = 0;
-    _hasSuccessfulProbe = false;
   }
 
   void watch() {
@@ -139,18 +136,10 @@ class RecoveryController {
     if (state.status == CoreStatus.stopped || state.status == CoreStatus.error) {
       _cancelRetry();
       await _restore(pending);
-    } else if (!_confirmed && state.active == pending && state.status == CoreStatus.running) {
-      // Only the old network failed its probes. Give the live tunnel a chance
-      // on the new network before tearing it down.
-      _cancelRetry();
-      _snapshot = null;
-      _retryCount = 0;
-      _onChange();
-      await checkConnection();
     }
   }
 
-  /// Restart only after two failed probes of a previously reachable endpoint.
+  /// A failed probe changes the health indication, never the running tunnel.
   Future<void> checkConnection() async {
     final initial = _readState();
     final session = initial.diagnostics;
@@ -209,7 +198,6 @@ class RecoveryController {
     _delayMs = delay;
     if (current.enabled) {
       if (delay != null) {
-        _hasSuccessfulProbe = true;
         _healthFailures = 0;
         _retryCount = 0;
         _probeKind = TunnelProbeKind.reachable;
@@ -217,36 +205,25 @@ class RecoveryController {
           _reason = null;
           _onChange();
         }
-      } else if ((_hasSuccessfulProbe || _readPolicy?.call().manual == false) && ++_healthFailures >= 2) {
-        // Smart mode warns even if the new session has never carried traffic.
-        // Manual retries still require a previous successful probe.
+      } else if (++_healthFailures >= 2) {
+        // Even repeated failures can mean that only the control pages are
+        // unreachable. Recovery starts on a core failure, not on this path.
+        _healthFailures = 0;
+        _stickyReason = false;
         final policy = _readPolicy?.call();
-        final manual = policy?.manual ?? true;
-        if (!manual && policy?.internet == false) {
-          _healthFailures = 0;
-          _stickyReason = false;
+        if (policy != null && !policy.manual && !policy.internet) {
           _reason = 'Нет подключения к интернету. Повторяем тот же сервер, это не ошибка сервера.';
           _scheduleProbe(const Duration(seconds: 15));
-          _onChange();
-          return;
-        }
-        // The core is still running. A dead page or a DNS miss inside the
-        // tunnel is not a reason to tear that tunnel down.
-        if (!manual) {
-          _healthFailures = 0;
-          _stickyReason = false;
+        } else {
           _reason = switch (_probeKind) {
             TunnelProbeKind.dnsFailed =>
               'Не удалось проверить DNS через ядро. Сохраняем текущее подключение.',
             TunnelProbeKind.timedOut =>
-              'Превышено время ожидания контрольных сайтов. Работающий сервер не заменяем: это не доказывает отказ VPN.',
-            _ => 'Контрольные сайты недоступны. Работающий сервер не заменяем: это не доказывает отказ VPN.',
+              'Контрольные сайты не ответили вовремя. VPN остаётся включённым. Если интернет не работает, переподключитесь.',
+            _ => 'Контрольные сайты недоступны. Сервер не заменяем. Если интернет не работает, переподключитесь.',
           };
           _scheduleProbe(const Duration(seconds: 45));
-          _onChange();
-          return;
         }
-        begin(active);
         _onChange();
         return;
       }
@@ -265,11 +242,12 @@ class RecoveryController {
     _onChange();
   }
 
-  void begin(ConnectionSnapshot lost, {bool confirmed = false}) {
+  void begin(ConnectionSnapshot lost) {
     _cancelProbe();
     _healthFailures = 0;
     _snapshot = lost;
-    _confirmed = confirmed;
+    _confirmed = true;
+    if (!_stickyReason) _reason = null;
     _exhausted = false;
     scheduleRetry();
   }
