@@ -53,6 +53,8 @@ void main() {
   late AppState state;
 
   setUp(() {
+    // SessionHistory reads the shared instance separately from ProfileStore.
+    SharedPreferences.setMockInitialValues({});
     preferences = _RejectingPreferences();
     store = ProfileStore(secrets: MemorySecretStore(), loadPreferences: () async => preferences);
     state = newState(store);
