@@ -15,7 +15,9 @@ from check_protocols import prepare_network, process
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("daemon", type=Path)
-    binary = parser.parse_args().daemon.resolve(strict=True)
+    parser.add_argument("--poll", action="store_true", help="Wait for the real health timers")
+    args = parser.parse_args()
+    binary = args.daemon.resolve(strict=True)
     prepare_network()
     for address in ("203.0.113.12", "203.0.113.13"):
         subprocess.run(["ip", "addr", "add", address + "/32", "dev", "lo"], check=True)
@@ -43,7 +45,8 @@ def main():
         crash = Path(temp) / "crash"
         with subprocess.Popen(
             ["flutter", "test", "--no-pub", "-r", "expanded", "test/smart_connect_live_test.dart"],
-            cwd=Path(__file__).resolve().parents[1], env=dict(os.environ, YOTA_SMART_DIR=temp),
+            cwd=Path(__file__).resolve().parents[1],
+            env=dict(os.environ, YOTA_SMART_DIR=temp, YOTA_SMART_POLL=str(int(args.poll))),
         ) as test:
             deadline = time.monotonic() + 180
             try:

@@ -24,6 +24,7 @@ class _Core extends CoreServiceBase {
   var succeed = 100;
   bool Function(String configJson)? reject;
   Completer<void>? startGate;
+  bool lateStopOnReconnect = false;
 
   @override
   int? diagnosticsPort = 9;
@@ -43,7 +44,15 @@ class _Core extends CoreServiceBase {
   }
 
   @override
-  Future<void> reconnect(String configJson) => start(configJson);
+  Future<void> reconnect(String configJson) async {
+    if (lateStopOnReconnect) {
+      // The stop reply can arrive before events from the same operation.
+      setStatus(CoreStatus.stopping);
+      setStatus(CoreStatus.stopped);
+      await Future<void>.delayed(Duration.zero);
+    }
+    await start(configJson);
+  }
 
   @override
   Future<void> stop() async => setStatus(CoreStatus.stopped);
@@ -302,6 +311,7 @@ void main() {
       _StatsStore? store,
       DateTime Function()? clock,
       Future<bool> Function()? internet,
+      Future<int> Function(CoreDiagnostics)? measure,
       bool Function(String configJson)? reject,
     }) async {
       online = true;
@@ -317,7 +327,7 @@ void main() {
         diagnosticsEnabled: true,
         hasInternet: internet ?? () async => online,
         clock: clock ?? () => now,
-        measureConnection: (_) async => 30,
+        measureConnection: measure ?? (_) async => 30,
         measureTag: (CoreDiagnostics diagnostics, String tag) {
           calls++;
           inFlight++;
@@ -597,6 +607,53 @@ void main() {
       expect(state.reconnecting, isFalse);
     });
 
+    testWidgets('a late stop event cannot erase a successfully started reserve', (tester) async {
+      final state = await open([
+        _profile('A', id: 'a', group: 'eu', delayMs: 20, checkedAt: now),
+        _profile('B', id: 'b', group: 'eu', delayMs: 40, checkedAt: now),
+      ], mode: SmartConnectMode.group);
+      await state.connect();
+      core.reject = (config) => config.contains('a.example.com');
+      core.setStatus(CoreStatus.error);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      expect(state.effectiveProfile?.name, 'B');
+      core.lateStopOnReconnect = true;
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(state.status, CoreStatus.running);
+      expect(state.activeProfile?.name, 'B');
+      expect(state.diagnostics, isNotNull);
+      expect(state.reconnecting, isFalse);
+      await state.checkConnection();
+      expect(state.connectionDelayMs, 30);
+      await state.shutdown();
+    });
+
+    testWidgets('a cancelled reconnect cannot reclaim the session after a late stop', (tester) async {
+      final state = await open([_profile('A', group: 'eu')], mode: SmartConnectMode.group);
+      await state.connect();
+      core.lateStopOnReconnect = true;
+      final gate = core.startGate = Completer<void>();
+      core.setStatus(CoreStatus.error);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(core.started, hasLength(2));
+      final disconnect = state.disconnect();
+      gate.complete();
+      await tester.pump();
+      await disconnect;
+      await tester.pump(const Duration(seconds: 10));
+      expect(state.status, CoreStatus.stopped);
+      expect(state.activeProfile, isNull);
+      expect(state.diagnostics, isNull);
+      expect(state.reconnecting, isFalse);
+      expect(state.profiles.single.connectedAt, isNull);
+      expect(core.started, hasLength(2));
+      await state.shutdown();
+    });
+
     testWidgets('a dropped auto session retries the same server, then a backup, and then stops', (tester) async {
       final profiles = [
         _profile('A', id: 'a', group: 'eu', delayMs: 30, checkedAt: now),
@@ -698,6 +755,70 @@ void main() {
       expect(core.started, hasLength(1));
       expect(state.reconnecting, isFalse);
       expect(state.isActive, isFalse);
+    });
+
+    testWidgets('Smart Connect waits for traffic before claiming success', (tester) async {
+      final profile = _profile('A', id: 'a', group: 'eu', errors: 2);
+      var reachable = false;
+      final state = await open(
+        [profile],
+        mode: SmartConnectMode.group,
+        measure: (_) async {
+          if (!reachable) throw const TunnelProbeException(TunnelProbeKind.controlUnreachable);
+          return 31;
+        },
+      );
+      await state.connect();
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: HomeScreen(state: state, onOpenProfiles: () {}))));
+      expect(find.text('Связь не подтверждена'), findsOneWidget);
+      expect(find.text('Подключено'), findsNothing);
+      await state.checkConnection();
+      await tester.pump(const Duration(seconds: 5));
+      expect(state.profiles.single.connectedAt, isNull);
+      expect(state.profiles.single.consecutiveErrors, 2);
+      expect(state.failoverReason, isNotNull);
+      expect(state.reconnecting, isFalse);
+      expect(core.started, hasLength(1));
+
+      reachable = true;
+      await state.networkChanged();
+      await tester.pump();
+      expect(find.text('Подключено'), findsOneWidget);
+      expect(state.failoverReason, isNull);
+      expect(state.profiles.single.connectedAt, now);
+      expect(state.profiles.single.consecutiveErrors, 0);
+      expect(state.profiles.single.delayMs, 31);
+      expect(core.started, hasLength(1));
+      await state.shutdown();
+    });
+
+    testWidgets('a cached success cannot label the current unverified profile as connected', (tester) async {
+      final profile = _profile('A', group: 'eu', delayMs: 42, checkedAt: now);
+      final state = await open([profile], mode: SmartConnectMode.group);
+      await state.connect();
+      await tester.pumpWidget(MaterialApp(home: ProfilesScreen(state: state)));
+      expect(find.textContaining('Связь не подтверждена'), findsOneWidget);
+      expect(find.textContaining('Подключено'), findsNothing);
+      expect(find.textContaining('Доступен'), findsNothing);
+      await state.checkConnection();
+      await tester.pump();
+      expect(find.textContaining('Подключено'), findsOneWidget);
+      expect(find.textContaining('Связь не подтверждена'), findsNothing);
+      await state.shutdown();
+    });
+
+    test('an idle profile probe does not confirm a Smart Connect session', () async {
+      final state = await open([_profile('A', group: 'eu')], mode: SmartConnectMode.group);
+      await state.checkProfiles(state.profiles);
+      expect(state.profiles.single.delayMs, 40);
+      expect(state.profiles.single.connectedAt, isNull);
+      await state.connect();
+      expect(state.smartConnectionUnconfirmed, isTrue);
+      expect(state.profiles.single.connectedAt, isNull);
+      await state.checkConnection();
+      expect(state.smartConnectionUnconfirmed, isFalse);
+      expect(state.profiles.single.connectedAt, now);
+      await state.shutdown();
     });
 
     testWidgets('a dead control page does not replace a running server', (tester) async {

@@ -96,6 +96,7 @@ class _ConnectionControls extends StatelessWidget {
     final profile = state.effectiveProfile;
     final active = state.activeProfile;
     final running = status == CoreStatus.running && !reconnecting;
+    final unconfirmed = running && state.smartConnectionUnconfirmed;
     final busy = status == CoreStatus.starting || status == CoreStatus.stopping;
     final diagnostics = running ? state.diagnostics : null;
     final action = reconnecting
@@ -107,7 +108,7 @@ class _ConnectionControls extends StatelessWidget {
             CoreStatus.stopped || CoreStatus.error => 'Подключить',
           };
     final statusColor = switch (status) {
-      _ when reconnecting => statusColors.connecting,
+      _ when reconnecting || unconfirmed => statusColors.connecting,
       CoreStatus.running => statusColors.connected,
       CoreStatus.starting || CoreStatus.stopping => statusColors.connecting,
       CoreStatus.error => statusColors.error,
@@ -168,6 +169,8 @@ class _ConnectionControls extends StatelessWidget {
                           ? 'Проверка'
                           : reconnecting
                           ? 'Переподключение…'
+                          : unconfirmed
+                          ? 'Связь не подтверждена'
                           : statusLabel(status),
                       textAlign: TextAlign.center,
                       style: theme.textTheme.labelMedium?.copyWith(

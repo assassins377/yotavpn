@@ -117,7 +117,7 @@ class AppState extends ChangeNotifier {
       clock: _clock,
       readStats: () => _stats,
       onConnected: _rememberConnection,
-      onMeasured: (sample) => unawaited(_applySamples([sample])),
+      onMeasured: (sample) => unawaited(_applySamples([sample], confirmedSession: _verifySmartSession)),
       prepareRuleSets: _prepareRuleSets,
       resolvectlRunner: resolvectlRunner,
     );
@@ -263,6 +263,12 @@ class AppState extends ChangeNotifier {
 
   /// The most recent delay measured through the active profile.
   int? get connectionDelayMs => _connection.delayMs;
+
+  bool get _verifySmartSession =>
+      diagnosticsEnabled && activeSettings != null && activeSettings!.smartMode != SmartConnectMode.manual;
+
+  bool get smartConnectionUnconfirmed =>
+      status == CoreStatus.running && _verifySmartSession && connectionDelayMs == null;
 
   bool get isWindows => _connection.isWindows;
   bool get needsWindowsElevation => _connection.needsWindowsElevation;
@@ -737,6 +743,9 @@ class AppState extends ChangeNotifier {
       _ruleSetsNeedReconnect = false;
       _signals.ping();
     }
+    // A daemon can reach running with a dead remote peer. Only the first
+    // successful health check of this session may raise its Smart Connect score.
+    if (_verifySmartSession) return;
     final byId = _catalog;
     final live = byId[profile.id];
     final active = _connection.active;
@@ -748,7 +757,7 @@ class AppState extends ChangeNotifier {
     unawaited(_persistStats());
   }
 
-  Future<void> _applySamples(List<ProbeSample> samples) async {
+  Future<void> _applySamples(List<ProbeSample> samples, {bool confirmedSession = false}) async {
     if (_disposed || samples.isEmpty) return;
     final byId = _catalog;
     final changed = <String>{};
@@ -763,6 +772,7 @@ class AppState extends ChangeNotifier {
         finishedAt: _clock(),
         delayMs: sample.delayMs,
         stampAtStart: sample.stamp,
+        confirmedSession: confirmedSession,
         byId: byId,
       );
       if (next == null || next == _stats[profile.id]) continue;

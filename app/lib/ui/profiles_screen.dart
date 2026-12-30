@@ -560,6 +560,8 @@ class _ProfileBrowserState extends State<_ProfileBrowser> {
 
   Widget _tile(Profile profile) {
     final picked = _picked.contains(profile.id);
+    final active = state.isActive && profile.id == state.activeProfile?.id;
+    final unconfirmed = active && state.smartConnectionUnconfirmed;
     return ListTile(
       leading: _bulk
           ? Checkbox(
@@ -580,12 +582,12 @@ class _ProfileBrowserState extends State<_ProfileBrowser> {
       subtitle: Text(
         [
           '${profile.protocolLabel} • ${profile.displayAddress}',
-          checkStateLabel(state.checkState(profile)),
+          if (unconfirmed) 'Связь не подтверждена' else checkStateLabel(state.checkState(profile)),
           if (_checkedAt(profile).isNotEmpty) _checkedAt(profile),
           if (profile.delayMs != null) '${profile.delayMs} мс',
           if (profile.detourId != null)
             'через ${state.profiles.where((other) => other.id == profile.detourId).map((other) => other.name).firstOrNull ?? '?'}',
-          if (state.isActive && profile.id == state.activeProfile?.id) 'Подключено',
+          if (active && !unconfirmed) 'Подключено',
         ].join('\n'),
       ),
       onTap: () {

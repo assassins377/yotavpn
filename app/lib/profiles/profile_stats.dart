@@ -164,6 +164,7 @@ ProfileStat? nextStat({
   required DateTime finishedAt,
   int? delayMs,
   required String stampAtStart,
+  bool confirmedSession = false,
   Map<String, Profile> byId = const {},
 }) {
   if (outcome == ProfileCheckState.checking || outcome == ProfileCheckState.blocked) return current;
@@ -182,7 +183,7 @@ ProfileStat? nextStat({
         startedAt: startedAt,
         delayMs: delayMs,
         checkedAt: finishedAt,
-        connectedAt: keepConnected,
+        connectedAt: confirmedSession ? finishedAt : keepConnected,
       );
     case ProfileCheckState.offline:
       incoming = ProfileStat(

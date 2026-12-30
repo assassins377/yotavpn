@@ -217,7 +217,9 @@ class RecoveryController {
           _reason = null;
           _onChange();
         }
-      } else if (_hasSuccessfulProbe && ++_healthFailures >= 2) {
+      } else if ((_hasSuccessfulProbe || _readPolicy?.call().manual == false) && ++_healthFailures >= 2) {
+        // Smart mode warns even if the new session has never carried traffic.
+        // Manual retries still require a previous successful probe.
         final policy = _readPolicy?.call();
         final manual = policy?.manual ?? true;
         if (!manual && policy?.internet == false) {

@@ -70,6 +70,7 @@ class _RealHttp extends HttpOverrides {}
 void main() {
   final root = Platform.environment['YOTA_SMART_DIR'];
   if (root == null) return;
+  final poll = Platform.environment['YOTA_SMART_POLL'] == '1';
   TestWidgetsFlutterBinding.ensureInitialized();
   test('Smart Connect with real daemon, isolated peers and Clash', () async {
     await HttpOverrides.runWithHttpOverrides(() async {
@@ -114,6 +115,7 @@ void main() {
       server.listen(respond);
       health.listen(respond);
       var failedChecks = 0;
+      var controlPort = health.port;
       final url = 'http://$_target:${server.port}';
       Future<int> measure(
         CoreDiagnostics diagnostics, [
@@ -122,7 +124,7 @@ void main() {
         try {
           return await diagnostics.measureDelay(
             tag: tag,
-            url: 'https://$_target:${health.port}/health',
+            url: 'https://$_target:$controlPort/health',
             timeoutMs: 2000,
           );
         } on ProbeHttpException {
@@ -183,12 +185,22 @@ void main() {
       await state.connect();
       final connectMs = timer.elapsedMilliseconds;
       expect(state.activeProfile?.name, 'primary', reason: state.lastError);
+      expect(state.smartConnectionUnconfirmed, isTrue);
+      expect(state.profiles.every((p) => p.connectedAt == null), isTrue);
       expect(await _get(url), _primary);
       stdout.writeln(
         'Connect ${connectMs}ms, first payload ${timer.elapsedMilliseconds}ms',
       );
-      await state.checkConnection();
+      if (poll) {
+        await _waitFor(() => state.connectionDelayMs != null, state);
+        stdout.writeln(
+          'First automatic confirmation: ${timer.elapsedMilliseconds}ms',
+        );
+      } else {
+        await state.checkConnection();
+      }
       expect(state.connectionDelayMs, isPositive);
+      expect(state.smartConnectionUnconfirmed, isFalse);
       final session = state.diagnostics;
       await primary.stop();
       expect(await _get(url), isNull);
@@ -202,12 +214,24 @@ void main() {
       stdout.writeln('Peer down: ${state.failoverReason}');
       timer.reset();
       await primary.start(_server(18441, _primary));
-      await state.networkChanged();
+      if (poll) {
+        // Check real payload immediately, then wait for the UI to notice.
+        expect(await _get(url), _primary);
+        stdout.writeln(
+          'Payload after peer restored: ${timer.elapsedMilliseconds}ms',
+        );
+        while (state.connectionDelayMs == null &&
+            timer.elapsed < const Duration(seconds: 55)) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+      } else {
+        await state.networkChanged();
+      }
       expect(state.connectionDelayMs, isPositive);
       expect(state.diagnostics, same(session));
       expect(await _get(url), _primary);
       stdout.writeln(
-        'Peer restored + network event: ${timer.elapsedMilliseconds}ms',
+        'Peer restored + ${poll ? 'regular poll' : 'network event'}: ${timer.elapsedMilliseconds}ms',
       );
 
       final end = (await client.resources())!;
@@ -261,6 +285,9 @@ void main() {
         'delay=${state.connectionDelayMs}, reason=${state.failoverReason}',
       );
       expect(state.connectionDelayMs, isNull);
+      expect(state.smartConnectionUnconfirmed, isTrue);
+      expect(recorded.connectedAt, before);
+      expect(state.failoverReason, isNotNull);
       expect(await _get(url), isNull);
 
       final events = client.status.listen((s) {
@@ -300,11 +327,38 @@ void main() {
       stdout.writeln(
         'Failed restart to reserve: ${timer.elapsedMilliseconds}ms',
       );
+      await state.checkConnection();
+      expect(state.smartConnectionUnconfirmed, isFalse);
+      expect(
+        state.profiles.singleWhere((p) => p.name == 'reserve').connectedAt,
+        isNotNull,
+      );
       final switched = (await client.resources())!;
       expect(switched.generation, isNot(restarted.generation));
       stdout.writeln(
         'Reserve daemon CPU ${switched.cpuUs}us, RSS ${switched.rssBytes}',
       );
+      // Port 1 has no listener. Only the health destination is down.
+      Future<void> loseControlPage() async {
+        final count = failedChecks;
+        controlPort = 1;
+        await state.checkConnection();
+        expect(await _get(url), _reserve);
+        await state.checkConnection();
+        expect(failedChecks - count, 2);
+        expect(state.connectionDelayMs, isNull);
+        expect(await _get(url), _reserve);
+        stdout.writeln(
+          'Control unavailable, payload OK: ${state.settings.smartMode.name}, '
+          'reconnecting=${state.reconnecting}',
+        );
+        controlPort = health.port;
+      }
+
+      await loseControlPage();
+      expect(state.reconnecting, isFalse);
+      await state.checkConnection();
+      expect(state.connectionDelayMs, isPositive);
       expect(hits, everyElement(isIn([_primary, _reserve])));
       await crash();
       expect(state.reconnecting, isTrue);
@@ -314,6 +368,18 @@ void main() {
       expect(client.currentStatus, CoreStatus.stopped);
       expect(state.reconnecting, isFalse);
       expect(await _get(url), isNull);
+      await events.cancel();
+      await state.updateSettings(
+        (s) => s.copyWith(smartMode: SmartConnectMode.manual),
+      );
+      await state.select(
+        state.profiles.singleWhere((p) => p.name == 'reserve').id,
+      );
+      await state.connect();
+      await state.checkConnection();
+      expect(state.connectionDelayMs, isPositive);
+      await loseControlPage();
+      await state.disconnect();
     }, _RealHttp());
-  }, timeout: const Timeout(Duration(seconds: 60)));
+  }, timeout: const Timeout(Duration(seconds: 120)));
 }

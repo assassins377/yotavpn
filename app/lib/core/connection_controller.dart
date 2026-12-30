@@ -632,7 +632,17 @@ class ConnectionController {
       if (restoring == null) {
         await _core.start(runtimeConfig);
       } else {
+        final secret = _diagnosticsSecret;
         await _core.reconnect(runtimeConfig);
+        // Desktop stop notifications can trail the stop reply and clear
+        // this snapshot while reconnect is in flight. Only a successful
+        // start of this still-requested session can reclaim it.
+        if (!isAndroid && !_cancelled(generation) && _active == null &&
+            recovering == snapshot && _mayRecover && _core.currentStatus == CoreStatus.running) {
+          _active = snapshot;
+          _diagnosticsSecret = secret;
+          _attachDiagnostics();
+        }
       }
       if (_cancelled(generation) || _active != snapshot) return;
       await _applyProxy(settings);
