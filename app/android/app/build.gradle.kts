@@ -100,6 +100,7 @@ kotlin {
 }
 
 dependencies {
+    implementation("androidx.core:core:1.16.0")
     if (coreAar.exists()) implementation(files(coreAar))
     testImplementation("junit:junit:4.13.2")
 }
