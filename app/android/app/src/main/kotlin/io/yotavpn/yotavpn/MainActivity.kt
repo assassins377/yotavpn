@@ -26,6 +26,7 @@ class MainActivity : FlutterActivity() {
         MethodChannel(messenger, "io.yotavpn/android").setMethodCallHandler { call, result ->
             when (call.method) {
                 "listLaunchableApps" -> result.success(launchableApps())
+                "updateCache", "verifyUpdate", "installUpdate" -> ApkUpdates.handle(this, call, result)
                 "openReleases" -> {
                     val uri = android.net.Uri.parse("https://github.com/assassins377/yotavpn/releases")
                     result.success(runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }.isSuccess)

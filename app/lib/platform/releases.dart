@@ -19,20 +19,41 @@ int compareVersions(String a, String b) {
   return 0;
 }
 
+enum UpdateChannel { stable, preview }
+
 class Release {
-  Release._(this.version, this.size, this.hash);
+  Release._(
+    this.version,
+    this.size,
+    this.hash,
+    this.android,
+    this.preview,
+    this.notes,
+  );
+  final bool android;
+  final bool preview;
+  final String notes;
   final String version;
   final int? size;
   final String? hash;
-  String get filename => 'yotavpn-$version-windows-x64-setup.exe';
+  String get filename => android
+      ? 'yotavpn-$version-arm64-v8a.apk'
+      : 'yotavpn-$version-windows-x64-setup.exe';
   Uri get installer => Uri.parse('$releasesUrl/download/v$version/$filename');
   bool get newer => compareVersions(version, appVersion) > 0;
 
-  static Release latest(Object? json) {
+  static Release latest(
+    Object? json, {
+    bool android = false,
+    UpdateChannel channel = UpdateChannel.preview,
+  }) {
     if (json is! List) throw const FormatException();
     Release? best;
     for (final item in json) {
       if (item is! Map || item['draft'] != false) continue;
+      if (channel == UpdateChannel.stable && item['prerelease'] != false) {
+        continue;
+      }
       final tag = item['tag_name'];
       if (tag is! String ||
           !RegExp(r'^v[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$').hasMatch(tag)) {
@@ -40,13 +61,18 @@ class Release {
       }
       final v = tag.substring(1);
       if (best != null && compareVersions(v, best.version) <= 0) continue;
-      best = Release._(v, null, null);
+      final preview = item['prerelease'] == true;
+      final body = item['body'];
+      // Show plain text only. Never follow links embedded in release notes.
+      final notes = body is String ? _plainText(body) : '';
+      final candidate = Release._(v, null, null, android, preview, notes);
+      best = candidate;
       final assets = item['assets'];
       if (assets is! List) continue;
       for (final asset in assets) {
         if (asset is! Map ||
-            asset['name'] != best!.filename ||
-            asset['browser_download_url'] != best.installer.toString()) {
+            asset['name'] != candidate.filename ||
+            asset['browser_download_url'] != candidate.installer.toString()) {
           continue;
         }
         final digest = asset['digest'];
@@ -56,12 +82,34 @@ class Release {
             size is int &&
             size > 0 &&
             size <= _limit) {
-          best = Release._(v, size, digest.substring(7));
+          best = Release._(
+            v,
+            size,
+            digest.substring(7),
+            android,
+            preview,
+            notes,
+          );
           break;
         }
       }
     }
     return best ?? (throw const FormatException());
+  }
+
+  static String _plainText(String body) {
+    final text = body
+        .substring(0, body.length.clamp(0, 8000))
+        .replaceAll('\r', '')
+        .split('\n| Платформа |')
+        .first
+        .replaceFirst(RegExp(r'^## YotaVPN [^\n]*\n'), '')
+        .replaceAll(RegExp(r'^#{1,6} +', multiLine: true), '')
+        .replaceAllMapped(RegExp(r'\[([^\]\n]+)\]\([^\)\n]+\)'), (m) => m[1]!)
+        .replaceAll('**', '')
+        .replaceAll('`', '')
+        .trim();
+    return text.length > 3000 ? '${text.substring(0, 3000)}…' : text;
   }
 
   Future<File> save(
@@ -104,7 +152,11 @@ class ReleaseClient {
     ..userAgent = 'YotaVPN/$appVersion';
   void close() => _client.close(force: true);
 
-  Future<HttpClientResponse> _request(Uri uri, {bool download = false}) async {
+  Future<HttpClientResponse> _request(
+    Uri uri, {
+    bool download = false,
+    bool allowMissing = false,
+  }) async {
     for (var i = 0; i < 4; i++) {
       final request = await _client
           .getUrl(uri)
@@ -113,7 +165,10 @@ class ReleaseClient {
       final response = await request.close().timeout(
         const Duration(seconds: 20),
       );
-      if (response.statusCode == 200) return response;
+      if (response.statusCode == 200 ||
+          (allowMissing && response.statusCode == 404)) {
+        return response;
+      }
       final location = response.headers.value('location');
       if (!download || !response.isRedirect || location == null) {
         throw HttpException('HTTP ${response.statusCode}');
@@ -133,12 +188,17 @@ class ReleaseClient {
     throw const FormatException();
   }
 
-  Future<Release> check() async {
+  Future<Release?> check(UpdateChannel channel) async {
+    const path = '/repos/assassins377/yotavpn/releases';
+    final stable = channel == UpdateChannel.stable;
+    // GitHub excludes pre-releases from /latest even when many previews follow a stable release.
     final response = await _request(
-      Uri.https('api.github.com', '/repos/assassins377/yotavpn/releases', {
-        'per_page': '20',
-      }),
+      stable
+          ? Uri.https('api.github.com', '$path/latest')
+          : Uri.https('api.github.com', path, {'per_page': '20'}),
+      allowMissing: stable,
     );
+    if (response.statusCode == 404) return null;
     final data = <int>[];
     await for (final chunk in response.timeout(const Duration(seconds: 15))) {
       if (data.length + chunk.length > 2 * 1024 * 1024) {
@@ -146,15 +206,28 @@ class ReleaseClient {
       }
       data.addAll(chunk);
     }
-    return Release.latest(jsonDecode(utf8.decode(data)));
+    final decoded = jsonDecode(utf8.decode(data));
+    return Release.latest(
+      stable ? [decoded] : decoded,
+      android: Platform.isAndroid,
+      channel: channel,
+    );
   }
 
-  Future<File> download(Release release, void Function(double) progress) async {
-    if (!Platform.isWindows || release.hash == null || !release.newer) {
+  Future<File> download(
+    Release release,
+    void Function(double) progress, {
+    Directory? androidCache,
+  }) async {
+    final supported = release.android
+        ? Platform.isAndroid && androidCache != null
+        : Platform.isWindows;
+    if (!supported || release.hash == null || !release.newer) {
       throw const FormatException();
     }
     final response = await _request(release.installer, download: true);
-    final dir = await Directory.systemTemp.createTemp('YotaVPN-update-');
+    final parent = release.android ? androidCache! : Directory.systemTemp;
+    final dir = await parent.createTemp('YotaVPN-update-');
     try {
       return await release.save(
         response.timeout(const Duration(seconds: 30)),

@@ -20,6 +20,7 @@ import 'profiles/profile_store.dart' show ProfileStorageException;
 import 'ui/app_state.dart';
 import 'platform/linux_dns_check.dart';
 import 'platform/releases.dart';
+import 'platform/update_controller.dart';
 import 'ui/update_dialog.dart';
 import 'ui/session_dashboard.dart';
 import 'ui/app_theme.dart';
@@ -55,10 +56,14 @@ void main() async {
     prepareRuleSets: rules?.prepare,
     readRuleSetTimes: rules?.readTimes,
   );
-  runApp(YotaHost(stateFactory: () => state));
+  final updates = UpdateController();
+  runApp(YotaHost(stateFactory: () => state, updates: updates));
   await WidgetsBinding.instance.waitUntilFirstFrameRasterized;
   startup.stop();
   state.runtimeMonitor.firstFrame(startup.elapsed);
+  if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+    unawaited(updates.resume());
+  }
 }
 
 Future<String?> _androidFilesDir() async {
@@ -73,9 +78,11 @@ class YotaHost extends StatefulWidget {
   const YotaHost({
     super.key,
     required this.stateFactory,
+    this.updates,
     this.exitTimeout = const Duration(seconds: 8),
   });
   final AppState Function() stateFactory;
+  final UpdateController? updates;
 
   /// Upper bound for the shutdown work on exit so closing never hangs.
   final Duration exitTimeout;
@@ -103,7 +110,9 @@ class _YotaHostState extends State<YotaHost> {
     _state.init();
     _lifecycle = AppLifecycleListener(
       onExitRequested: _onExitRequested,
+      onHide: () => widget.updates?.pause(),
       onResume: () {
+        unawaited(widget.updates?.resume());
         unawaited(_network.resume(() {
           if (_state.isActive) unawaited(_state.checkConnection());
         }));
@@ -126,16 +135,18 @@ class _YotaHostState extends State<YotaHost> {
     _state.removeListener(_syncNetwork);
     _network.setEnabled(false);
     _lifecycle.dispose();
+    widget.updates?.dispose();
     _state.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => YotaApp(state: _state);
+  Widget build(BuildContext context) => YotaApp(state: _state, updates: widget.updates);
 }
 
 class YotaApp extends StatelessWidget {
-  const YotaApp({super.key, required this.state});
+  const YotaApp({super.key, required this.state, this.updates});
+  final UpdateController? updates;
   final AppState state;
 
   @override
@@ -149,7 +160,7 @@ class YotaApp extends StatelessWidget {
         themeMode: themeModeOf(state.settings.theme),
         theme: buildTheme(Brightness.light),
         darkTheme: buildTheme(Brightness.dark),
-        home: RootScreen(state: state),
+        home: RootScreen(state: state, updates: updates),
       ),
     );
   }
@@ -170,7 +181,8 @@ enum _Section {
 }
 
 class RootScreen extends StatefulWidget {
-  const RootScreen({super.key, required this.state});
+  const RootScreen({super.key, required this.state, this.updates});
+  final UpdateController? updates;
   final AppState state;
 
   @override
@@ -181,12 +193,21 @@ class _RootScreenState extends State<RootScreen> {
   AppState get state => widget.state;
   _Section _section = _Section.protection;
   bool _pickerOpen = false;
+  bool _updatesOpen = false;
 
   static const _tray = MethodChannel('io.yotavpn/tray');
 
   @override
   void initState() {
     super.initState();
+    widget.updates?.onAvailable = (version) {
+      if (!mounted || _updatesOpen) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Доступна YotaVPN $version'),
+        persist: false,
+        action: SnackBarAction(label: 'Подробнее', onPressed: _updates),
+      ));
+    };
     if (Platform.isWindows || Platform.isLinux) {
       _tray.setMethodCallHandler((call) async {
         if (call.method != 'pickProfile') throw MissingPluginException();
@@ -201,6 +222,7 @@ class _RootScreenState extends State<RootScreen> {
 
   @override
   void dispose() {
+    widget.updates?.onAvailable = null;
     if (Platform.isWindows || Platform.isLinux) {
       _tray.setMethodCallHandler(null);
     }
@@ -248,24 +270,38 @@ class _RootScreenState extends State<RootScreen> {
     }
   }
 
-  void _updates() {
-    showDialog<void>(context: context, builder: (_) => const UpdateDialog());
+  Future<void> _updates() async {
+    if (!mounted || _updatesOpen) return;
+    _updatesOpen = true;
+    try {
+      await showDialog<void>(context: context, builder: (_) => UpdateDialog(controller: widget.updates));
+    } finally {
+      _updatesOpen = false;
+    }
+  }
+
+  Widget _updateButton(BuildContext context) {
+    final available = widget.updates?.availableVersion;
+    final hint = available == null ? 'Обновления · v$appVersion' : 'Доступна версия $available';
+    final icon = Badge(
+      isLabelVisible: available != null,
+      child: const Icon(PhosphorIconsRegular.downloadSimple, size: 18),
+    );
+    if (MediaQuery.sizeOf(context).width >= 400 && MediaQuery.textScalerOf(context).scale(14) <= 16) {
+      return Tooltip(
+        message: hint,
+        child: TextButton.icon(onPressed: _updates, icon: icon, label: const Text('v$appVersion')),
+      );
+    }
+    return IconButton(tooltip: hint, onPressed: _updates, icon: icon);
   }
 
   AppBar _header(Widget title, {Widget? leading, bool updates = false, bool history = false}) => AppBar(
     actions: updates ? [
-      if (MediaQuery.sizeOf(context).width >= 400 && MediaQuery.textScalerOf(context).scale(14) <= 16)
-        TextButton.icon(
-          onPressed: _updates,
-          icon: const Icon(PhosphorIconsRegular.downloadSimple, size: 17),
-          label: const Text('v$appVersion'),
-        )
+      if (widget.updates != null)
+        ListenableBuilder(listenable: widget.updates!, builder: (context, _) => _updateButton(context))
       else
-        IconButton(
-          tooltip: 'Обновления · v$appVersion',
-          onPressed: _updates,
-          icon: const Icon(PhosphorIconsRegular.downloadSimple),
-        ),
+        _updateButton(context),
     ] : history ? [
       IconButton(
         tooltip: 'История подключений',
