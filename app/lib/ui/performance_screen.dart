@@ -122,7 +122,7 @@ class _PerformanceScreenState extends State<PerformanceScreen> {
             ),
             const Divider(height: 32),
             Text(
-              'Отчёт · ${monitor.samples.length} из ${RuntimeMonitor.capacity} замеров',
+              'Отчёт · ${monitor.sampleCount} из ${RuntimeMonitor.capacity} замеров',
               style: theme.titleMedium,
             ),
             const Text(
@@ -130,7 +130,7 @@ class _PerformanceScreenState extends State<PerformanceScreen> {
             ),
             const SizedBox(height: 8),
             const Text(
-              'В отчёте есть версия, платформа, нагрузка и показатели соединения. Адреса, профили и текст логов в него не входят.',
+              'В отчёте есть средние и пиковые значения по режимам и процессам. Пропуски исключены. Адреса, профили и текст логов в отчёт не входят.',
             ),
             const SizedBox(height: 12),
             FilledButton(

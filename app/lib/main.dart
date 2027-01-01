@@ -110,7 +110,11 @@ class _YotaHostState extends State<YotaHost> {
     _state.init();
     _lifecycle = AppLifecycleListener(
       onExitRequested: _onExitRequested,
-      onHide: () => widget.updates?.pause(),
+      onHide: () {
+        _state.setWindowVisible(false);
+        widget.updates?.pause();
+      },
+      onShow: () => _state.setWindowVisible(true),
       onResume: () {
         unawaited(widget.updates?.resume());
         unawaited(_network.resume(() {
