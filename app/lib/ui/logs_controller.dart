@@ -1,12 +1,11 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
-
 import '../core/core_service.dart';
 import '../core/work_log.dart';
+import '../core/window_notifier.dart';
 
 /// Keeps the on-screen log buffer. Connection and load failures share it.
-class LogsController extends ChangeNotifier {
+class LogsController extends WindowNotifier {
   LogsController({required this.isDisposed, this.workLog});
 
   static const maxLogs = 1000;
