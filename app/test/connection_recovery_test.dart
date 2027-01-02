@@ -59,8 +59,10 @@ class _Core extends CoreServiceBase {
 class _DashboardDiagnostics extends CoreDiagnostics {
   _DashboardDiagnostics() : super(port: 12345, secret: 'test');
 
+  final readings = StreamController<TrafficSample>();
+
   @override
-  Stream<TrafficSample> traffic() => Stream.value((upload: 1000000, download: 4000000));
+  Stream<TrafficSample> traffic() => readings.stream;
 }
 
 class _Store extends ProfileStore {
@@ -494,7 +496,9 @@ void main() {
     expect(find.text('IP 203.0.***.***'), findsNothing);
 
     await state.connect();
-    state.diagnostics = _DashboardDiagnostics();
+    final dashboard = _DashboardDiagnostics();
+    state.diagnostics = dashboard;
+    dashboard.readings.add((upload: 1000000, download: 4000000));
     await tester.pump();
     await tester.pump(const Duration(seconds: 5));
     await tester.pump();
@@ -525,6 +529,14 @@ void main() {
     expect(emptyPing, findsOneWidget);
     expect(core.retries, 0);
     expect(tester.takeException(), isNull);
+
+    // Loss of diagnostics clears stale rates but keeps the session totals.
+    unawaited(dashboard.readings.close());
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('32,0 Мбит/с'), findsNothing);
+    expect(find.text('3,8 МБ'), findsOneWidget);
+    expect(status, findsOneWidget);
     await state.disconnect();
     await tester.pump();
     expect(emptyPing, findsOneWidget);

@@ -237,6 +237,16 @@ class AppState extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
+  /// Only suspend display notifications. The network watcher, reconnect
+  /// policy, session totals and log writers must still see every event.
+  void setWindowVisible(bool visible) {
+    if (_disposed) return;
+    _traffic.setWindowVisible(visible);
+    _performance?.setWindowVisible(visible);
+    _logs.setWindowVisible(visible);
+    runtimeMonitor.setWindowVisible(visible);
+  }
+
   void _onConnection() {
     if (_disposed) return;
     _signals.ping();

@@ -1,16 +1,15 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
-
 import 'core_diagnostics.dart';
 import 'core_service.dart';
 import 'work_log.dart';
+import 'window_notifier.dart';
 
 /// Writes connection timing, throughput and delay into [WorkLog].
 ///
 /// Traffic lines are at most one per [sampleInterval]. The in-memory [summary]
 /// is what the logs screen shows.
-class PerformanceLog extends ChangeNotifier {
+class PerformanceLog extends WindowNotifier {
   PerformanceLog(
     this._file, {
     this.sampleInterval = const Duration(seconds: 10),

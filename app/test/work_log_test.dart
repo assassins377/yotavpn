@@ -76,6 +76,9 @@ void main() {
     var now = DateTime(2026, 12, 17, 12);
     final perf = PerformanceLog(log, clock: () => now);
     addTearDown(perf.dispose);
+    var refreshes = 0;
+    perf.addListener(() => refreshes++);
+    perf.setWindowVisible(false);
     perf.prime(CoreStatus.stopped);
     now = now.add(const Duration(milliseconds: 840));
     perf.noteStatus(CoreStatus.running);
@@ -93,6 +96,9 @@ void main() {
     expect(text, contains('delay ms=37'));
     expect(text, contains('traffic down=2000 up=1000'));
     expect('traffic'.allMatches(text), hasLength(1));
+    expect(refreshes, 0);
+    perf.setWindowVisible(true);
+    expect(refreshes, 1);
     expect(perf.summary, contains('задержка 37 мс'));
     expect(perf.summary, contains('приём 32 Кбит/с'));
   });

@@ -1,19 +1,18 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
-
 import '../platform/releases.dart' show appVersion;
 import 'android_core_service.dart';
 import 'core_service.dart';
 import 'daemon_core_service.dart';
 import 'desktop_core_service.dart';
 import 'process_usage.dart';
+import 'window_notifier.dart';
 
 enum CoreLocation { shared, daemon, linuxTun, unknown }
 
 typedef ConnectionReading = ({bool tun, int? delayMs, int? down, int? up});
-typedef Usage = ({double? cpu, int? bytes});
+typedef Usage = ({double? cpu, int? bytes, int intervalUs});
 typedef ResourceSample = ({
   Duration elapsed,
   CoreStatus status,
@@ -43,7 +42,7 @@ class _Meter {
         us >= 250000) {
       percent = 100 * (next - prev) / us;
     }
-    return (cpu: percent, bytes: now?.rssBytes);
+    return (cpu: percent, bytes: now?.rssBytes, intervalUs: us);
   }
 }
 
@@ -72,7 +71,7 @@ Future<ProcessCounters?> coreCounters(CoreService core) async {
 }
 
 /// In-memory only. Read a fixed set of numbers, never parse the work log.
-class RuntimeMonitor extends ChangeNotifier {
+class RuntimeMonitor extends WindowNotifier {
   RuntimeMonitor({
     required this.location,
     required this.connection,
@@ -95,6 +94,7 @@ class RuntimeMonitor extends ChangeNotifier {
   static const capacity = 60;
   final _samples = <ResourceSample>[];
   List<ResourceSample> get samples => List.unmodifiable(_samples);
+  int get sampleCount => _samples.length;
   ResourceSample? get latest => _samples.lastOrNull;
   Duration? _startup;
   Duration? get startup => _startup;
@@ -112,6 +112,13 @@ class RuntimeMonitor extends ChangeNotifier {
     _startup = elapsed;
     _schedule();
     notifyListeners();
+  }
+
+  @override
+  void setWindowVisible(bool value) {
+    if (_closed || windowVisible == value) return;
+    super.setWindowVisible(value);
+    if (_visible && _status != CoreStatus.running) _schedule();
   }
 
   void setVisible(bool visible) {
@@ -132,7 +139,8 @@ class RuntimeMonitor extends ChangeNotifier {
     _epoch++;
     _app = _Meter();
     _core = _Meter();
-    if (_startup == null || (!_visible && _status != CoreStatus.running)) {
+    if (_startup == null ||
+        ((!_visible || !windowVisible) && _status != CoreStatus.running)) {
       return;
     }
     // Defer until connection listeners finish updating their own state.
@@ -174,10 +182,11 @@ class RuntimeMonitor extends ChangeNotifier {
       ..writeln('YotaVPN $appVersion · ${Platform.operatingSystem}')
       ..writeln('Первый кадр от main, мс: ${_startup?.inMilliseconds ?? "—"}')
       ..writeln('Состояние: ${status.name}. CPU в % одного ядра, RAM в МиБ.')
-      ..writeln('shared = общий процесс. — = нет замера.')
-      ..writeln(
-        'Секунды до отчёта | VPN | процесс | CPU приложения | RAM приложения | CPU ядра | RAM ядра | режим | пинг мс | приём Б/с | передача Б/с',
-      );
+      ..writeln('shared = общий процесс. — = нет замера.');
+    _writeSummary(output, _samples);
+    output.writeln(
+      'Секунды до отчёта | VPN | процесс | CPU приложения | RAM приложения | CPU ядра | RAM ядра | режим | пинг мс | приём Б/с | передача Б/с',
+    );
     final now = _elapsed();
     for (final item in _samples) {
       final net = item.network;
@@ -210,3 +219,75 @@ class RuntimeMonitor extends ChangeNotifier {
 
 String? toMiB(int? bytes) =>
     bytes == null ? null : (bytes / (1024 * 1024)).toStringAsFixed(1);
+
+/// Average only observed values. CPU readings cover intervals of unequal
+/// duration (the second reading is after 2 seconds, later ones after 10).
+String _range(
+  Iterable<(num?, int)> values, {
+  int decimals = 1,
+  int divisor = 1,
+}) {
+  double sum = 0;
+  double? peak;
+  var weight = 0;
+  for (final (raw, span) in values) {
+    if (raw == null || span <= 0) continue;
+    final value = raw / divisor;
+    weight += span;
+    sum += value * span;
+    if (peak == null || value > peak) peak = value;
+  }
+  if (peak == null) return '—';
+  return '${(sum / weight).toStringAsFixed(decimals)} / ${peak.toStringAsFixed(decimals)}';
+}
+
+void _writeUsage(StringBuffer out, String name, Iterable<Usage> usages) {
+  final cpu = _range(usages.map((u) => (u.cpu, u.intervalUs)), decimals: 2);
+  final ram = _range(usages.map((u) => (u.bytes, 1)), divisor: 1024 * 1024);
+  out.writeln('$name · CPU % $cpu · RAM МиБ $ram');
+}
+
+/// Build on export only. Independent processes and modes must not be added
+/// together or averaged across, even if the user reconnects during the window.
+void _writeSummary(StringBuffer out, List<ResourceSample> samples) {
+  if (samples.isEmpty) return;
+  final groups = <(CoreLocation, bool?), List<ResourceSample>>{};
+  for (final sample in samples) {
+    (groups[(sample.location, sample.network?.tun)] ??= []).add(sample);
+  }
+  out.writeln('Сводка по таблице · среднее / максимум');
+  out.writeln(
+    'Среднее CPU взвешено по времени. Для каждого показателя пропуски исключены.',
+  );
+  for (final entry in groups.entries) {
+    final (location, tun) = entry.key;
+    final rows = entry.value;
+    final mode = tun == null
+        ? 'Без активного VPN'
+        : tun
+        ? 'TUN'
+        : 'Прокси';
+    out.writeln('$mode · ${location.name} · замеров ${rows.length}');
+    _writeUsage(
+      out,
+      location == CoreLocation.shared ? 'Общий процесс' : 'Приложение',
+      rows.map((s) => s.app),
+    );
+    if (location == CoreLocation.daemon || location == CoreLocation.linuxTun) {
+      _writeUsage(out, 'Ядро', rows.map((s) => s.core));
+    }
+    if (tun != null) {
+      final network = rows.map((s) => s.network!);
+      final delay = _range(network.map((n) => (n.delayMs, 1)));
+      final down = _range(network.map((n) => (n.down, 1)));
+      final up = _range(network.map((n) => (n.up, 1)));
+      out.writeln('Пинг мс $delay · приём Б/с $down · передача Б/с $up');
+    }
+  }
+  if (groups.keys.any((key) => key.$2 != null)) {
+    out.writeln(
+      'Пинг может повторяться до новой проверки. Скорость отражает момент замера.',
+    );
+  }
+  out.writeln();
+}

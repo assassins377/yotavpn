@@ -112,6 +112,8 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
     expect(monitor.latest!.app.cpu, 150);
     expect(monitor.latest!.core.cpu, 12.5);
+    expect(monitor.report(), contains('Приложение · CPU % 150.00 / 150.00'));
+    expect(monitor.report(), contains('Ядро · CPU % 12.50 / 12.50'));
     expect(monitor.latest!.network, net);
     expect(monitor.report(), contains('742'));
     expect(
@@ -134,6 +136,107 @@ void main() {
     expect(monitor.samples, hasLength(RuntimeMonitor.capacity));
     monitor.setVisible(false);
   });
+
+  testWidgets(
+    'summary weights CPU intervals, skips missing readings and splits modes',
+    (tester) async {
+      var seconds = 0;
+      var tun = false;
+      final monitor = RuntimeMonitor(
+        location: () => tun ? CoreLocation.daemon : CoreLocation.shared,
+        connection: () => (
+          tun: tun,
+          delayMs: seconds == 0 ? null : 30,
+          down: seconds == 12 ? 200 : 0,
+          up: null,
+        ),
+        elapsed: () => Duration(seconds: seconds),
+        readApp: () => (
+          cpuUs: seconds == 0 ? 0 : 1200000,
+          rssBytes: seconds == 2 ? null : (seconds == 0 ? 2 : 6) * 1048576,
+          generation: 1,
+        ),
+        readCore: () async => null,
+      );
+      monitor.firstFrame(Duration.zero);
+      monitor.setStatus(CoreStatus.running);
+      await tester.pump(Duration.zero);
+      seconds = 2;
+      await tester.pump(const Duration(seconds: 2));
+      seconds = 12;
+      await tester.pump(const Duration(seconds: 10));
+      final summary = monitor.report();
+      expect(summary, contains('Прокси · shared · замеров 3'));
+      expect(
+        summary,
+        contains('Общий процесс · CPU % 10.00 / 60.00 · RAM МиБ 4.0 / 6.0'),
+      );
+      expect(
+        summary,
+        contains(
+          'Пинг мс 30.0 / 30.0 · приём Б/с 66.7 / 200.0 · передача Б/с —',
+        ),
+      );
+      expect(summary, isNot(contains('Ядро ·')));
+      monitor.setStatus(CoreStatus.stopped);
+      tun = true;
+      monitor.setStatus(CoreStatus.running);
+      seconds = 13;
+      await tester.pump(Duration.zero);
+      expect(monitor.report(), contains('TUN · daemon · замеров 1'));
+      expect(monitor.report(), contains('Ядро · CPU % — · RAM МиБ —'));
+      seconds = 15;
+      await tester.pump(const Duration(seconds: 2));
+      for (var i = 0; i < 60; i++) {
+        seconds += 10;
+        await tester.pump(const Duration(seconds: 10));
+      }
+      expect(monitor.report(), contains('TUN · daemon · замеров 60'));
+      expect(monitor.report(), isNot(contains('Прокси ·')));
+      expect(monitor.report(), isNot(contains('60.00 · RAM')));
+      monitor.dispose();
+    },
+  );
+
+  testWidgets(
+    'hidden monitor sleeps without VPN but retains 60 running points for an hour',
+    (tester) async {
+      var reads = 0;
+      var updates = 0;
+      final monitor = RuntimeMonitor(
+        location: () => CoreLocation.shared,
+        connection: () => net,
+        readApp: () => counters(++reads),
+        readCore: () async => fail('no separate process'),
+      );
+      monitor.firstFrame(Duration.zero);
+      monitor.setVisible(true);
+      monitor.setWindowVisible(false);
+      monitor.addListener(() => updates++);
+      await tester.pump(const Duration(hours: 1));
+      expect(reads, 0);
+      monitor.setStatus(CoreStatus.running);
+      await tester.pump(const Duration(hours: 1));
+      expect(reads, 361);
+      expect(monitor.sampleCount, 60);
+      expect(updates, 0);
+      monitor.setWindowVisible(true);
+      monitor.setWindowVisible(true);
+      expect(updates, 1);
+      await tester.pump(const Duration(seconds: 10));
+      expect(reads, 362);
+      monitor.setWindowVisible(false);
+      monitor.setStatus(CoreStatus.stopped);
+      await tester.pump(const Duration(minutes: 5));
+      expect(reads, 362);
+      monitor.setWindowVisible(true);
+      await tester.pump(Duration.zero);
+      expect(reads, 363);
+      monitor.dispose();
+      await tester.pump(const Duration(minutes: 1));
+      expect(reads, 363);
+    },
+  );
 
   testWidgets('late reads cannot cross sessions or update after dispose', (
     tester,

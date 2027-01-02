@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Test native bundles and packages directly. AppImage wraps a child process.
+if [[ $# == 1 ]]; then
+  bash "$(dirname "$0")/check_linux_keyring.sh" "$1"
+fi
+
 # The display and session bus are private to the test. AppImage can start
 # the real window in a child process, so match the title on this display.
 exec timeout --kill-after=5s 60s xvfb-run -a dbus-run-session -- bash -eu -o pipefail -c '
