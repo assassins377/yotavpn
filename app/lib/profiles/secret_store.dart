@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 /// Key/value storage for credentials (UUIDs, passwords). Implementations keep
@@ -26,6 +28,28 @@ class PlatformSecretStore implements SecretStore {
 
   @override
   Future<void> delete(String key) => storage.delete(key: key);
+}
+
+/// Some backends already read every key in the app's store for a single
+/// lookup. Allow them to return just the requested entries in one trip.
+abstract interface class BatchSecretStore implements SecretStore {
+  Future<Map<String, String>> readMany(Iterable<String> keys);
+}
+
+SecretStore platformSecretStore() => Platform.isLinux
+    ? const LinuxSecretStore()
+    : const PlatformSecretStore();
+
+/// flutter_secure_storage_linux 3.0.3 parses the entire app keyring JSON
+/// for each read. Never keep a snapshot across loads or expose unrelated keys.
+class LinuxSecretStore extends PlatformSecretStore implements BatchSecretStore {
+  const LinuxSecretStore({super.storage});
+
+  @override
+  Future<Map<String, String>> readMany(Iterable<String> keys) async {
+    final values = await storage.readAll();
+    return {for (final key in keys) key: ?values[key]};
+  }
 }
 
 /// In-memory [SecretStore] for unit tests and development. Can simulate a
