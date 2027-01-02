@@ -1,6 +1,18 @@
 import 'dart:convert';
 import 'dart:math';
 
+typedef ProfileCredentials = ({String uuid, String password, String obfsPassword});
+
+extension CredentialJson on ProfileCredentials {
+  Map<String, String> toJson() => {
+    if (uuid.isNotEmpty) 'uuid': uuid,
+    if (password.isNotEmpty) 'password': password,
+    if (obfsPassword.isNotEmpty) 'obfsPassword': obfsPassword,
+  };
+
+  bool get isEmpty => uuid.isEmpty && password.isEmpty && obfsPassword.isEmpty;
+}
+
 enum ProfileType { vless, hysteria2, tuic, shadowsocks, trojan, vmess }
 
 /// A single server profile. Only the fields relevant to [type] are used.
@@ -195,97 +207,96 @@ class Profile {
     bool clearConnectedAt = false,
     int? consecutiveErrors,
     bool clearSubscription = false,
-  }) {
-    final j = toJson();
-    if (name != null) j['name'] = name;
-    if (clearDetour) {
-      j.remove('detourId');
-    } else if (detourId != null) {
-      j['detourId'] = detourId;
-    }
-    if (favorite != null) {
-      if (favorite) {
-        j['favorite'] = true;
-      } else {
-        j.remove('favorite');
-      }
-    }
-    if (customGroup != null) {
-      if (customGroup.isEmpty) {
-        j.remove('customGroup');
-      } else {
-        j['customGroup'] = customGroup;
-      }
-    }
-    if (clearImportedName) {
-      j.remove('importedName');
-    } else if (importedName != null) {
-      j['importedName'] = importedName;
-    }
-    if (clearDelay) {
-      j.remove('delayMs');
-    } else if (delayMs != null) {
-      j['delayMs'] = delayMs;
-    }
-    if (clearCheckedAt) {
-      j.remove('checkedAt');
-    } else if (checkedAt != null) {
-      j['checkedAt'] = checkedAt.toUtc().toIso8601String();
-    }
-    if (clearConnectedAt) {
-      j.remove('connectedAt');
-    } else if (connectedAt != null) {
-      j['connectedAt'] = connectedAt.toUtc().toIso8601String();
-    }
-    if (consecutiveErrors != null) {
-      if (consecutiveErrors == 0) {
-        j.remove('consecutiveErrors');
-      } else {
-        j['consecutiveErrors'] = consecutiveErrors;
-      }
-    }
-    if (clearSubscription) {
-      j.remove('subscriptionId');
-      j.remove('importedName');
-    }
-    return Profile.fromJson(j);
-  }
+    String? uuid,
+    String? password,
+    String? obfsPassword,
+  }) => Profile(
+    id: id,
+    name: name ?? this.name,
+    type: type,
+    server: server,
+    port: port,
+    uuid: uuid ?? this.uuid,
+    flow: flow,
+    security: security,
+    sni: sni,
+    fingerprint: fingerprint,
+    publicKey: publicKey,
+    shortId: shortId,
+    alpn: alpn,
+    transport: transport,
+    serviceName: serviceName,
+    path: path,
+    hostHeader: hostHeader,
+    xhttpMode: xhttpMode,
+    xPaddingBytes: xPaddingBytes,
+    scMaxEachPostBytes: scMaxEachPostBytes,
+    scMinPostsIntervalMs: scMinPostsIntervalMs,
+    password: password ?? this.password,
+    obfs: obfs,
+    obfsPassword: obfsPassword ?? this.obfsPassword,
+    insecure: insecure,
+    serverPorts: serverPorts,
+    hopInterval: hopInterval,
+    method: method,
+    plugin: plugin,
+    pluginOpts: pluginOpts,
+    congestion: congestion,
+    udpRelayMode: udpRelayMode,
+    alterId: alterId,
+    cipher: cipher,
+    detourId: clearDetour ? null : detourId ?? this.detourId,
+    subscriptionId: clearSubscription ? null : subscriptionId,
+    upMbps: upMbps,
+    downMbps: downMbps,
+    favorite: favorite ?? this.favorite,
+    customGroup: customGroup ?? this.customGroup,
+    importedName: clearSubscription || clearImportedName ? null : importedName ?? this.importedName,
+    delayMs: clearDelay ? null : _nonNegative(delayMs ?? this.delayMs),
+    checkedAt: clearCheckedAt ? null : (checkedAt ?? this.checkedAt)?.toUtc(),
+    connectedAt: clearConnectedAt ? null : (connectedAt ?? this.connectedAt)?.toUtc(),
+    consecutiveErrors: _nonNegative(consecutiveErrors ?? this.consecutiveErrors) ?? 0,
+  );
 
-  Map<String, dynamic> toJson() => {
+  Map<String, dynamic> toJson() => _json(public: false);
+
+  // The full field order also defines connectionKey and persisted stat stamps.
+  // Only the public catalog may omit values restored by fromJson defaults.
+  Map<String, dynamic> _json({required bool public}) => {
     'id': id,
     'name': name,
     'type': type.name,
     'server': server,
     'port': port,
-    'uuid': uuid,
-    'flow': flow,
-    'security': security,
-    'sni': sni,
-    'fingerprint': fingerprint,
-    'publicKey': publicKey,
-    'shortId': shortId,
-    'alpn': alpn,
-    'transport': transport,
-    'serviceName': serviceName,
-    'path': path,
-    'hostHeader': hostHeader,
+    if (!public) 'uuid': uuid,
+    if (!public || flow.isNotEmpty) 'flow': flow,
+    if (!public || security != 'none') 'security': security,
+    if (!public || sni.isNotEmpty) 'sni': sni,
+    if (!public || fingerprint.isNotEmpty) 'fingerprint': fingerprint,
+    if (!public || publicKey.isNotEmpty) 'publicKey': publicKey,
+    if (!public || shortId.isNotEmpty) 'shortId': shortId,
+    if (!public || alpn.isNotEmpty) 'alpn': alpn,
+    if (!public || transport != 'tcp') 'transport': transport,
+    if (!public || serviceName.isNotEmpty) 'serviceName': serviceName,
+    if (!public || path.isNotEmpty) 'path': path,
+    if (!public || hostHeader.isNotEmpty) 'hostHeader': hostHeader,
     if (xhttpMode.isNotEmpty) 'xhttpMode': xhttpMode,
     if (xPaddingBytes.isNotEmpty) 'xPaddingBytes': xPaddingBytes,
     if (scMaxEachPostBytes.isNotEmpty) 'scMaxEachPostBytes': scMaxEachPostBytes,
     if (scMinPostsIntervalMs.isNotEmpty) 'scMinPostsIntervalMs': scMinPostsIntervalMs,
-    'password': password,
-    'obfs': obfs,
-    'obfsPassword': obfsPassword,
-    'insecure': insecure,
-    'serverPorts': serverPorts,
-    'hopInterval': hopInterval,
-    'method': method,
-    'plugin': plugin,
-    'pluginOpts': pluginOpts,
-    'congestion': congestion,
-    'udpRelayMode': udpRelayMode,
-    'alterId': alterId,
-    'cipher': cipher,
+    if (!public) 'password': password,
+    if (!public || obfs.isNotEmpty) 'obfs': obfs,
+    if (!public) 'obfsPassword': obfsPassword,
+    if (!public || insecure) 'insecure': insecure,
+    if (!public || serverPorts.isNotEmpty) 'serverPorts': serverPorts,
+    if (!public || hopInterval.isNotEmpty) 'hopInterval': hopInterval,
+    if (!public || method.isNotEmpty) 'method': method,
+    if (!public || plugin.isNotEmpty) 'plugin': plugin,
+    if (!public || pluginOpts.isNotEmpty) 'pluginOpts': pluginOpts,
+    if (!public || congestion.isNotEmpty) 'congestion': congestion,
+    if (!public || udpRelayMode.isNotEmpty) 'udpRelayMode': udpRelayMode,
+    if (!public || alterId != 0) 'alterId': alterId,
+    if (!public || cipher.isNotEmpty) 'cipher': cipher,
     if (detourId != null) 'detourId': detourId,
     if (subscriptionId != null) 'subscriptionId': subscriptionId,
     if (upMbps != null) 'upMbps': upMbps,
@@ -304,25 +315,20 @@ class Profile {
   static const secretFields = ['uuid', 'password', 'obfsPassword'];
 
   /// Everything except [secretFields]: safe for plain-text settings storage.
-  Map<String, dynamic> toPublicJson() => toJson()..removeWhere((k, _) => secretFields.contains(k));
+  Map<String, dynamic> toPublicJson() => _json(public: true);
 
-  /// Only the non-empty credentials, or an empty map.
-  Map<String, String> secretsJson() => {
-    if (uuid.isNotEmpty) 'uuid': uuid,
-    if (password.isNotEmpty) 'password': password,
-    if (obfsPassword.isNotEmpty) 'obfsPassword': obfsPassword,
-  };
+  ProfileCredentials get credentials => (uuid: uuid, password: password, obfsPassword: obfsPassword);
 
-  bool get hasSecrets => uuid.isNotEmpty || password.isNotEmpty || obfsPassword.isNotEmpty;
+  Map<String, String> secretsJson() => credentials.toJson();
+
+  bool get hasSecrets => !credentials.isEmpty;
 
   /// Copy with credentials taken from [secrets] (as produced by [secretsJson]).
-  Profile withSecrets(Map<String, dynamic> secrets) {
-    final j = toJson();
-    for (final k in secretFields) {
-      j[k] = secrets[k] as String? ?? '';
-    }
-    return Profile.fromJson(j);
-  }
+  Profile withSecrets(Map<String, dynamic> secrets) => copyWith(
+    uuid: secrets['uuid'] as String? ?? '',
+    password: secrets['password'] as String? ?? '',
+    obfsPassword: secrets['obfsPassword'] as String? ?? '',
+  );
 
   factory Profile.fromJson(Map<String, dynamic> j) => Profile(
     id: j['id'] as String?,
@@ -367,8 +373,8 @@ class Profile {
     customGroup: j['customGroup'] as String? ?? '',
     importedName: j['importedName'] as String?,
     delayMs: _nonNegative(j['delayMs']),
-    checkedAt: DateTime.tryParse(j['checkedAt'] as String? ?? ''),
-    connectedAt: DateTime.tryParse(j['connectedAt'] as String? ?? ''),
+    checkedAt: j['checkedAt'] == null ? null : DateTime.tryParse(j['checkedAt'] as String),
+    connectedAt: j['connectedAt'] == null ? null : DateTime.tryParse(j['connectedAt'] as String),
     consecutiveErrors: _nonNegative(j['consecutiveErrors']) ?? 0,
   );
 

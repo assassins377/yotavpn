@@ -743,6 +743,7 @@ class AppState extends ChangeNotifier {
   Map<String, Profile> get _catalog => {for (final p in profiles) p.id: p};
 
   List<Profile> _displayProfiles() {
+    if (_stats.isEmpty) return profiles;
     final byId = _catalog;
     return [for (final profile in profiles) applyStat(profile, _stats[profile.id], byId: byId)];
   }

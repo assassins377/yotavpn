@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config/app_settings.dart';
@@ -25,7 +24,7 @@ class ProfileStorageException implements Exception {
 /// storage), one JSON entry per profile under [secretKey].
 class ProfileStore {
   ProfileStore({SecretStore? secrets, Future<SharedPreferences> Function()? loadPreferences})
-    : secrets = secrets ?? PlatformSecretStore(),
+    : secrets = secrets ?? platformSecretStore(),
       _loadPreferences = loadPreferences ?? SharedPreferences.getInstance;
 
   static const _kProfiles = 'profiles.v1';
@@ -48,7 +47,7 @@ class ProfileStore {
 
   // Snapshot of the credentials read or committed in this session. Values
   // reference the same immutable strings as the in-memory profiles.
-  final _secured = <String, Map<String, String>>{};
+  final _secured = <String, ProfileCredentials>{};
 
   /// A failed secure write blocks the change. Never fall back to plaintext.
   String? saveWarning;
@@ -145,30 +144,54 @@ class ProfileStore {
     _legacyPending.clear();
     _loadError = '';
     if (raw == null) return [];
-    final list = (jsonDecode(raw) as List).cast<Map<String, dynamic>>();
-    final profiles = <Profile>[];
+    // Release the decoded JSON maps before the first platform store await.
+    final profiles = _decodeProfiles(raw);
     final legacy = <Profile>[];
-    for (final json in list) {
-      var p = Profile.fromJson(json);
+    Map<String, String>? batch;
+    final backend = secrets;
+    if (backend is BatchSecretStore) {
+      final keys = profiles.where((p) => !p.hasSecrets).map((p) => secretKey(p.id));
+      if (keys.take(2).length == 2) {
+        try {
+          batch = await backend.readMany(keys);
+        } catch (error) {
+          // A locked keyring is not an empty keyring. Preserve the same
+          // write protection as a failed individual read, without retrying
+          // the locked store for every profile.
+          _loadError = _brief(error);
+          for (final p in profiles) {
+            if (!p.hasSecrets) _unhydrated.add(p.id);
+          }
+          batch = const {};
+        }
+      }
+    }
+    for (var i = 0; i < profiles.length; i++) {
+      var p = profiles[i];
       if (p.hasSecrets) {
         legacy.add(p); // Earlier versions also used plaintext on keyring failure.
-      } else {
+      } else if (!_unhydrated.contains(p.id)) {
         try {
-          final stored = await secrets.read(secretKey(p.id));
+          final key = secretKey(p.id);
+          final stored = batch == null ? await secrets.read(key) : batch[key];
           if (stored != null && stored.isNotEmpty) {
             p = p.withSecrets(jsonDecode(stored) as Map<String, dynamic>);
           }
-          _secured[p.id] = p.secretsJson();
+          _secured[p.id] = p.credentials;
         } catch (e) {
           _unhydrated.add(p.id);
           _loadError = _brief(e);
         }
       }
-      profiles.add(p);
+      profiles[i] = p;
     }
     if (legacy.isNotEmpty) await _migrate(legacy, profiles);
     return profiles;
   }
+
+  static List<Profile> _decodeProfiles(String raw) => [
+    for (final item in jsonDecode(raw) as List) Profile.fromJson(item as Map<String, dynamic>),
+  ];
 
   /// Moves inline credentials into the secret store. Writes to the secret
   /// store first and rewrites shared_preferences only after every write
@@ -185,7 +208,7 @@ class ProfileStore {
     }
     await _writePublic(all);
     for (final p in legacy) {
-      _secured[p.id] = p.secretsJson();
+      _secured[p.id] = p.credentials;
     }
   }
 
@@ -193,22 +216,22 @@ class ProfileStore {
     final prefs = await _preferencesForWrite();
     final previousIds = _storedIds(prefs.getString(_kProfiles));
     final currentIds = profiles.map((p) => p.id).toSet();
-    final changed = <String, Map<String, String>>{};
+    final changed = <String, ProfileCredentials>{};
     final undo = <String, String?>{};
     try {
       for (final p in profiles) {
         if (!p.hasSecrets && _unhydrated.contains(p.id)) continue;
         final before = _secured[p.id];
-        final after = p.secretsJson();
-        if (mapEquals(before, after)) continue;
+        final after = p.credentials;
+        if (before == after) continue;
         final key = secretKey(p.id);
         final old = before != null
-            ? (before.isEmpty ? null : jsonEncode(before))
+            ? (before.isEmpty ? null : jsonEncode(before.toJson()))
             : previousIds.contains(p.id) ? await secrets.read(key) : null;
         // The platform may report a failure after committing the change.
         undo[p.id] = old;
-        if (after.isNotEmpty) {
-          await secrets.write(key, jsonEncode(after));
+        if (!after.isEmpty) {
+          await secrets.write(key, jsonEncode(after.toJson()));
         } else if (old != null) {
           await secrets.delete(key);
         }
@@ -264,7 +287,9 @@ class ProfileStore {
 
   Future<void> _writePublic(List<Profile> profiles, [SharedPreferences? preferences]) async {
     final prefs = preferences ?? await _preferencesForWrite();
-    await _saveString(prefs, _kProfiles, jsonEncode(profiles.map((p) => p.toPublicJson()).toList()));
+    // Encode one public map at a time. Never use Profile.toJson here.
+    final raw = jsonEncode(profiles, toEncodable: (item) => (item as Profile).toPublicJson());
+    await _saveString(prefs, _kProfiles, raw);
   }
 
   static Set<String> _storedIds(String? raw) {
