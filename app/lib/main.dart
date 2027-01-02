@@ -38,8 +38,9 @@ import 'ui/settings_screen.dart';
 void main() async {
   final startup = Stopwatch()..start();
   WidgetsFlutterBinding.ensureInitialized();
-  final workLog = await WorkLog.tryOpen(androidFilesDir: _androidFilesDir);
-  final rulesDirectory = defaultRuleSetDirectory(androidFilesDir: Platform.isAndroid ? await _androidFilesDir() : null);
+  final filesDir = await _androidFilesDir();
+  final openingLog = WorkLog.tryOpen(androidFilesDir: filesDir);
+  final rulesDirectory = defaultRuleSetDirectory(androidFilesDir: filesDir);
   final inspect = rulesDirectory == null || Platform.isAndroid
       ? null
       : nativeRuleSetInspector(DesktopCoreService.defaultLibraryPath());
@@ -52,7 +53,7 @@ void main() async {
     core: core,
     diagnosticsEnabled: !fakeCoreEnabled,
     resolvectlRunner: Platform.isLinux && !fakeCoreEnabled ? runResolvectlStatus : null,
-    workLog: workLog,
+    workLog: await openingLog,
     prepareRuleSets: rules?.prepare,
     readRuleSetTimes: rules?.readTimes,
   );
@@ -69,7 +70,13 @@ void main() async {
 Future<String?> _androidFilesDir() async {
   if (!Platform.isAndroid) return null;
   const channel = MethodChannel('io.yotavpn/android');
-  return channel.invokeMethod<String>('filesDir');
+  try {
+    return await channel.invokeMethod<String>('filesDir');
+  } on PlatformException {
+    return null;
+  } on MissingPluginException {
+    return null;
+  }
 }
 
 /// Owns the [AppState]: starts it, restores the system proxy when the window is
@@ -155,6 +162,10 @@ class YotaApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Loading settings and editing unrelated preferences should reuse the
+    // same color palettes and component themes.
+    final light = buildTheme(Brightness.light);
+    final dark = buildTheme(Brightness.dark);
     return ListenableBuilder(
       listenable: state.themeListenable,
       // Theme changes apply immediately, without restarting the app.
@@ -162,8 +173,8 @@ class YotaApp extends StatelessWidget {
         title: 'YotaVPN',
         debugShowCheckedModeBanner: false,
         themeMode: themeModeOf(state.settings.theme),
-        theme: buildTheme(Brightness.light),
-        darkTheme: buildTheme(Brightness.dark),
+        theme: light,
+        darkTheme: dark,
         home: RootScreen(state: state, updates: updates),
       ),
     );

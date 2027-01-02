@@ -65,20 +65,11 @@ class WorkLog {
   /// Opens the platform journal. Returns null when the directory cannot be
   /// created. [androidFilesDir] is the app files path on Android.
   static Future<WorkLog?> tryOpen({
-    Future<String?> Function()? androidFilesDir,
+    String? androidFilesDir,
   }) async {
-    Directory? directory;
-    if (Platform.isAndroid && androidFilesDir != null) {
-      try {
-        final path = await androidFilesDir();
-        if (path != null && path.isNotEmpty) {
-          directory = Directory('$path${Platform.pathSeparator}logs');
-        }
-      } catch (_) {
-        directory = null;
-      }
-    }
-    directory ??= defaultWorkLogDirectory();
+    final directory = Platform.isAndroid && androidFilesDir != null && androidFilesDir.isNotEmpty
+        ? Directory('$androidFilesDir${Platform.pathSeparator}logs')
+        : defaultWorkLogDirectory();
     if (directory == null) return null;
     try {
       return await WorkLog.open(directory);
