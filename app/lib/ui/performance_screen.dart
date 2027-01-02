@@ -75,6 +75,11 @@ class _PerformanceScreenState extends State<PerformanceScreen> {
             Text(
               'До первого кадра Flutter: ${startup == null ? "—" : "${startup.inMilliseconds} мс"}',
             ),
+            Text('Профили и настройки: ${monitor.initialLoadText}'),
+            Text(
+              'Оба времени считаются от запуска Dart. Список может загрузиться раньше первого кадра или позже.',
+              style: theme.bodySmall,
+            ),
             const Divider(height: 32),
             if (sample == null || sample.status != monitor.status)
               const Text('Собираем данные…')
@@ -130,7 +135,7 @@ class _PerformanceScreenState extends State<PerformanceScreen> {
             ),
             const SizedBox(height: 8),
             const Text(
-              'В отчёте есть средние и пиковые значения по режимам и процессам. Пропуски исключены. Адреса, профили и текст логов в отчёт не входят.',
+              'Средние и пиковые значения разделены по режимам VPN, процессам и видимости окна. Интервалы, когда окно сворачивали или открывали, показаны отдельно. Адреса, профили и текст логов в отчёт не входят.',
             ),
             const SizedBox(height: 12),
             FilledButton(

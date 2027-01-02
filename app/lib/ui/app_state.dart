@@ -45,6 +45,7 @@ class AppState extends ChangeNotifier {
   /// [isAndroid] defaults to the running platform; tests inject it to cover both.
   AppState({
     required this.core,
+    this.elapsedSinceMain,
     ProfileStore? store,
     SystemProxy? systemProxy,
     bool? isAndroid,
@@ -171,7 +172,9 @@ class AppState extends ChangeNotifier {
   final history = SessionHistory();
   final TrafficAccount _traffic = TrafficAccount();
   late final PerformanceLog? _performance;
+  final Duration Function()? elapsedSinceMain;
   late final runtimeMonitor = RuntimeMonitor(
+    elapsed: elapsedSinceMain,
     location: () => coreLocation(core),
     readCore: () => coreCounters(core),
     connection: () => (
@@ -492,7 +495,12 @@ class AppState extends ChangeNotifier {
   Future<void> init() => _gate.initFuture ??= _init();
 
   Future<void> _init() async {
-    final loading = load();
+    final loading = load().then((_) {
+      if (_disposed || elapsedSinceMain == null) return;
+      runtimeMonitor.initialLoadFinished(
+        failed: hasProfilesLoadError || subscriptionsLoadFailed || settingsLoadError != null,
+      );
+    });
     await _connection.adoptRunning(profilesReady: loading);
     unawaited(_subscriptions.updateDue());
   }

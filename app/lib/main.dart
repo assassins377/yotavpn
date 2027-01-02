@@ -51,6 +51,7 @@ void main() async {
       : initial;
   final state = AppState(
     core: core,
+    elapsedSinceMain: () => startup.elapsed,
     diagnosticsEnabled: !fakeCoreEnabled,
     resolvectlRunner: Platform.isLinux && !fakeCoreEnabled ? runResolvectlStatus : null,
     workLog: await openingLog,
@@ -60,7 +61,6 @@ void main() async {
   final updates = UpdateController();
   runApp(YotaHost(stateFactory: () => state, updates: updates));
   await WidgetsBinding.instance.waitUntilFirstFrameRasterized;
-  startup.stop();
   state.runtimeMonitor.firstFrame(startup.elapsed);
   if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
     unawaited(updates.resume());

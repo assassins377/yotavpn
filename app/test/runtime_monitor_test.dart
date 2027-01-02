@@ -75,6 +75,87 @@ void main() {
     );
   }
 
+  testWidgets(
+    'window transitions never count as a full hidden or visible interval',
+    (tester) async {
+      var seconds = 0;
+      var cpu = 0;
+      final monitor = RuntimeMonitor(
+        location: () => CoreLocation.shared,
+        connection: () => net,
+        elapsed: () => Duration(seconds: seconds),
+        readApp: () => counters(cpu),
+        readCore: () async => fail('no separate process'),
+      );
+      addTearDown(monitor.dispose);
+      monitor.firstFrame(Duration.zero);
+      monitor.setStatus(CoreStatus.running);
+      await tester.pump(Duration.zero);
+      Future<void> step(int span, int percent) async {
+        seconds += span;
+        cpu += span * percent * 10000;
+        await tester.pump(Duration(seconds: span));
+      }
+
+      await step(2, 20);
+      monitor.setWindowVisible(false);
+      await step(10, 80);
+      monitor.setWindowVisible(false);
+      await step(10, 1);
+      monitor.setWindowVisible(true);
+      monitor.setWindowVisible(false);
+      await step(10, 40);
+      monitor.setWindowVisible(true);
+      await step(10, 60);
+      await step(10, 10);
+      final report = monitor.report();
+      expect(
+        report,
+        contains('замеров 3 · Окно видно\nОбщий процесс · CPU % 11.67 / 20.00'),
+      );
+      expect(
+        report,
+        contains('замеров 1 · Окно скрыто\nОбщий процесс · CPU % 1.00 / 1.00'),
+      );
+      expect(
+        report,
+        contains(
+          'замеров 3 · Смена видимости\nОбщий процесс · CPU % 60.00 / 80.00',
+        ),
+      );
+      expect(monitor.sampleCount, 7);
+    },
+  );
+
+  testWidgets(
+    'visibility changing while a daemon responds spans two readings',
+    (tester) async {
+      final pending = Completer<ProcessCounters?>();
+      var reads = 0;
+      final monitor = RuntimeMonitor(
+        location: () => CoreLocation.daemon,
+        connection: () => net,
+        readApp: () => counters(1),
+        readCore: () async => ++reads == 2 ? pending.future : counters(1),
+      );
+      addTearDown(monitor.dispose);
+      monitor.firstFrame(Duration.zero);
+      monitor.setStatus(CoreStatus.running);
+      await tester.pump(Duration.zero);
+      await tester.pump(const Duration(seconds: 2));
+      monitor.setWindowVisible(false);
+      pending.complete(counters(1));
+      await tester.pump(Duration.zero);
+      await tester.pump(const Duration(seconds: 20));
+      expect(monitor.samples.map((s) => s.window), [
+        WindowPeriod.visible,
+        WindowPeriod.mixed,
+        WindowPeriod.mixed,
+        WindowPeriod.hidden,
+      ]);
+    },
+  );
+
   test('reads real process time and current RSS', () async {
     final first = currentCounters();
     expect(first.cpuUs, isNotNull);
@@ -283,6 +364,7 @@ void main() {
       );
       addTearDown(monitor.dispose);
       monitor.firstFrame(const Duration(milliseconds: 330));
+      monitor.initialLoadFinished(failed: false);
       await tester.pumpWidget(
         MaterialApp(
           theme: buildTheme(Brightness.light),
@@ -290,6 +372,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      expect(find.textContaining('Профили и настройки:'), findsOneWidget);
       expect(find.textContaining('в одном процессе'), findsOneWidget);
       expect(find.text('RAM: 4.0 МиБ'), findsOneWidget);
       final show = find.text('Посмотреть отчёт');

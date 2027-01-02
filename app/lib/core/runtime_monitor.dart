@@ -11,11 +11,21 @@ import 'window_notifier.dart';
 
 enum CoreLocation { shared, daemon, linuxTun, unknown }
 
+enum WindowPeriod {
+  visible('Окно видно'),
+  hidden('Окно скрыто'),
+  mixed('Смена видимости');
+
+  const WindowPeriod(this.label);
+  final String label;
+}
+
 typedef ConnectionReading = ({bool tun, int? delayMs, int? down, int? up});
 typedef Usage = ({double? cpu, int? bytes, int intervalUs});
 typedef ResourceSample = ({
   Duration elapsed,
   CoreStatus status,
+  WindowPeriod window,
   CoreLocation location,
   Usage app,
   Usage core,
@@ -98,6 +108,14 @@ class RuntimeMonitor extends WindowNotifier {
   ResourceSample? get latest => _samples.lastOrNull;
   Duration? _startup;
   Duration? get startup => _startup;
+  ({Duration elapsed, bool failed})? _initialLoad;
+  String get initialLoadText {
+    final load = _initialLoad;
+    if (load == null) return '—';
+    return '${load.elapsed.inMilliseconds} мс${load.failed ? " (с ошибкой)" : ""}';
+  }
+
+  bool _visibilityChanged = false;
   CoreStatus _status = CoreStatus.stopped;
   CoreStatus get status => _status;
   var _visible = false;
@@ -106,6 +124,13 @@ class RuntimeMonitor extends WindowNotifier {
   Timer? _timer;
   var _app = _Meter();
   var _core = _Meter();
+
+  // The initial catalog may finish before or after rasterization.
+  void initialLoadFinished({required bool failed}) {
+    if (_closed || _initialLoad != null) return;
+    _initialLoad = (elapsed: _elapsed(), failed: failed);
+    notifyListeners();
+  }
 
   void firstFrame(Duration elapsed) {
     if (_closed || _startup != null) return;
@@ -117,6 +142,7 @@ class RuntimeMonitor extends WindowNotifier {
   @override
   void setWindowVisible(bool value) {
     if (_closed || windowVisible == value) return;
+    _visibilityChanged = true;
     super.setWindowVisible(value);
     if (_visible && _status != CoreStatus.running) _schedule();
   }
@@ -149,6 +175,8 @@ class RuntimeMonitor extends WindowNotifier {
 
   Future<void> _sample(int epoch, {bool first = false}) async {
     if (_closed || epoch != _epoch) return;
+    final mixed = !first && _visibilityChanged;
+    _visibilityChanged = false;
     final at = _elapsed();
     final where = location();
     final network = _status == CoreStatus.running ? connection() : null;
@@ -165,6 +193,13 @@ class RuntimeMonitor extends WindowNotifier {
     final sample = (
       elapsed: at,
       status: _status,
+      // A change during a daemon read can straddle both CPU intervals.
+      // Keep the flag for the next sample in that case.
+      window: mixed || _visibilityChanged
+          ? WindowPeriod.mixed
+          : windowVisible
+          ? WindowPeriod.visible
+          : WindowPeriod.hidden,
       location: where,
       app: app,
       core: _core.read(separate, _elapsed()),
@@ -181,11 +216,12 @@ class RuntimeMonitor extends WindowNotifier {
     final output = StringBuffer()
       ..writeln('YotaVPN $appVersion · ${Platform.operatingSystem}')
       ..writeln('Первый кадр от main, мс: ${_startup?.inMilliseconds ?? "—"}')
+      ..writeln('Профили и настройки от main: $initialLoadText')
       ..writeln('Состояние: ${status.name}. CPU в % одного ядра, RAM в МиБ.')
       ..writeln('shared = общий процесс. — = нет замера.');
     _writeSummary(output, _samples);
     output.writeln(
-      'Секунды до отчёта | VPN | процесс | CPU приложения | RAM приложения | CPU ядра | RAM ядра | режим | пинг мс | приём Б/с | передача Б/с',
+      'Секунды до отчёта | VPN | процесс | CPU приложения | RAM приложения | CPU ядра | RAM ядра | режим | пинг мс | приём Б/с | передача Б/с | окно',
     );
     final now = _elapsed();
     for (final item in _samples) {
@@ -203,6 +239,7 @@ class RuntimeMonitor extends WindowNotifier {
           net?.delayMs,
           net?.down,
           net?.up,
+          item.window.label,
         ].map((v) => v ?? '—').join(' | '),
       );
     }
@@ -251,23 +288,27 @@ void _writeUsage(StringBuffer out, String name, Iterable<Usage> usages) {
 /// together or averaged across, even if the user reconnects during the window.
 void _writeSummary(StringBuffer out, List<ResourceSample> samples) {
   if (samples.isEmpty) return;
-  final groups = <(CoreLocation, bool?), List<ResourceSample>>{};
+  final groups = <(CoreLocation, bool?, WindowPeriod), List<ResourceSample>>{};
   for (final sample in samples) {
-    (groups[(sample.location, sample.network?.tun)] ??= []).add(sample);
+    (groups[(sample.location, sample.network?.tun, sample.window)] ??= []).add(
+      sample,
+    );
   }
   out.writeln('Сводка по таблице · среднее / максимум');
   out.writeln(
     'Среднее CPU взвешено по времени. Для каждого показателя пропуски исключены.',
   );
   for (final entry in groups.entries) {
-    final (location, tun) = entry.key;
+    final (location, tun, window) = entry.key;
     final rows = entry.value;
     final mode = tun == null
         ? 'Без активного VPN'
         : tun
         ? 'TUN'
         : 'Прокси';
-    out.writeln('$mode · ${location.name} · замеров ${rows.length}');
+    out.writeln(
+      '$mode · ${location.name} · замеров ${rows.length} · ${window.label}',
+    );
     _writeUsage(
       out,
       location == CoreLocation.shared ? 'Общий процесс' : 'Приложение',
