@@ -4,7 +4,7 @@
 Протоколы: **VLESS** (TCP / gRPC / WebSocket / HTTPUpgrade / H2, TLS и Reality), **Hysteria2** (salamander, port hopping), **TUIC v5**, **Shadowsocks** (в т.ч. 2022, плагины v2ray-plugin / obfs), **Trojan**, **VMess**.
 
 > В канале **Stable** сейчас нет опубликованных версий. Для обновлений выберите **Preview**.
-> Предварительная версия — [v0.1.43](https://github.com/assassins377/yotavpn/releases/tag/v0.1.43).
+> Предварительная версия — [v0.1.44](https://github.com/assassins377/yotavpn/releases/tag/v0.1.44).
 > [Kill Switch — инструкции и аварийное отключение](docs/guard.md)
 > Доступны Windows x64, Android arm64-v8a и Linux x64. Способы установки указаны на странице релиза.
 
